@@ -1,0 +1,577 @@
+import type { EmotionId, SceneId, UserSettings } from '@shared/types';
+import { DELTA_FORCE_ASR_HOTWORDS } from '../data/gameKnowledge';
+import { SCENE_MATRIX, pickSceneLine } from '../data/scenes';
+import { runtimeBridge } from './bridge';
+
+type LipSyncCallback = (amplitude: number, isSpeaking: boolean) => void;
+
+/**
+ * Split longer replies into natural Chinese sentence chunks for pipelined low-latency TTS.
+ * Short utterances (<= 28 chars) stay single-shot for seamless intonation.
+ */
+export function splitIntoSpeakChunks(text: string): string[] {
+  const clean = text.trim();
+  if (!clean) return [];
+  if (clean.length <= 28) return [clean];
+
+  const rawParts = clean.match(/[^。！？!?\n;；]+[。！？!?\n;；]*/g) || [clean];
+  const merged: string[] = [];
+  for (const part of rawParts) {
+    const trimmed = part.trim();
+    if (!trimmed) continue;
+    if (merged.length > 0 && merged[merged.length - 1].length < 10) {
+      merged[merged.length - 1] += trimmed;
+    } else {
+      merged.push(trimmed);
+    }
+  }
+  return merged.slice(0, 5);
+}
+
+const PCM_CAPTURE_WORKLET_CODE = `
+class PcmCaptureProcessor extends AudioWorkletProcessor {
+  process(inputs) {
+    const input = inputs[0];
+    if (input && input[0] && input[0].length > 0) {
+      this.port.postMessage(new Float32Array(input[0]));
+    }
+    return true;
+  }
+}
+registerProcessor('hackclaw-pcm-capture', PcmCaptureProcessor);
+`;
+
+class VoiceEngine {
+  private audioCtx: AudioContext | null = null;
+  private currentSource: AudioBufferSourceNode | null = null;
+  private currentAudioEl: HTMLAudioElement | null = null;
+  private rafId: number | null = null;
+  private simTimer: number | null = null;
+  private lipSyncListeners = new Set<LipSyncCallback>();
+  private speakGeneration = 0;
+
+  // PTT Recording state (AudioWorkletNode with fallback)
+  private mediaStream: MediaStream | null = null;
+  private recAudioCtx: AudioContext | null = null;
+  private recWorkletNode: AudioWorkletNode | null = null;
+  private recLegacyNode: ScriptProcessorNode | null = null;
+  private recChunks: Float32Array[] = [];
+  private recSampleRate = 16000;
+
+  subscribeLipSync(cb: LipSyncCallback): () => void {
+    this.lipSyncListeners.add(cb);
+    return () => {
+      this.lipSyncListeners.delete(cb);
+    };
+  }
+
+  private emitLipSync(amplitude: number, isSpeaking: boolean) {
+    for (const cb of this.lipSyncListeners) {
+      cb(amplitude, isSpeaking);
+    }
+  }
+
+  stopSpeaking() {
+    this.speakGeneration += 1;
+    if (this.rafId !== null) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+    if (this.simTimer !== null) {
+      window.clearInterval(this.simTimer);
+      this.simTimer = null;
+    }
+    if (this.currentSource) {
+      try {
+        this.currentSource.stop();
+      } catch {
+        // ignore
+      }
+      this.currentSource = null;
+    }
+    if (this.currentAudioEl) {
+      this.currentAudioEl.pause();
+      this.currentAudioEl = null;
+    }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore
+      }
+    }
+    this.emitLipSync(0, false);
+  }
+
+  private makeCacheKey(text: string, emotion: EmotionId | undefined, settings: UserSettings): string {
+    return `${settings.ttsModel}|${settings.ttsVoiceId}|${settings.ttsEnableEmotionInstruction ? 'ins' : 'std'}|${emotion || 'neutral'}|${text}`;
+  }
+
+  private async fetchOrCacheChunk(
+    chunkText: string,
+    emotion: EmotionId | undefined,
+    voiceStyle: string | undefined,
+    cacheable: boolean,
+    settings: UserSettings,
+  ): Promise<{ ok: boolean; audioDataUrl?: string; cached?: boolean; error?: string }> {
+    const cacheKey = this.makeCacheKey(chunkText, emotion, settings);
+    if (cacheable) {
+      const cached = await runtimeBridge.audioCacheGet(cacheKey);
+      if (cached) {
+        return { ok: true, audioDataUrl: cached, cached: true };
+      }
+    }
+
+    const res = await runtimeBridge.synthesizeQwenTts({
+      text: chunkText,
+      emotion,
+      voiceStyle,
+      settings: {
+        dashscopeApiKey: settings.dashscopeApiKey,
+        dashscopeRegion: settings.dashscopeRegion,
+        dashscopeCustomUrl: settings.dashscopeCustomUrl,
+        ttsWsUrl: settings.ttsWsUrl,
+        ttsModel: settings.ttsModel,
+        ttsVoiceId: settings.ttsVoiceId,
+        ttsEnableEmotionInstruction: settings.ttsEnableEmotionInstruction,
+      },
+    });
+
+    if (res.ok && res.audioDataUrl) {
+      if (cacheable) {
+        await runtimeBridge.audioCacheSet(cacheKey, res.audioDataUrl);
+      }
+      return { ok: true, audioDataUrl: res.audioDataUrl, cached: false };
+    }
+    return { ok: false, error: res.error };
+  }
+
+  /**
+   * Pre-synthesize high-frequency core preset lines into local cache for 0ms instant playback.
+   * Runs with concurrency 2 so all 5 presets finish quickly while keeping connection usage light.
+   */
+  async prewarmCorePresets(
+    settings: UserSettings,
+    onProgress?: (progress: {
+      done: number;
+      total: number;
+      warmed: number;
+      skipped: number;
+      failed: number;
+    }) => void,
+  ): Promise<{ warmed: number; skipped: number; failed: number }> {
+    const coreScenes: SceneId[] = ['greeting', 'extract_success', 'red_loot', 'kia', 'poked'];
+    const total = coreScenes.length;
+    let done = 0;
+    let warmed = 0;
+    let skipped = 0;
+    let failed = 0;
+    let abortNoKey = false;
+
+    const pending: Array<{ sceneId: SceneId; line: string; emotion: EmotionId; voiceStyle: string }> = [];
+    for (const sceneId of coreScenes) {
+      const def = SCENE_MATRIX[sceneId];
+      const line = pickSceneLine(sceneId, settings.toxicLevel, settings.userTitle, 0);
+      const cacheKey = this.makeCacheKey(line, def.emotion, settings);
+      const existing = await runtimeBridge.audioCacheGet(cacheKey);
+      if (existing) {
+        skipped += 1;
+        done += 1;
+        onProgress?.({ done, total, warmed, skipped, failed });
+      } else {
+        pending.push({ sceneId, line, emotion: def.emotion, voiceStyle: def.voiceStyle });
+      }
+    }
+
+    let cursor = 0;
+    const worker = async () => {
+      while (!abortNoKey) {
+        const idx = cursor;
+        cursor += 1;
+        if (idx >= pending.length) break;
+        const item = pending[idx];
+        const res = await this.fetchOrCacheChunk(
+          item.line,
+          item.emotion,
+          item.voiceStyle,
+          true,
+          settings,
+        );
+        if (res.ok) {
+          warmed += 1;
+        } else {
+          failed += 1;
+          if (res.error === 'NO_API_KEY') {
+            abortNoKey = true;
+          }
+        }
+        done += 1;
+        onProgress?.({ done, total, warmed, skipped, failed });
+      }
+    };
+
+    const concurrency = Math.min(2, pending.length);
+    await Promise.all(Array.from({ length: concurrency }, () => worker()));
+
+    return { warmed, skipped, failed };
+  }
+
+  /**
+   * Play speech using Qwen TTS with:
+   * - Local preset audio cache (0ms playback for cached scenes)
+   * - Sentence-chunked parallel prefetch pipeline (plays 1st sentence immediately while prefetching rest)
+   * - Real-time Web Audio AnalyserNode lip-sync
+   */
+  async speak(params: {
+    text: string;
+    emotion?: EmotionId;
+    voiceStyle?: string;
+    cacheable?: boolean;
+    settings: UserSettings;
+    isGameFullscreen?: boolean;
+  }): Promise<{ mode: 'qwen_cached' | 'qwen_live' | 'browser_tts' | 'visual_only' | 'muted'; error?: string }> {
+    const { text, emotion, voiceStyle, cacheable = false, settings, isGameFullscreen } = params;
+
+    if (!settings.ttsEnabled || settings.ttsMuted || (isGameFullscreen && settings.muteInGame)) {
+      return { mode: 'muted' };
+    }
+
+    this.stopSpeaking();
+    const myGen = this.speakGeneration;
+
+    // For cacheable preset single-lines, check whole-line cache first for 0ms playback
+    if (cacheable) {
+      const wholeHit = await runtimeBridge.audioCacheGet(this.makeCacheKey(text, emotion, settings));
+      if (wholeHit) {
+        await this.playAudioDataUrlWithLipSync(wholeHit, settings.ttsVolume, myGen);
+        return { mode: 'qwen_cached' };
+      }
+    }
+
+    const chunks = cacheable ? [text.trim()] : splitIntoSpeakChunks(text);
+    if (chunks.length === 0) return { mode: 'visual_only' };
+
+    // Kick off first chunk immediately; prefetch second chunk concurrently once first starts
+    const firstRes = await this.fetchOrCacheChunk(chunks[0], emotion, voiceStyle, cacheable, settings);
+    if (myGen !== this.speakGeneration) {
+      return { mode: 'muted' };
+    }
+
+    if (firstRes.ok && firstRes.audioDataUrl) {
+      // Prefetch remaining chunks sequentially in background while playing current chunk
+      const pendingPromises: Array<Promise<{ ok: boolean; audioDataUrl?: string }>> = [];
+      for (let i = 1; i < chunks.length; i += 1) {
+        pendingPromises.push(this.fetchOrCacheChunk(chunks[i], emotion, voiceStyle, false, settings));
+      }
+
+      await this.playAudioDataUrlWithLipSync(firstRes.audioDataUrl, settings.ttsVolume, myGen);
+
+      for (const p of pendingPromises) {
+        if (myGen !== this.speakGeneration) break;
+        const nextChunk = await p;
+        if (myGen !== this.speakGeneration) break;
+        if (nextChunk.ok && nextChunk.audioDataUrl) {
+          await this.playAudioDataUrlWithLipSync(nextChunk.audioDataUrl, settings.ttsVolume, myGen);
+        }
+      }
+
+      return { mode: firstRes.cached ? 'qwen_cached' : 'qwen_live' };
+    }
+
+    const isUnconfigured = firstRes.error === 'NO_API_KEY';
+
+    if (settings.useBrowserSpeechFallback && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      this.speakWithBrowserSynthesis(text, emotion, settings.ttsVolume);
+      return { mode: 'browser_tts', error: isUnconfigured ? undefined : firstRes.error };
+    }
+
+    this.runVisualLipSyncPulse(text.length);
+    return { mode: 'visual_only', error: isUnconfigured ? undefined : firstRes.error };
+  }
+
+  private async playAudioDataUrlWithLipSync(
+    dataUrl: string,
+    volume: number,
+    generation: number,
+  ): Promise<void> {
+    if (generation !== this.speakGeneration) return;
+    try {
+      const AudioContextCtor = window.AudioContext || (window as any).webkitAudioContext;
+      if (!this.audioCtx) {
+        this.audioCtx = new AudioContextCtor();
+      }
+      if (this.audioCtx.state === 'suspended') {
+        await this.audioCtx.resume();
+      }
+
+      const response = await fetch(dataUrl);
+      const arrayBuffer = await response.arrayBuffer();
+      const audioBuffer = await this.audioCtx.decodeAudioData(arrayBuffer);
+      if (generation !== this.speakGeneration) return;
+
+      await new Promise<void>((resolve) => {
+        if (!this.audioCtx || generation !== this.speakGeneration) {
+          resolve();
+          return;
+        }
+        const source = this.audioCtx.createBufferSource();
+        source.buffer = audioBuffer;
+
+        const gainNode = this.audioCtx.createGain();
+        gainNode.gain.value = Math.max(0, Math.min(1, volume));
+
+        const analyser = this.audioCtx.createAnalyser();
+        analyser.fftSize = 256;
+
+        source.connect(analyser);
+        analyser.connect(gainNode);
+        gainNode.connect(this.audioCtx.destination);
+
+        this.currentSource = source;
+        const timeData = new Uint8Array(analyser.fftSize);
+
+        const updateMouth = () => {
+          if (this.currentSource !== source || generation !== this.speakGeneration) return;
+          analyser.getByteTimeDomainData(timeData);
+          let sumSq = 0;
+          for (let i = 0; i < timeData.length; i++) {
+            const norm = (timeData[i] - 128) / 128;
+            sumSq += norm * norm;
+          }
+          const rms = Math.sqrt(sumSq / timeData.length);
+          const amp = Math.min(1, rms * 4.2);
+          this.emitLipSync(amp, true);
+          this.rafId = requestAnimationFrame(updateMouth);
+        };
+
+        source.onended = () => {
+          if (this.currentSource === source) {
+            this.currentSource = null;
+            if (this.rafId !== null) {
+              cancelAnimationFrame(this.rafId);
+              this.rafId = null;
+            }
+            this.emitLipSync(0, false);
+          }
+          resolve();
+        };
+
+        source.start(0);
+        this.rafId = requestAnimationFrame(updateMouth);
+      });
+    } catch {
+      if (generation !== this.speakGeneration) return;
+      await new Promise<void>((resolve) => {
+        const audio = new Audio(dataUrl);
+        audio.volume = Math.max(0, Math.min(1, volume));
+        this.currentAudioEl = audio;
+        this.runVisualLipSyncPulse(28, false);
+        audio.onended = () => {
+          this.emitLipSync(0, false);
+          resolve();
+        };
+        audio.onerror = () => {
+          this.emitLipSync(0, false);
+          resolve();
+        };
+        audio.play().catch(() => resolve());
+      });
+    }
+  }
+
+  private speakWithBrowserSynthesis(text: string, emotion: EmotionId | undefined, volume: number) {
+    try {
+      const utter = new SpeechSynthesisUtterance(text);
+      utter.lang = 'zh-CN';
+      utter.volume = Math.max(0, Math.min(1, volume));
+      if (emotion === 'ecstatic' || emotion === 'excited') {
+        utter.rate = 1.14;
+        utter.pitch = 1.18;
+      } else if (emotion === 'sad' || emotion === 'sleepy' || emotion === 'worried') {
+        utter.rate = 0.92;
+        utter.pitch = 0.96;
+      } else if (emotion === 'annoyed') {
+        utter.rate = 1.12;
+        utter.pitch = 1.1;
+      } else {
+        utter.rate = 1.04;
+        utter.pitch = 1.08;
+      }
+
+      utter.onstart = () => this.runVisualLipSyncPulse(text.length, false);
+      utter.onend = () => this.stopSpeaking();
+      utter.onerror = () => this.stopSpeaking();
+      window.speechSynthesis.speak(utter);
+    } catch {
+      this.runVisualLipSyncPulse(text.length);
+    }
+  }
+
+  private runVisualLipSyncPulse(charCount: number, autoEnd = true) {
+    const durationMs = Math.min(4500, Math.max(1200, charCount * 75));
+    const start = Date.now();
+    let tick = 0;
+    this.simTimer = window.setInterval(() => {
+      tick += 1;
+      const elapsed = Date.now() - start;
+      if (autoEnd && elapsed >= durationMs) {
+        if (this.simTimer !== null) {
+          window.clearInterval(this.simTimer);
+          this.simTimer = null;
+        }
+        this.emitLipSync(0, false);
+        return;
+      }
+      const wave = Math.abs(Math.sin(tick * 0.95)) * 0.72 + (tick % 3 === 0 ? 0.2 : 0.08);
+      this.emitLipSync(Math.min(1, wave), true);
+    }, 85);
+  }
+
+  /**
+   * Push-to-Talk microphone capture using modern AudioWorkletNode (with ScriptProcessor fallback).
+   */
+  async startPttRecording(): Promise<{ ok: boolean; error?: string }> {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      return { ok: false, error: '当前环境不支持麦克风录音，请使用文字输入。' };
+    }
+    try {
+      this.mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const AudioContextCtor = window.AudioContext || (window as any).webkitAudioContext;
+      this.recAudioCtx = new AudioContextCtor({ sampleRate: 16000 });
+      this.recSampleRate = this.recAudioCtx.sampleRate;
+      const source = this.recAudioCtx.createMediaStreamSource(this.mediaStream);
+      this.recChunks = [];
+
+      if (this.recAudioCtx.audioWorklet && typeof AudioWorkletNode !== 'undefined') {
+        const blob = new Blob([PCM_CAPTURE_WORKLET_CODE], { type: 'application/javascript' });
+        const moduleUrl = URL.createObjectURL(blob);
+        try {
+          await this.recAudioCtx.audioWorklet.addModule(moduleUrl);
+          this.recWorkletNode = new AudioWorkletNode(this.recAudioCtx, 'hackclaw-pcm-capture');
+          this.recWorkletNode.port.onmessage = (ev: MessageEvent<Float32Array>) => {
+            if (ev.data && ev.data.length > 0) {
+              this.recChunks.push(new Float32Array(ev.data));
+            }
+          };
+          source.connect(this.recWorkletNode);
+          this.recWorkletNode.connect(this.recAudioCtx.destination);
+          return { ok: true };
+        } finally {
+          URL.revokeObjectURL(moduleUrl);
+        }
+      }
+
+      // Legacy fallback for older webviews without AudioWorklet
+      this.recLegacyNode = this.recAudioCtx.createScriptProcessor(4096, 1, 1);
+      this.recLegacyNode.onaudioprocess = (ev) => {
+        const input = ev.inputBuffer.getChannelData(0);
+        this.recChunks.push(new Float32Array(input));
+      };
+      source.connect(this.recLegacyNode);
+      this.recLegacyNode.connect(this.recAudioCtx.destination);
+      return { ok: true };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return { ok: false, error: `无法打开麦克风：${msg}` };
+    }
+  }
+
+  async stopPttAndTranscribe(settings: UserSettings): Promise<{ ok: boolean; text?: string; error?: string }> {
+    try {
+      if (this.recWorkletNode) {
+        this.recWorkletNode.disconnect();
+        this.recWorkletNode = null;
+      }
+      if (this.recLegacyNode) {
+        this.recLegacyNode.disconnect();
+        this.recLegacyNode = null;
+      }
+      if (this.recAudioCtx) {
+        await this.recAudioCtx.close().catch(() => {});
+        this.recAudioCtx = null;
+      }
+      if (this.mediaStream) {
+        for (const track of this.mediaStream.getTracks()) track.stop();
+        this.mediaStream = null;
+      }
+
+      if (this.recChunks.length === 0) {
+        return { ok: false, error: '未采集到有效语音，请按住按钮说话 1 秒以上。' };
+      }
+
+      const wavBase64 = encodeFloat32ChunksToWavBase64(this.recChunks, this.recSampleRate);
+      this.recChunks = [];
+
+      const res = await runtimeBridge.transcribeQwenAsr({
+        audioBase64: wavBase64,
+        mimeType: 'audio/wav',
+        hotwords: DELTA_FORCE_ASR_HOTWORDS,
+        settings: {
+          dashscopeApiKey: settings.dashscopeApiKey,
+          dashscopeRegion: settings.dashscopeRegion,
+          dashscopeCustomUrl: settings.dashscopeCustomUrl,
+          asrModel: settings.asrModel,
+        },
+      });
+      if (!res.ok && res.error === 'NO_API_KEY') {
+        return {
+          ok: false,
+          error: '请先在「设置 → 千问语音」中填写百炼 API Key（或配置环境变量 DASHSCOPE_API_KEY）以启用 Qwen ASR。',
+        };
+      }
+      return res;
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+}
+
+function encodeFloat32ChunksToWavBase64(chunks: Float32Array[], sampleRate: number): string {
+  const totalLen = chunks.reduce((acc, c) => acc + c.length, 0);
+  const merged = new Float32Array(totalLen);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.length;
+  }
+
+  const buffer = new ArrayBuffer(44 + merged.length * 2);
+  const view = new DataView(buffer);
+
+  const writeStr = (pos: number, str: string) => {
+    for (let i = 0; i < str.length; i++) {
+      view.setUint8(pos + i, str.charCodeAt(i));
+    }
+  };
+
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + merged.length * 2, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, 'data');
+  view.setUint32(40, merged.length * 2, true);
+
+  let samplePos = 44;
+  for (let i = 0; i < merged.length; i++) {
+    const clamped = Math.max(-1, Math.min(1, merged[i]));
+    view.setInt16(samplePos, clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff, true);
+    samplePos += 2;
+  }
+
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  const step = 0x8000;
+  for (let i = 0; i < bytes.length; i += step) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + step));
+  }
+  return btoa(binary);
+}
+
+export const voiceEngine = new VoiceEngine();

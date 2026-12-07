@@ -1,0 +1,88 @@
+import type { BondProgress, DailyBattleMemory, UserSettings } from '@shared/types';
+
+export function getTodayDateStr(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export const DEFAULT_SETTINGS: UserSettings = {
+  userTitle: '长官',
+  toxicLevel: 'normal',
+  favoriteMap: '零号大坝',
+  favoriteWeapon: 'M4A1 突击步枪',
+
+  llmBaseUrl: 'https://tokenhub.tencentmaas.com/v1',
+  llmApiKey: '',
+  llmModel: 'hy4-flash',
+  disableThinking: true,
+  dailyMessageLimit: 120,
+
+  dashscopeApiKey: '',
+  dashscopeRegion: 'beijing',
+  dashscopeCustomUrl: '',
+  ttsWsUrl: 'wss://cn-beijing.maas.qianwenaiapi.com/api-ws/v1/inference',
+  ttsModel: 'qwen-audio-3.1-tts-plus',
+  ttsVoiceId: 'longanhuan_v3.1',
+  ttsEnableEmotionInstruction: true,
+  asrModel: 'qwen3-asr-flash',
+  ttsEnabled: true,
+  ttsVolume: 0.85,
+  ttsMuted: false,
+  muteInGame: true,
+  useBrowserSpeechFallback: false,
+
+  coolxiBaseUrl: '',
+  enableElevenBackup: true,
+  enableTminiBackup: true,
+  passwordPollMinutes: 15,
+
+  petScale: 1,
+  clickThrough: false,
+  autoHideInGame: true,
+  autoLaunch: false,
+  longPlayReminderMinutes: 120,
+  avatarMode: 'photo_scene',
+  outfit: 'tactical',
+  live2dModelPath: '',
+  collectUnknownSlang: false,
+};
+
+export function createEmptyDailyMemory(date = getTodayDateStr()): DailyBattleMemory {
+  return {
+    date,
+    extractions: 0,
+    redLoots: 0,
+    deaths: 0,
+    consecutiveDeaths: 0,
+    heavyLosses: 0,
+    records: [],
+  };
+}
+
+export function createInitialBondProgress(date = getTodayDateStr()): BondProgress {
+  return {
+    xp: 15,
+    level: 1,
+    totalInteractions: 1,
+    companionMinutes: 0,
+    lastCheckInDate: date,
+  };
+}
+
+export const STORAGE_KEYS = {
+  SETTINGS: 'settings',
+  MEMORY: 'daily_memory',
+  BATTLE_HISTORY: 'battle_history',
+  LONG_TERM_MEMORY: 'long_term_memory',
+  BOND: 'bond_progress',
+  PET_POS: 'pet_position',
+  CHAT: 'chat_history',
+  TIMERS: 'craft_timers',
+  CUSTOM_SLANG: 'custom_slang',
+  MANUAL_PASSWORDS: 'manual_passwords',
+  DAILY_USAGE: 'daily_usage',
+  UNKNOWN_SLANG: 'unknown_slang_log',
+} as const;

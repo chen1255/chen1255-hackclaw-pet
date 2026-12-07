@@ -1,0 +1,535 @@
+import React from 'react';
+import {
+  Cpu,
+  Database,
+  ShieldAlert,
+  Sliders,
+  Trash2,
+  Volume2,
+} from 'lucide-react';
+import type { ToxicLevel, UserSettings } from '@shared/types';
+
+interface SettingsPanelProps {
+  settings: UserSettings;
+  envKeyStatus?: { hasEnvLlmKey: boolean; hasEnvDashscopeKey: boolean };
+  prewarmState?: { running: boolean; done: number; total: number; summary?: string };
+  onUpdateSettings: (patch: Partial<UserSettings>) => void;
+  onTestVoice: () => void;
+  onPrewarmVoices: () => void;
+  onClearAudioCache: () => void;
+  onClearAllLocalData: () => void;
+}
+
+export const SettingsPanel: React.FC<SettingsPanelProps> = ({
+  settings,
+  envKeyStatus,
+  prewarmState,
+  onUpdateSettings,
+  onTestVoice,
+  onPrewarmVoices,
+  onClearAudioCache,
+  onClearAllLocalData,
+}) => {
+  return (
+    <div className="panel-scroll">
+      {/* Persona & Interaction */}
+      <div className="section-card">
+        <div className="section-header">
+          <div className="section-title">
+            <Sliders size={14} color="var(--accent-teal)" />
+            <span>麦晓雯人设与桌宠交互</span>
+          </div>
+        </div>
+
+        <div className="field-grid">
+          <div className="field-inline">
+            <div className="field-row">
+              <label className="field-label">小麦对你的称呼</label>
+              <input
+                className="input"
+                value={settings.userTitle}
+                onChange={(e) => onUpdateSettings({ userTitle: e.target.value })}
+                placeholder="默认：长官"
+              />
+            </div>
+
+            <div className="field-row">
+              <label className="field-label">毒舌程度 (F-17)</label>
+              <select
+                className="select"
+                value={settings.toxicLevel}
+                onChange={(e) => onUpdateSettings({ toxicLevel: e.target.value as ToxicLevel })}
+              >
+                <option value="gentle">温柔（多安慰鼓励）</option>
+                <option value="normal">正常（护短轻调侃）</option>
+                <option value="spicy">嘴臭（损友犀利，绝不辱骂）</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="field-inline">
+            <div className="field-row">
+              <label className="field-label">常跑地图偏好</label>
+              <select
+                className="select"
+                value={settings.favoriteMap}
+                onChange={(e) => onUpdateSettings({ favoriteMap: e.target.value })}
+              >
+                <option value="零号大坝">零号大坝</option>
+                <option value="长弓溪谷">长弓溪谷</option>
+                <option value="巴克什">巴克什</option>
+                <option value="航天基地">航天基地</option>
+                <option value="潮汐监狱">潮汐监狱</option>
+              </select>
+            </div>
+
+            <div className="field-row">
+              <label className="field-label">常用主力武器</label>
+              <input
+                className="input"
+                value={settings.favoriteWeapon}
+                onChange={(e) => onUpdateSettings({ favoriteWeapon: e.target.value })}
+              />
+            </div>
+          </div>
+
+          <div className="field-row">
+            <label className="field-label">
+              <span>桌宠缩放比例</span>
+              <span className="mono">{Math.round(settings.petScale * 100)}%</span>
+            </label>
+            <input
+              type="range"
+              min={0.7}
+              max={1.3}
+              step={0.05}
+              value={settings.petScale}
+              onChange={(e) => onUpdateSettings({ petScale: Number(e.target.value) })}
+            />
+          </div>
+
+          <div className="field-row">
+            <label className="field-label">
+              <span>久坐护眼提醒时长（分钟）</span>
+              <span className="mono">{settings.longPlayReminderMinutes} 分钟</span>
+            </label>
+            <input
+              type="range"
+              min={30}
+              max={240}
+              step={15}
+              value={settings.longPlayReminderMinutes}
+              onChange={(e) =>
+                onUpdateSettings({ longPlayReminderMinutes: Number(e.target.value) })
+              }
+            />
+          </div>
+
+          <label className="toggle-row">
+            <span>游戏中全屏自动缩小免打扰 (F-04)</span>
+            <input
+              type="checkbox"
+              checked={settings.autoHideInGame}
+              onChange={(e) => onUpdateSettings({ autoHideInGame: e.target.checked })}
+            />
+          </label>
+
+          <label className="toggle-row">
+            <span>二创外观换装 (F-05 · 3 套造型)</span>
+            <select
+              className="select"
+              style={{ width: 190 }}
+              value={settings.outfit}
+              onChange={(e) =>
+                onUpdateSettings({
+                  outfit: e.target.value as 'tactical' | 'ink_cloud' | 'crimson_horn',
+                })
+              }
+            >
+              <option value="tactical">战术原版（银白短发·双刀背心）</option>
+              <option value="ink_cloud">水墨云图风（高马尾·虎头肩甲）</option>
+              <option value="crimson_horn">红角联动风（红双呆毛·绯红双角）</option>
+            </select>
+          </label>
+
+          <label className="toggle-row">
+            <span>桌宠 2D 渲染模式（立绘 / 骨骼 / Live2D）</span>
+            <select
+              className="select"
+              style={{ width: 190 }}
+              value={settings.avatarMode}
+              onChange={(e) =>
+                onUpdateSettings({
+                  avatarMode: e.target.value as 'photo_scene' | 'chibi_svg' | 'live2d_custom',
+                })
+              }
+            >
+              <option value="photo_scene">2D 写真差分立绘（推荐）</option>
+              <option value="chibi_svg">2D 手绘骨骼（按照片重绘）</option>
+              <option value="live2d_custom">Live2D 自定义插槽</option>
+            </select>
+          </label>
+
+          {settings.avatarMode === 'live2d_custom' && (
+            <div className="field-row">
+              <label className="field-label">Live2D .model3.json 路径或 URL</label>
+              <input
+                className="input mono"
+                value={settings.live2dModelPath}
+                onChange={(e) => onUpdateSettings({ live2dModelPath: e.target.value })}
+                placeholder="例如：file:///C:/models/hackclaw/model3.json"
+              />
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Tencent Cloud TokenHub Hy4 flash */}
+      <div className="section-card">
+        <div className="section-header">
+          <div className="section-title">
+            <Cpu size={14} color="var(--accent-teal)" />
+            <span>对话模型：腾讯混元 Hy4 flash (TokenHub)</span>
+          </div>
+          {envKeyStatus?.hasEnvLlmKey && (
+            <span className="status-badge verified">环境变量已就绪</span>
+          )}
+        </div>
+
+        <div className="field-grid">
+          <div className="field-row">
+            <label className="field-label">TokenHub Base URL (OpenAI 兼容)</label>
+            <input
+              className="input mono"
+              value={settings.llmBaseUrl}
+              onChange={(e) => onUpdateSettings({ llmBaseUrl: e.target.value })}
+              placeholder="https://tokenhub.tencentmaas.com/v1"
+            />
+          </div>
+
+          <div className="field-row">
+            <label className="field-label">TokenHub API Key（仅存本机，留空可读环境变量 TOKENHUB_API_KEY）</label>
+            <input
+              type="password"
+              className="input mono"
+              value={settings.llmApiKey}
+              onChange={(e) => onUpdateSettings({ llmApiKey: e.target.value })}
+              placeholder={
+                envKeyStatus?.hasEnvLlmKey
+                  ? '已通过环境变量 TOKENHUB_API_KEY 接入（可留空或填写覆盖）'
+                  : '留空则使用内置离线演示模式'
+              }
+            />
+          </div>
+
+          <div className="field-inline">
+            <div className="field-row">
+              <label className="field-label">Model ID</label>
+              <input
+                className="input mono"
+                value={settings.llmModel}
+                onChange={(e) => onUpdateSettings({ llmModel: e.target.value })}
+              />
+            </div>
+            <div className="field-row">
+              <label className="field-label">单日对话上限（控费）</label>
+              <input
+                type="number"
+                min={10}
+                max={1000}
+                className="input mono"
+                value={settings.dailyMessageLimit}
+                onChange={(e) =>
+                  onUpdateSettings({ dailyMessageLimit: Math.max(10, Number(e.target.value)) })
+                }
+              />
+            </div>
+          </div>
+
+          <label className="toggle-row">
+            <span>闲聊关闭深度思考 (thinking: disabled，降低首字延迟)</span>
+            <input
+              type="checkbox"
+              checked={settings.disableThinking}
+              onChange={(e) => onUpdateSettings({ disableThinking: e.target.checked })}
+            />
+          </label>
+        </div>
+      </div>
+
+      {/* Alibaba Cloud DashScope Qwen TTS & ASR */}
+      <div className="section-card">
+        <div className="section-header">
+          <div className="section-title">
+            <Volume2 size={14} color="var(--accent-teal)" />
+            <span>千问语音（专属音色 TTS + 热词 ASR）</span>
+            {envKeyStatus?.hasEnvDashscopeKey && (
+              <span className="status-badge verified">环境变量已就绪</span>
+            )}
+          </div>
+          <button type="button" className="btn btn-primary" style={{ padding: '4px 9px', fontSize: 11.5 }} onClick={onTestVoice}>
+            试听音色
+          </button>
+        </div>
+
+        <div className="field-grid">
+          <div className="field-row">
+            <label className="field-label">百炼 / 千问 API Key（仅存本机，留空也可读环境变量 DASHSCOPE_API_KEY）</label>
+            <input
+              type="password"
+              className="input mono"
+              value={settings.dashscopeApiKey}
+              onChange={(e) => onUpdateSettings({ dashscopeApiKey: e.target.value })}
+              placeholder="sk-... 或 sk-ws-..."
+            />
+          </div>
+
+          <div className="field-inline">
+            <div className="field-row">
+              <label className="field-label">服务地域</label>
+              <select
+                className="select"
+                value={settings.dashscopeRegion}
+                onChange={(e) =>
+                  onUpdateSettings({
+                    dashscopeRegion: e.target.value as 'beijing' | 'singapore' | 'custom',
+                  })
+                }
+              >
+                <option value="beijing">华北2（北京）</option>
+                <option value="singapore">新加坡（国际站）</option>
+                <option value="custom">自定义域名</option>
+              </select>
+            </div>
+            <div className="field-row">
+              <label className="field-label">TTS 模型（自动匹配 WS / HTTP）</label>
+              <select
+                className="select"
+                value={settings.ttsModel}
+                onChange={(e) => onUpdateSettings({ ttsModel: e.target.value })}
+              >
+                <option value="qwen-audio-3.1-tts-plus">qwen-audio-3.1-tts-plus（WS 推荐）</option>
+                <option value="qwen-audio-3.1-tts-flash">qwen-audio-3.1-tts-flash（WS 极速）</option>
+                <option value="qwen-audio-3.0-tts-plus">qwen-audio-3.0-tts-plus（WS）</option>
+                <option value="cosyvoice-v3-plus">cosyvoice-v3-plus（WS 复刻兼容）</option>
+                <option value="qwen3-tts-flash">qwen3-tts-flash（HTTP）</option>
+                <option value="qwen3-tts-vc-flash">qwen3-tts-vc-flash（HTTP 复刻）</option>
+                <option value="qwen3-tts-vd-flash">qwen3-tts-vd-flash（HTTP 设计）</option>
+                <option value="qwen3-tts-instruct-flash">qwen3-tts-instruct-flash（HTTP 指令）</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="field-row">
+            <label className="field-label">WebSocket 推理地址（Qwen-Audio / CosyVoice `tts_v2` 协议）</label>
+            <input
+              className="input mono"
+              value={settings.ttsWsUrl}
+              onChange={(e) => onUpdateSettings({ ttsWsUrl: e.target.value })}
+              placeholder="wss://cn-beijing.maas.qianwenaiapi.com/api-ws/v1/inference"
+            />
+          </div>
+
+          {settings.dashscopeRegion === 'custom' && (
+            <div className="field-row">
+              <label className="field-label">自定义 HTTP Host（用于 ASR / HTTP TTS）</label>
+              <input
+                className="input mono"
+                value={settings.dashscopeCustomUrl}
+                onChange={(e) => onUpdateSettings({ dashscopeCustomUrl: e.target.value })}
+                placeholder="https://dashscope.aliyuncs.com"
+              />
+            </div>
+          )}
+
+          <div className="field-inline">
+            <div className="field-row">
+              <label className="field-label">音色 ID（专属音色 / 系统音色）</label>
+              <input
+                className="input mono"
+                value={settings.ttsVoiceId}
+                onChange={(e) => onUpdateSettings({ ttsVoiceId: e.target.value })}
+                placeholder="longanhuan_v3.1 或专属音色 ID"
+              />
+            </div>
+            <div className="field-row">
+              <label className="field-label">ASR 语音识别模型</label>
+              <input
+                className="input mono"
+                value={settings.asrModel}
+                onChange={(e) => onUpdateSettings({ asrModel: e.target.value })}
+              />
+            </div>
+          </div>
+
+          <label className="toggle-row">
+            <span>随场景下发自然语言情绪指令 instruction（仅支持指令的音色开启）</span>
+            <input
+              type="checkbox"
+              checked={settings.ttsEnableEmotionInstruction}
+              onChange={(e) =>
+                onUpdateSettings({ ttsEnableEmotionInstruction: e.target.checked })
+              }
+            />
+          </label>
+
+          <div className="field-row">
+            <label className="field-label">
+              <span>播报音量</span>
+              <span className="mono">{Math.round(settings.ttsVolume * 100)}%</span>
+            </label>
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.05}
+              value={settings.ttsVolume}
+              onChange={(e) => onUpdateSettings({ ttsVolume: Number(e.target.value) })}
+            />
+          </div>
+
+          <label className="toggle-row">
+            <span>对局全屏时默认静音（不干扰听脚步）</span>
+            <input
+              type="checkbox"
+              checked={settings.muteInGame}
+              onChange={(e) => onUpdateSettings({ muteInGame: e.target.checked })}
+            />
+          </label>
+
+          <label className="toggle-row">
+            <span>未配置千问 Key 时使用浏览器本地语音兜底</span>
+            <input
+              type="checkbox"
+              checked={settings.useBrowserSpeechFallback}
+              onChange={(e) =>
+                onUpdateSettings({ useBrowserSpeechFallback: e.target.checked })
+              }
+            />
+          </label>
+
+          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={prewarmState?.running}
+              onClick={onPrewarmVoices}
+            >
+              {prewarmState?.running
+                ? `预热中 (${prewarmState.done}/${prewarmState.total})…`
+                : '预热高频语音（零延迟）'}
+            </button>
+            <button type="button" className="btn btn-ghost" onClick={onClearAudioCache}>
+              清空语音缓存
+            </button>
+          </div>
+
+          {prewarmState?.summary && (
+            <div style={{ fontSize: 11.5, color: 'var(--accent-teal)' }}>
+              {prewarmState.summary}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Windows Global Shortcuts & Security Note */}
+      <div className="section-card">
+        <div className="section-header">
+          <div className="section-title">
+            <span>Windows 桌宠全局热键、自启与多屏说明</span>
+          </div>
+        </div>
+        <label className="toggle-row" style={{ marginBottom: 8 }}>
+          <span>Windows 开机自动启动骇爪小麦桌宠</span>
+          <input
+            type="checkbox"
+            checked={settings.autoLaunch}
+            onChange={(e) => onUpdateSettings({ autoLaunch: e.target.checked })}
+          />
+        </label>
+        <div style={{ fontSize: 11.5, lineHeight: 1.75, color: 'var(--text-secondary)' }}>
+          • <span className="mono">Alt + Shift + P</span>：游戏内不切窗直接语音播报今日密码
+          <br />• <span className="mono">Alt + Shift + V</span>：快速切到对话语音输入（配合按住说话）
+          <br />• <span className="mono">Alt + Shift + H</span>：呼出 / 隐藏战术助手抽屉
+          <br />• <span className="mono">Alt + Shift + M</span>：一键切换语音静音 ·{' '}
+          <span className="mono">Alt + Shift + X</span>：一键点击穿透
+          <br />• 右键任务栏托盘可随时在<strong>主屏 / 副屏</strong>间切换小麦所在显示器（重启自动记住屏幕与桌宠位置）；Windows 端 API Key 自动通过系统 DPAPI（`safeStorage`）加密落盘。
+        </div>
+      </div>
+
+      {/* Data Sources */}
+      <div className="section-card">
+        <div className="section-header">
+          <div className="section-title">
+            <Database size={14} color="var(--accent-teal)" />
+            <span>实时数据源聚合配置（多源交叉核验）</span>
+          </div>
+        </div>
+
+        <div className="field-grid">
+          <div className="field-row">
+            <label className="field-label">主源：自部署 coolxi-tech/deltaforce 地址（可选）</label>
+            <input
+              className="input mono"
+              value={settings.coolxiBaseUrl}
+              onChange={(e) => onUpdateSettings({ coolxiBaseUrl: e.target.value })}
+              placeholder="例如 http://127.0.0.1:8000"
+            />
+          </div>
+
+          <label className="toggle-row">
+            <span>启用备源 1：dfapi.eleven.icu（密码 + 特勤处利润）</span>
+            <input
+              type="checkbox"
+              checked={settings.enableElevenBackup}
+              onChange={(e) => onUpdateSettings({ enableElevenBackup: e.target.checked })}
+            />
+          </label>
+
+          <label className="toggle-row">
+            <span>启用备源 2：tmini.net 每日密码接口</span>
+            <input
+              type="checkbox"
+              checked={settings.enableTminiBackup}
+              onChange={(e) => onUpdateSettings({ enableTminiBackup: e.target.checked })}
+            />
+          </label>
+
+          <label className="toggle-row">
+            <span>本地记录未识别新黑话（脱敏，用于自主补充词库）</span>
+            <input
+              type="checkbox"
+              checked={settings.collectUnknownSlang}
+              onChange={(e) => onUpdateSettings({ collectUnknownSlang: e.target.checked })}
+            />
+          </label>
+        </div>
+      </div>
+
+      {/* Compliance & Local Privacy Wipe */}
+      <div className="compliance-box">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 5 }}>
+          <ShieldAlert size={14} color="var(--accent-teal)" />
+          <strong>非盈利粉丝二创 · 安全与合规声明</strong>
+        </div>
+        <div>
+          • 本项目为<strong>非盈利免费粉丝二创作品</strong>，非《三角洲行动》官方产品；角色名称及原作版权归腾讯所有，2D 形象为原创矢量绘制，未使用任何官方拆包素材。
+          <br />
+          • <strong>ACE 反作弊红线保障</strong>：仅执行只读进程名检测与前台状态判断，严禁内存读写、注入、Hook、宏及后台自动截屏；截图点评仅处理用户主动拖入的图片。
+          <br />
+          • <strong>声音权与开源协议</strong>：自定义千问音色须确保来源合法（自录/授权/AI 设计，切勿克隆官方 CV）；适配开源项目 coolxi-tech/deltaforce（CC BY-NC-SA 4.0）、ThelevenFD/zhenxun_plugin_DFMInfo（Apache-2.0）、tooplick/nekro_delta_password（MIT）。
+          <br />
+          • <strong>本地隐私</strong>：API Key、对话记录、战况记忆全部保存在本机，语音默认不落盘存储，不收集任何游戏账号凭证。
+        </div>
+      </div>
+
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>一键清除全部本地聊天记录、记忆与配置</span>
+        <button type="button" className="btn btn-danger" onClick={onClearAllLocalData}>
+          <Trash2 size={13} />
+          清除本地隐私数据
+        </button>
+      </div>
+    </div>
+  );
+};

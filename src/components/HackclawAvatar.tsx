@@ -1,0 +1,931 @@
+import React, { useEffect, useState } from 'react';
+import type { ActionId, AvatarMode, EmotionId, OutfitId } from '@shared/types';
+import { OUTFIT_SCENE_SPRITES, resolveSceneSprite } from '../data/spriteManifest';
+import { Live2DCanvas } from './Live2DCanvas';
+
+let spritesPreloaded = false;
+function preloadAllSpritesOnce() {
+  if (spritesPreloaded || typeof window === 'undefined') return;
+  spritesPreloaded = true;
+  const uniqueSrcs = new Set<string>();
+  for (const outfitMap of Object.values(OUTFIT_SCENE_SPRITES)) {
+    for (const spec of Object.values(outfitMap)) {
+      uniqueSrcs.add(spec.src);
+    }
+  }
+  for (const src of uniqueSrcs) {
+    const img = new Image();
+    img.src = src;
+  }
+}
+
+interface HackclawAvatarProps {
+  emotion: EmotionId;
+  actionId: ActionId;
+  mouthOpen: number; // 0.0 ~ 1.0 real-time audio amplitude
+  isSpeaking: boolean;
+  avatarMode: AvatarMode;
+  outfit?: OutfitId;
+  live2dModelPath: string;
+  onFallbackToChibi?: () => void;
+}
+
+/**
+ * Scene-matched 2D comic & tactical SVG overlay rendered cleanly over the transparent
+ * user-photo chibi sprites so every one of the 14 scenes has distinct visual storytelling.
+ */
+const PhotoSceneFxOverlay: React.FC<{
+  actionId: ActionId;
+  emotion: EmotionId;
+  isSpeaking: boolean;
+  mouthOpen: number;
+  outfit: OutfitId;
+}> = ({ actionId, emotion, isSpeaking, mouthOpen, outfit }) => {
+  const accent =
+    outfit === 'crimson_horn' ? '#f87171' : outfit === 'ink_cloud' ? '#f59e0b' : '#2dd4bf';
+
+  return (
+    <svg
+      className="photo-fx-overlay"
+      viewBox="0 0 240 250"
+      width="240"
+      height="250"
+      aria-hidden="true"
+      style={{ overflow: 'visible' }}
+    >
+      {/* Audio-reactive comms voice arc at base when speaking */}
+      {isSpeaking && (
+        <g transform="translate(120 226)">
+          <ellipse
+            cx="0"
+            cy="0"
+            rx={44 + mouthOpen * 18}
+            ry={9 + mouthOpen * 4}
+            fill="none"
+            stroke={accent}
+            strokeWidth="2.2"
+            strokeOpacity={0.35 + mouthOpen * 0.55}
+            strokeDasharray="6 4"
+          />
+          {[-20, -10, 0, 10, 20].map((bx, i) => {
+            const barH = 4 + Math.max(0.15, mouthOpen) * (i === 2 ? 14 : i === 1 || i === 3 ? 10 : 7);
+            return (
+              <rect
+                key={bx}
+                x={bx - 2}
+                y={-barH / 2}
+                width="4"
+                height={barH}
+                rx="2"
+                fill={accent}
+                opacity="0.88"
+              />
+            );
+          })}
+        </g>
+      )}
+
+      {/* 1. Greeting: cheerful sparkles + HI sticker */}
+      {actionId === 'wave' && (
+        <g>
+          <g className="hc-float-particle" transform="translate(184 44)">
+            <rect x="-18" y="-12" width="36" height="22" rx="11" fill="#131c26" stroke="#2dd4bf" strokeWidth="2.2" />
+            <text x="0" y="3" textAnchor="middle" fill="#5eead4" fontSize="11" fontWeight="800" fontFamily="monospace">
+              HI!
+            </text>
+          </g>
+          <path
+            className="hc-float-particle"
+            d="M42 54 L46 44 L50 54 L60 58 L50 62 L46 72 L42 62 L32 58 Z"
+            fill="#facc15"
+            stroke="#3d3835"
+            strokeWidth="1.4"
+          />
+        </g>
+      )}
+
+      {/* 2. Password Update: Holographic 0xDF Signal Decoder + Cyan Scan Waves */}
+      {actionId === 'decode' && (
+        <g>
+          <g transform="translate(168 128)" className="hc-float-particle">
+            <rect x="-4" y="-2" width="54" height="62" rx="9" fill="#0d1722" stroke="#2dd4bf" strokeWidth="2.4" />
+            <rect x="2" y="5" width="42" height="36" rx="4" fill="#062830" stroke="#5eead4" strokeWidth="1" />
+            <text x="23" y="21" textAnchor="middle" fill="#5eead4" fontSize="11" fontWeight="800" fontFamily="monospace">
+              0xDF
+            </text>
+            <line x1="7" y1="29" x2="39" y2="29" stroke="#2dd4bf" strokeWidth="2" strokeDasharray="4 2" />
+            <circle cx="11" cy="50" r="3" fill="#2dd4bf" />
+            <circle cx="23" cy="50" r="3" fill="#facc15" />
+            <circle cx="35" cy="50" r="3" fill="#f87171" />
+            <path d="M10 -10 Q23 -20 36 -10" fill="none" stroke="#2dd4bf" strokeWidth="2.2" strokeLinecap="round" />
+            <path d="M4 -17 Q23 -30 42 -17" fill="none" stroke="#5eead4" strokeWidth="1.8" strokeLinecap="round" opacity="0.7" />
+          </g>
+          <text x="36" y="64" fill="#2dd4bf" fontSize="10" fontWeight="700" fontFamily="monospace" opacity="0.85">
+            1011
+          </text>
+        </g>
+      )}
+
+      {/* 3. Game Start: Tactical Comms Wave + Ready Blade Slash */}
+      {actionId === 'headphones' && (
+        <g>
+          <path d="M26 98 Q18 112 26 126" fill="none" stroke="#38bdf8" strokeWidth="2.6" strokeLinecap="round" />
+          <path d="M18 92 Q8 112 18 132" fill="none" stroke="#38bdf8" strokeWidth="2" strokeLinecap="round" opacity="0.6" />
+          <path d="M214 98 Q222 112 214 126" fill="none" stroke="#38bdf8" strokeWidth="2.6" strokeLinecap="round" />
+          <g transform="translate(184 44)" className="hc-float-particle">
+            <rect x="-24" y="-12" width="48" height="22" rx="11" fill="#0f172a" stroke="#38bdf8" strokeWidth="2.2" />
+            <text x="0" y="3" textAnchor="middle" fill="#7dd3fc" fontSize="10.5" fontWeight="800" fontFamily="sans-serif">
+              出击!
+            </text>
+          </g>
+        </g>
+      )}
+
+      {/* 4. In-Game Stealth: Quiet Shhh Bubble + Low Radar */}
+      {actionId === 'corner_hide' && (
+        <g>
+          <g transform="translate(182 68)">
+            <rect x="-20" y="-13" width="40" height="24" rx="12" fill="#101822" stroke="#2dd4bf" strokeWidth="2" />
+            <text x="0" y="3" textAnchor="middle" fill="#99f6e4" fontSize="11" fontWeight="700">
+              嘘…
+            </text>
+          </g>
+          <ellipse cx="120" cy="218" rx="68" ry="11" fill="none" stroke="#2dd4bf" strokeWidth="1.5" strokeDasharray="5 5" opacity="0.5" />
+        </g>
+      )}
+
+      {/* 5. Extraction Success: Flying Havoc Gold Coins & Sparkles */}
+      {actionId === 'cheer_coins' && (
+        <g>
+          {[
+            { x: 34, y: 66, r: 9 },
+            { x: 204, y: 54, r: 10 },
+            { x: 46, y: 142, r: 8 },
+            { x: 202, y: 132, r: 8 },
+          ].map((c, idx) => (
+            <g key={idx} className="hc-float-particle" style={{ animationDelay: `${idx * 0.25}s` }}>
+              <circle cx={c.x} cy={c.y} r={c.r} fill="#facc15" stroke="#92400e" strokeWidth="2" />
+              <text x={c.x} y={c.y + 3.5} textAnchor="middle" fill="#78350f" fontSize="9" fontWeight="800">
+                ¥
+              </text>
+            </g>
+          ))}
+        </g>
+      )}
+
+      {/* 6. Red Loot Takeoff: Legendary Crimson-Gold Diamond Starburst */}
+      {actionId === 'takeoff' && (
+        <g>
+          <ellipse
+            cx="120"
+            cy="126"
+            rx="94"
+            ry="94"
+            fill="none"
+            stroke="#f87171"
+            strokeWidth="2.4"
+            strokeDasharray="10 7"
+            opacity="0.55"
+          />
+          <g className="hc-float-particle" transform="translate(42 36)">
+            <polygon points="0,-16 14,-2 0,16 -14,-2" fill="#ef4444" stroke="#fecaca" strokeWidth="2" />
+            <polygon points="0,-16 6,-2 0,6 -6,-2" fill="#fca5a5" opacity="0.8" />
+          </g>
+          <g className="hc-float-particle" transform="translate(198 34)" style={{ animationDelay: '0.3s' }}>
+            <path d="M0 -12 L3 -3 L12 0 L3 3 L0 12 L-3 3 L-12 0 L-3 -3 Z" fill="#facc15" stroke="#3d3835" strokeWidth="1.2" />
+          </g>
+          <g transform="translate(120 22)">
+            <rect x="-32" y="-11" width="64" height="21" rx="10.5" fill="#7f1d1d" stroke="#fca5a5" strokeWidth="1.8" />
+            <text x="0" y="3" textAnchor="middle" fill="#fef08a" fontSize="10.5" fontWeight="800">
+              出大红啦!
+            </text>
+          </g>
+        </g>
+      )}
+
+      {/* 7. KIA: Stormcloud + Lightning + Comic Teardrops */}
+      {actionId === 'hold_head' && (
+        <g>
+          <g transform="translate(120 24)">
+            <path
+              d="M-34 10 C-42 10 -44 -4 -30 -6 C-26 -18 -4 -20 4 -10 C16 -16 32 -10 32 2 C42 4 40 14 28 14 L-28 14 Z"
+              fill="#475569"
+              stroke="#1e293b"
+              strokeWidth="2.4"
+            />
+            <polygon points="-2,12 -10,25 -1,25 -6,38 10,22 1,22 6,12" fill="#facc15" stroke="#713f12" strokeWidth="1.2" />
+          </g>
+          <path
+            className="hc-float-particle"
+            d="M44 106 Q36 118 44 126 Q52 118 44 106 Z"
+            fill="#60a5fa"
+            stroke="#1e3a8a"
+            strokeWidth="1.6"
+          />
+          <path
+            className="hc-float-particle"
+            style={{ animationDelay: '0.4s' }}
+            d="M196 104 Q188 116 196 124 Q204 116 196 104 Z"
+            fill="#60a5fa"
+            stroke="#1e3a8a"
+            strokeWidth="1.6"
+          />
+        </g>
+      )}
+
+      {/* 8. Loss Streak Comfort: Warm Steaming Cup + Tiny Medkit */}
+      {actionId === 'pass_water' && (
+        <g>
+          <g transform="translate(182 154)" className="hc-float-particle">
+            <rect x="-14" y="-8" width="28" height="32" rx="6" fill="#fef3c7" stroke="#3d3835" strokeWidth="2.4" />
+            <path d="M14 -1 C23 -1 23 15 14 15" fill="none" stroke="#3d3835" strokeWidth="2.4" />
+            <rect x="-10" y="-2" width="20" height="8" rx="2" fill="#93c5fd" opacity="0.65" />
+            <path d="M-5 -14 Q-9 -21 -4 -26" fill="none" stroke="#e2e8f0" strokeWidth="2" strokeLinecap="round" />
+            <path d="M5 -14 Q1 -21 6 -26" fill="none" stroke="#e2e8f0" strokeWidth="2" strokeLinecap="round" />
+          </g>
+          <g transform="translate(46 164)">
+            <rect x="-14" y="-12" width="28" height="22" rx="5" fill="#f8fafc" stroke="#3d3835" strokeWidth="2.2" />
+            <path d="M-4 -1 H4 M0 -5 V3" stroke="#ef4444" strokeWidth="3.2" strokeLinecap="round" />
+          </g>
+          <text x="48" y="64" fill="#fbbf24" fontSize="16">
+            ♥
+          </text>
+        </g>
+      )}
+
+      {/* 9. Heavy Loss: Turned-out Empty Pocket + Fleeing Coin + Sweatdrop */}
+      {actionId === 'empty_pockets' && (
+        <g>
+          <path d="M188 64 Q198 78 188 88 Q178 78 188 64 Z" fill="#38bdf8" stroke="#0c4a6e" strokeWidth="1.8" />
+          <g transform="translate(46 160)" className="hc-float-particle">
+            <circle cx="0" cy="0" r="10" fill="#facc15" stroke="#92400e" strokeWidth="2" opacity="0.78" />
+            <path d="M-10 -2 C-20 -10 -22 -2 -12 3" fill="#f8fafc" stroke="#475569" strokeWidth="1.4" />
+            <path d="M10 -2 C20 -10 22 -2 12 3" fill="#f8fafc" stroke="#475569" strokeWidth="1.4" />
+            <text x="0" y="3.5" textAnchor="middle" fill="#78350f" fontSize="9" fontWeight="800">
+              ¥
+            </text>
+          </g>
+          <g transform="translate(188 164)">
+            <rect x="-24" y="-11" width="48" height="22" rx="11" fill="#1e293b" stroke="#94a3b8" strokeWidth="1.8" />
+            <text x="0" y="3.5" textAnchor="middle" fill="#cbd5e1" fontSize="10" fontWeight="700">
+              兜空了
+            </text>
+          </g>
+        </g>
+      )}
+
+      {/* 10. Long Play Reminder: Wellness Green Tea + Stretch Sparkles */}
+      {actionId === 'stretch' && (
+        <g>
+          <g transform="translate(186 164)">
+            <rect x="-12" y="-8" width="24" height="26" rx="6" fill="#dcfce7" stroke="#3d3835" strokeWidth="2.2" />
+            <path d="M12 -2 C19 -2 19 10 12 10" fill="none" stroke="#3d3835" strokeWidth="2.2" />
+            <path d="M-3 -14 Q-6 -20 -2 -24 M4 -14 Q1 -20 5 -24" fill="none" stroke="#86efac" strokeWidth="2" strokeLinecap="round" />
+          </g>
+          <g transform="translate(52 50)" className="hc-float-particle">
+            <rect x="-28" y="-11" width="56" height="22" rx="11" fill="#064e3b" stroke="#34d399" strokeWidth="2" />
+            <text x="0" y="3" textAnchor="middle" fill="#a7f3d0" fontSize="10" fontWeight="700">
+              喝水休息
+            </text>
+          </g>
+        </g>
+      )}
+
+      {/* 11. Late Night: Glowing Crescent Moon + Twinkling Stars */}
+      {actionId === 'yawn' && (
+        <g>
+          <path
+            d="M192 34 A15 15 0 1 0 206 58 A11 11 0 1 1 192 34 Z"
+            fill="#fde047"
+            stroke="#854d0e"
+            strokeWidth="1.6"
+          />
+          <circle cx="46" cy="54" r="3" fill="#e0e7ff" className="hc-float-particle" />
+          <circle cx="170" cy="64" r="2.2" fill="#fde047" className="hc-float-particle" />
+          <text x="42" y="96" fill="#c7d2fe" fontSize="13" fontWeight="700" className="hc-zzz">
+            哈欠~
+          </text>
+        </g>
+      )}
+
+      {/* 12. Idle Sleep: Floating Zzz + Spinning Data Dagger */}
+      {actionId === 'spin_dagger_sleep' && (
+        <g>
+          <text x="172" y="64" fill="#94a3b8" fontSize="18" fontWeight="800" className="hc-zzz">
+            Z
+          </text>
+          <text x="190" y="46" fill="#cbd5e1" fontSize="14" fontWeight="800" className="hc-zzz" style={{ animationDelay: '0.5s' }}>
+            z
+          </text>
+          <text x="204" y="34" fill="#e2e8f0" fontSize="11" fontWeight="800" className="hc-zzz" style={{ animationDelay: '1s' }}>
+            z
+          </text>
+          <g className="hc-dagger-spin" style={{ transformOrigin: '48px 156px' }}>
+            <polygon points="48,136 53,156 48,162 43,156" fill="#e2e8f0" stroke="#2dd4bf" strokeWidth="1.8" />
+            <rect x="45.5" y="162" width="5" height="12" rx="1.5" fill="#334155" />
+          </g>
+        </g>
+      )}
+
+      {/* 13. Poked Dodge: Tsundere Anger Mark + Blush Sparks */}
+      {actionId === 'dodge' && (
+        <g>
+          <g transform="translate(184 48)" stroke="#ef4444" strokeWidth="3" strokeLinecap="round" fill="none">
+            <path d="M-8 -8 L-2 -2 L-8 4" />
+            <path d="M8 -8 L2 -2 L8 4" />
+            <path d="M-8 10 L-2 4 L4 10" />
+            <path d="M8 10 L2 4" />
+          </g>
+          <g transform="translate(46 66)" className="hc-float-particle">
+            <rect x="-24" y="-11" width="48" height="22" rx="11" fill="#4c0519" stroke="#fb7185" strokeWidth="2" />
+            <text x="0" y="3" textAnchor="middle" fill="#fecdd3" fontSize="10" fontWeight="800">
+              别戳啦!
+            </text>
+          </g>
+        </g>
+      )}
+
+      {/* 14. Season Event: Glowing Supply Crate + Festive Sparkles */}
+      {actionId === 'unbox' && (
+        <g>
+          <g transform="translate(48 164)" className="hc-float-particle">
+            <rect x="-18" y="-12" width="36" height="26" rx="5" fill="#1e293b" stroke="#facc15" strokeWidth="2.2" />
+            <line x1="-18" y1="-2" x2="18" y2="-2" stroke="#2dd4bf" strokeWidth="2" />
+            <rect x="-5" y="-6" width="10" height="8" rx="2" fill="#facc15" />
+          </g>
+          <path
+            className="hc-float-particle"
+            d="M192 42 L195 34 L198 42 L206 45 L198 48 L195 56 L192 48 L184 45 Z"
+            fill="#facc15"
+            stroke="#3d3835"
+            strokeWidth="1.2"
+          />
+          <circle cx="44" cy="54" r="4" fill="#2dd4bf" className="hc-float-particle" />
+        </g>
+      )}
+
+      {/* Subtle mood tag badge if ecstatic without explicit takeoff */}
+      {emotion === 'ecstatic' && actionId !== 'takeoff' && (
+        <path
+          className="hc-float-particle"
+          d="M194 52 L197 44 L200 52 L208 55 L200 58 L197 66 L194 58 L186 55 Z"
+          fill="#facc15"
+        />
+      )}
+    </svg>
+  );
+};
+
+/**
+ * High-fidelity 2D Hackclaw (Mai Xiaowen / 骇爪小麦) Avatar Stage supporting:
+ * 1. `photo_scene` (Default): Uses the 13 transparent 2D sprites extracted from the user's
+ *    9 uploaded Mai Xiaowen photos across 3 outfits (`tactical`, `ink_cloud`, `crimson_horn`),
+ *    paired with 14 scene-specific 2D comic/tactical prop overlays, mouse-tilt parallax,
+ *    breathing animation, and real-time audio-amplitude voice response.
+ * 2. `chibi_svg`: Photo-faithful hand-drawn 2D skeletal vector chibi matching the exact design
+ *    of all 9 reference photos (silver-white hair with left braid / high ponytail / crimson horns,
+ *    lilac or starry eyes, dark tactical respirator mask, striped scarf, olive dual-knife vest),
+ *    with full 14 skeletal animations, cursor eye tracking, blinking, and lip-sync.
+ * 3. `live2d_custom`: Reserved `.model3.json` slot.
+ */
+export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
+  emotion,
+  actionId,
+  mouthOpen,
+  isSpeaking,
+  avatarMode,
+  outfit = 'tactical',
+  live2dModelPath,
+  onFallbackToChibi,
+}) => {
+  const [isBlinking, setIsBlinking] = useState(false);
+  const [gaze, setGaze] = useState({ x: 0, y: 0 });
+  const [tilt, setTilt] = useState({ rx: 0, ry: 0 });
+
+  // Natural blinking loop (for vector mode)
+  useEffect(() => {
+    let timeoutId: number;
+    const scheduleBlink = () => {
+      const wait = 2400 + Math.random() * 2800;
+      timeoutId = window.setTimeout(() => {
+        setIsBlinking(true);
+        window.setTimeout(() => {
+          setIsBlinking(false);
+          scheduleBlink();
+        }, 145);
+      }, wait);
+    };
+    scheduleBlink();
+    return () => window.clearTimeout(timeoutId);
+  }, []);
+
+  // Subtle eye gaze + 3D parallax tilt toward cursor
+  useEffect(() => {
+    const handleMove = (e: MouseEvent) => {
+      const nx = (e.clientX / Math.max(1, window.innerWidth) - 0.5) * 2;
+      const ny = (e.clientY / Math.max(1, window.innerHeight) - 0.5) * 2;
+      setGaze({
+        x: Math.max(-2.6, Math.min(2.6, nx * 2.6)),
+        y: Math.max(-1.8, Math.min(1.8, ny * 1.8)),
+      });
+      setTilt({
+        rx: Math.max(-5, Math.min(5, -ny * 4.5)),
+        ry: Math.max(-7, Math.min(7, nx * 6.5)),
+      });
+    };
+    window.addEventListener('mousemove', handleMove, { passive: true });
+    return () => window.removeEventListener('mousemove', handleMove);
+  }, []);
+
+  useEffect(() => {
+    preloadAllSpritesOnce();
+  }, []);
+
+  // Live2D Cubism 4 dynamic runtime bridge
+  if (avatarMode === 'live2d_custom') {
+    return (
+      <Live2DCanvas
+        modelPath={live2dModelPath}
+        actionId={actionId}
+        emotion={emotion}
+        mouthOpen={mouthOpen}
+        gaze={gaze}
+        onFallbackToPhoto={onFallbackToChibi}
+      />
+    );
+  }
+
+  // ==================== MODE 1: Photo-Based 2D Scene Sprite Engine (Default) ====================
+  if (avatarMode === 'photo_scene') {
+    const spec = resolveSceneSprite(outfit, actionId);
+    const speakLift = isSpeaking ? -Math.min(6, mouthOpen * 8) : 0;
+    const speakPulse = isSpeaking ? 1 + mouthOpen * 0.032 : 1;
+    const spriteTransform = [
+      `perspective(650px)`,
+      `rotateX(${tilt.rx.toFixed(1)}deg)`,
+      `rotateY(${tilt.ry.toFixed(1)}deg)`,
+      `translateY(${(spec.offsetY ?? 0) + speakLift}px)`,
+      `scale(${((spec.scale ?? 1) * speakPulse).toFixed(3)})`,
+      spec.flipX ? 'scaleX(-1)' : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+
+    return (
+      <div
+        className={`hc-photo-stage hc-action-${actionId}`}
+        role="img"
+        aria-label={`骇爪麦晓雯 2D 桌宠（${outfit} · 动作：${actionId}）`}
+      >
+        <div
+          className="hc-photo-aura"
+          style={{
+            background: `radial-gradient(circle, ${spec.auraColor} 0%, rgba(15, 23, 32, 0) 70%)`,
+          }}
+        />
+        <div className="hc-body-rig hc-photo-rig">
+          <img
+            key={`${outfit}-${spec.fileName}`}
+            src={spec.src}
+            alt="骇爪小麦 2D 立绘"
+            className="hc-photo-sprite"
+            draggable={false}
+            onError={(e) => {
+              const img = e.currentTarget;
+              if (!img.dataset.retried) {
+                img.dataset.retried = '1';
+                img.src = `${spec.src}?r=${Date.now()}`;
+              } else if (img.dataset.retried === '1') {
+                img.dataset.retried = '2';
+                img.src = './sprites/tactical_dagger.png';
+              }
+            }}
+            style={{
+              transform: spriteTransform,
+              filter: spec.filter,
+            }}
+          />
+        </div>
+        <PhotoSceneFxOverlay
+          actionId={actionId}
+          emotion={emotion}
+          isSpeaking={isSpeaking}
+          mouthOpen={mouthOpen}
+          outfit={outfit}
+        />
+      </div>
+    );
+  }
+
+  // ==================== MODE 2: Photo-Faithful 2D Vector Chibi Rig (3 Outfits x 14 Actions) ====================
+  const isInkCloud = outfit === 'ink_cloud';
+  const isCrimson = outfit === 'crimson_horn';
+
+  const outlineColor = '#3c3633';
+  const accentPrimary = isCrimson ? '#ef4444' : isInkCloud ? '#f59e0b' : '#2dd4bf';
+  const eyeIris = isCrimson ? '#9e6b78' : isInkCloud ? '#8d7cb2' : '#a47ec4';
+  const topMain = isCrimson ? '#c94c42' : isInkCloud ? '#23242b' : '#6d745a';
+  const topSecondary = isCrimson ? '#2d282b' : isInkCloud ? '#ebe6dc' : '#586772';
+
+  const isStarryEyes = actionId === 'takeoff' || emotion === 'ecstatic';
+  const isHappyCrescent =
+    actionId === 'cheer_coins' ||
+    actionId === 'unbox' ||
+    emotion === 'happy';
+  const isSleepy =
+    emotion === 'sleepy' ||
+    emotion === 'bored' ||
+    actionId === 'yawn' ||
+    actionId === 'spin_dagger_sleep';
+  const isSad =
+    emotion === 'sad' ||
+    emotion === 'worried' ||
+    emotion === 'empathetic' ||
+    actionId === 'hold_head' ||
+    actionId === 'empty_pockets';
+  const isBlush =
+    actionId === 'dodge' ||
+    actionId === 'takeoff' ||
+    actionId === 'cheer_coins' ||
+    emotion === 'happy';
+  const showMask = !isStarryEyes; // Photo 7 (5162...) removes mask for ecstatic starry smile!
+
+  const mouthRadiusY = isSpeaking ? Math.max(2.5, mouthOpen * 9.5) : 0;
+
+  return (
+    <svg
+      viewBox="0 0 240 250"
+      width="224"
+      height="234"
+      className={`hc-action-${actionId}`}
+      style={{ overflow: 'visible' }}
+      role="img"
+      aria-label={`骇爪麦晓雯手绘 2D 桌宠（${outfit} · 动作：${actionId}）`}
+    >
+      <defs>
+        <linearGradient id="hc-hair-silver" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#f3f4f8" />
+          <stop offset="72%" stopColor="#e2e4ec" />
+          <stop offset="100%" stopColor="#cacad6" />
+        </linearGradient>
+        <linearGradient id="hc-mask-dark" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#454347" />
+          <stop offset="100%" stopColor="#2c2a2e" />
+        </linearGradient>
+        <radialGradient id="hc-aura-glow" cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stopColor={accentPrimary} stopOpacity="0.34" />
+          <stop offset="100%" stopColor={accentPrimary} stopOpacity="0" />
+        </radialGradient>
+      </defs>
+
+      {/* Soft ground shadow & mood aura */}
+      <ellipse cx="120" cy="233" rx="54" ry="10" fill="rgba(5, 9, 14, 0.52)" />
+      <ellipse
+        cx="120"
+        cy="132"
+        rx="82"
+        ry="86"
+        fill="url(#hc-aura-glow)"
+        opacity={isSpeaking ? 0.55 + mouthOpen * 0.4 : 0.28}
+      />
+
+      {/* Animated Chibi Body Rig */}
+      <g className="hc-body-rig">
+        {/* Ink-Cloud high ponytail behind head (matching Photo 5 & 8) */}
+        {isInkCloud && (
+          <g>
+            <path
+              d="M126 30 C166 10 186 48 176 96 C168 112 150 112 146 94 C150 72 146 48 124 44 Z"
+              fill="url(#hc-hair-silver)"
+              stroke={outlineColor}
+              strokeWidth="4"
+              strokeLinejoin="round"
+            />
+            <ellipse cx="120" cy="36" rx="22" ry="9" fill="#c24141" stroke={outlineColor} strokeWidth="3.2" />
+          </g>
+        )}
+
+        {/* Crimson-Horn twin horns behind hair (matching Photo 1, 3, 9) */}
+        {isCrimson && (
+          <g>
+            <path
+              d="M66 64 C44 62 34 86 48 106 C58 96 64 84 70 74 Z"
+              fill="#b83b39"
+              stroke={outlineColor}
+              strokeWidth="3.6"
+              strokeLinejoin="round"
+            />
+            <path
+              d="M174 64 C196 62 206 86 192 106 C182 96 176 84 170 74 Z"
+              fill="#b83b39"
+              stroke={outlineColor}
+              strokeWidth="3.6"
+              strokeLinejoin="round"
+            />
+          </g>
+        )}
+
+        {/* Back Silver-White Bob Hair */}
+        <path
+          d="M52 108 C48 148 58 172 82 170 L158 170 C182 172 192 148 188 108 Z"
+          fill="#d2d1dc"
+          stroke={outlineColor}
+          strokeWidth="4"
+          strokeLinejoin="round"
+        />
+
+        {/* Legs & Boots */}
+        <g>
+          <path d="M95 198 L94 222 C94 226 111 226 111 222 L112 198 Z" fill="#2e2d32" stroke={outlineColor} strokeWidth="3.5" />
+          <path d="M128 198 L129 222 C129 226 146 226 146 222 L145 198 Z" fill="#2e2d32" stroke={outlineColor} strokeWidth="3.5" />
+          <rect x="92" y="216" width="21" height="10" rx="4" fill="#3f3b3a" stroke={outlineColor} strokeWidth="3" />
+          <rect x="127" y="216" width="21" height="10" rx="4" fill="#3f3b3a" stroke={outlineColor} strokeWidth="3" />
+        </g>
+
+        {/* Torso & Outfit (strictly matched to user's 3 reference outfits!) */}
+        <g>
+          {/* Base shirt/sleeves */}
+          <path
+            d="M84 156 C84 148 156 148 156 156 L160 202 C160 206 80 206 80 202 Z"
+            fill={topSecondary}
+            stroke={outlineColor}
+            strokeWidth="3.8"
+          />
+
+          {/* Tactical: Striped Gray Scarf + Olive Chest Rig with 2 Tucked Knives */}
+          {outfit === 'tactical' && (
+            <g>
+              {/* Olive Tactical Rig */}
+              <rect x="88" y="162" width="64" height="34" rx="7" fill={topMain} stroke={outlineColor} strokeWidth="3.4" />
+              <rect x="94" y="172" width="20" height="17" rx="3" fill="#5e644d" stroke={outlineColor} strokeWidth="2.2" />
+              {/* Dual tucked throwing knives on right chest (Photo 2 & 4!) */}
+              <g transform="translate(128 168) rotate(18)">
+                <rect x="0" y="0" width="7" height="20" rx="2" fill="#464548" stroke={outlineColor} strokeWidth="2" />
+              </g>
+              <g transform="translate(139 170) rotate(22)">
+                <rect x="0" y="0" width="7" height="19" rx="2" fill="#464548" stroke={outlineColor} strokeWidth="2" />
+              </g>
+              {/* Gray-White Striped Scarf */}
+              <path
+                d="M84 150 Q120 168 156 150 Q158 164 146 169 Q120 176 94 169 Q82 164 84 150 Z"
+                fill="#d8dce3"
+                stroke={outlineColor}
+                strokeWidth="3.2"
+              />
+              <path d="M96 156 L101 168 M112 159 L115 171 M128 159 L126 171 M143 156 L139 168" stroke="#525a66" strokeWidth="3.2" strokeLinecap="round" />
+            </g>
+          )}
+
+          {/* Ink-Cloud: Asymmetrical Ivory + Black-Gold Ink Cloak + Silver Tiger Shoulder Pauldron */}
+          {isInkCloud && (
+            <g>
+              <path d="M84 156 L124 156 L114 202 L80 202 Z" fill="#f1ece3" stroke={outlineColor} strokeWidth="3.2" />
+              <path d="M120 154 L156 156 L160 202 L112 202 Z" fill="#232227" stroke={outlineColor} strokeWidth="3.2" />
+              {/* Gold ink swirl */}
+              <path d="M124 168 Q142 174 134 190" fill="none" stroke="#eab308" strokeWidth="2.2" strokeLinecap="round" />
+              <path d="M96 156 L146 186" stroke="#3c3633" strokeWidth="4.2" strokeLinecap="round" />
+              {/* Silver tiger shoulder pauldron on right side */}
+              <ellipse cx="152" cy="162" rx="13" ry="10" fill="#cbd5e1" stroke={outlineColor} strokeWidth="3" />
+              <circle cx="149" cy="161" r="1.8" fill="#475569" />
+              <circle cx="156" cy="161" r="1.8" fill="#475569" />
+            </g>
+          )}
+
+          {/* Crimson-Horn: Off-shoulder Crimson & White Jagged Capelet (Photo 1 & 3) */}
+          {isCrimson && (
+            <g>
+              <path
+                d="M78 160 Q120 182 162 160 L156 190 L142 180 L130 192 L120 180 L110 192 L98 180 L84 190 Z"
+                fill="#cc3d39"
+                stroke={outlineColor}
+                strokeWidth="3.4"
+                strokeLinejoin="round"
+              />
+              <path
+                d="M84 162 Q120 180 156 162"
+                fill="none"
+                stroke="#f8fafc"
+                strokeWidth="4.2"
+                strokeLinecap="round"
+              />
+            </g>
+          )}
+        </g>
+
+        {/* Left & Right Arms + Scene Props */}
+        {actionId === 'hold_head' ? (
+          <g>
+            <path d="M84 166 C66 146 66 112 84 96" fill="none" stroke="#f9e3da" strokeWidth="13" strokeLinecap="round" />
+            <path d="M156 166 C174 146 174 112 156 96" fill="none" stroke="#f9e3da" strokeWidth="13" strokeLinecap="round" />
+            <circle cx="84" cy="96" r="8" fill="#454347" stroke={outlineColor} strokeWidth="2.6" />
+            <circle cx="156" cy="96" r="8" fill="#454347" stroke={outlineColor} strokeWidth="2.6" />
+          </g>
+        ) : actionId === 'stretch' ? (
+          <g>
+            <path d="M84 164 C66 132 64 98 80 76" fill="none" stroke="#f9e3da" strokeWidth="12" strokeLinecap="round" />
+            <path d="M156 164 C174 132 176 98 160 76" fill="none" stroke="#f9e3da" strokeWidth="12" strokeLinecap="round" />
+            <circle cx="80" cy="76" r="7.5" fill="#454347" stroke={outlineColor} strokeWidth="2.4" />
+            <circle cx="160" cy="76" r="7.5" fill="#454347" stroke={outlineColor} strokeWidth="2.4" />
+          </g>
+        ) : (
+          <g>
+            {/* Left arm */}
+            <path
+              d="M84 166 C70 176 68 188 76 194"
+              fill="none"
+              stroke={topSecondary}
+              strokeWidth="12"
+              strokeLinecap="round"
+            />
+            <circle cx="76" cy="194" r="8" fill="#454347" stroke={outlineColor} strokeWidth="2.6" />
+
+            {/* Right arm (raised for wave/cheer/takeoff/decode/pass_water) */}
+            <g className={actionId === 'wave' ? 'hc-arm-wave' : ''}>
+              <path
+                d={
+                  actionId === 'wave' || actionId === 'cheer_coins' || actionId === 'takeoff' || actionId === 'decode'
+                    ? 'M156 164 C176 154 188 134 184 114'
+                    : 'M156 166 C170 176 172 188 164 194'
+                }
+                fill="none"
+                stroke="#f9e3da"
+                strokeWidth="12"
+                strokeLinecap="round"
+              />
+              <circle
+                cx={
+                  actionId === 'wave' || actionId === 'cheer_coins' || actionId === 'takeoff' || actionId === 'decode'
+                    ? 184
+                    : 164
+                }
+                cy={
+                  actionId === 'wave' || actionId === 'cheer_coins' || actionId === 'takeoff' || actionId === 'decode'
+                    ? 114
+                    : 194
+                }
+                r="8"
+                fill="#454347"
+                stroke={outlineColor}
+                strokeWidth="2.6"
+              />
+            </g>
+          </g>
+        )}
+
+        {/* ==================== Big Cute Chibi Head (Photo-Faithful!) ==================== */}
+        <g>
+          {/* Ears */}
+          <circle cx="62" cy="116" r="10" fill="#fce8df" stroke={outlineColor} strokeWidth="3.4" />
+          <circle cx="178" cy="116" r="10" fill="#fce8df" stroke={outlineColor} strokeWidth="3.4" />
+
+          {/* Face oval */}
+          <ellipse cx="120" cy="108" rx="58" ry="52" fill="#fff0e8" stroke={outlineColor} strokeWidth="3.8" />
+
+          {/* Rosy Blush */}
+          {isBlush && (
+            <g opacity="0.62">
+              <ellipse cx="80" cy="124" rx="10" ry="6" fill="#fda4af" />
+              <ellipse cx="160" cy="124" rx="10" ry="6" fill="#fda4af" />
+            </g>
+          )}
+
+          {/* Expressive Eyes (Matching Photo 2 lilac, Photo 4 > <, Photo 7 starry!) */}
+          <g transform={`translate(${gaze.x.toFixed(1)} ${gaze.y.toFixed(1)})`}>
+            {isStarryEyes ? (
+              <g>
+                {/* Photo 7 huge starry golden-blue eyes! */}
+                <circle cx="94" cy="113" r="14" fill="#3a6091" stroke={outlineColor} strokeWidth="3.2" />
+                <circle cx="146" cy="113" r="14" fill="#3a6091" stroke={outlineColor} strokeWidth="3.2" />
+                <path d="M94 100 L97.5 109.5 L107 113 L97.5 116.5 L94 126 L90.5 116.5 L81 113 L90.5 109.5 Z" fill="#fde047" />
+                <path d="M146 100 L149.5 109.5 L159 113 L149.5 116.5 L146 126 L142.5 116.5 L133 113 L142.5 109.5 Z" fill="#fde047" />
+              </g>
+            ) : isHappyCrescent ? (
+              <g stroke={outlineColor} strokeWidth="4.2" strokeLinecap="round" strokeLinejoin="round" fill="none">
+                {/* Photo 1/3/4/5/6 iconic > < happy eyes! */}
+                <path d="M80 106 L102 114 L80 122" />
+                <path d="M160 106 L138 114 L160 122" />
+              </g>
+            ) : isBlinking || isSleepy ? (
+              <g stroke={outlineColor} strokeWidth="3.8" strokeLinecap="round" fill="none">
+                <path d="M82 115 Q94 121 106 115" />
+                <path d="M134 115 Q146 121 158 115" />
+              </g>
+            ) : (
+              <g>
+                {/* Photo 2 signature lilac-purple chibi eyes! */}
+                <ellipse cx="94" cy="114" rx="12.5" ry="12" fill={eyeIris} stroke={outlineColor} strokeWidth="3.4" />
+                <ellipse cx="146" cy="114" rx="12.5" ry="12" fill={eyeIris} stroke={outlineColor} strokeWidth="3.4" />
+                <circle cx="94" cy="115" r="4.5" fill="#ffffff" />
+                <circle cx="146" cy="115" r="4.5" fill="#ffffff" />
+                {/* Thick expressive top lashes */}
+                <path d="M79 104 Q94 99 109 105" fill="none" stroke={outlineColor} strokeWidth="4.6" strokeLinecap="round" />
+                <path d="M131 105 Q146 99 161 104" fill="none" stroke={outlineColor} strokeWidth="4.6" strokeLinecap="round" />
+                {isSad && (
+                  <g fill="#60a5fa">
+                    <circle cx="84" cy="126" r="3.4" />
+                    <circle cx="156" cy="126" r="3.4" />
+                  </g>
+                )}
+              </g>
+            )}
+          </g>
+
+          {/* Tactical Dark Half-Mask (Photos 1-6, 8) OR Open Happy Mouth (Photo 7) */}
+          {showMask ? (
+            <g>
+              <path
+                d="M72 128 Q120 116 168 128 C164 150 144 160 120 160 C96 160 76 150 72 128 Z"
+                fill="url(#hc-mask-dark)"
+                stroke={outlineColor}
+                strokeWidth="3.4"
+              />
+              {/* Respirator vent details (Photo 2) or Gold Filigree (Photo 8) */}
+              {isInkCloud ? (
+                <path d="M84 138 Q94 146 102 138 M138 138 Q146 146 156 138" fill="none" stroke="#eab308" strokeWidth="2" strokeLinecap="round" />
+              ) : (
+                <g fill="none" stroke="#5a5659" strokeWidth="2">
+                  <circle cx="94" cy="142" r="7" />
+                  <circle cx="146" cy="142" r="7" />
+                  <path d="M114 154 L114 140 Q120 132 126 140 L126 154" />
+                </g>
+              )}
+              {/* Subtle speaking vibration line on mask */}
+              {isSpeaking && (
+                <ellipse
+                  cx="120"
+                  cy="144"
+                  rx={6 + mouthOpen * 7}
+                  ry={1.5 + mouthOpen * 2.5}
+                  fill={accentPrimary}
+                  opacity={0.45 + mouthOpen * 0.45}
+                />
+              )}
+            </g>
+          ) : (
+            <path
+              d={`M110 130 Q120 ${136 + mouthRadiusY} 130 130 Q125 ${148 + mouthRadiusY} 120 ${148 + mouthRadiusY} Q115 ${148 + mouthRadiusY} 110 130 Z`}
+              fill="#f472b6"
+              stroke={outlineColor}
+              strokeWidth="2.8"
+            />
+          )}
+
+          {/* Silver-White Chibi Hair Dome + Bangs + Glossy White Highlights (All 9 Photos!) */}
+          <path
+            d="M48 110 C44 48 82 28 120 30 C158 28 196 48 192 110 C190 132 182 146 168 152 C174 128 172 102 162 84 L144 104 L132 78 L112 106 L96 82 L80 108 C70 116 68 132 72 152 C58 146 50 132 48 110 Z"
+            fill="url(#hc-hair-silver)"
+            stroke={outlineColor}
+            strokeWidth="4"
+            strokeLinejoin="round"
+          />
+
+          {/* Signature Glossy White Circular Hair Highlights */}
+          <ellipse cx="82" cy="60" rx="12" ry="9" fill="#ffffff" opacity="0.92" />
+          <circle cx="99" cy="68" r="4.5" fill="#ffffff" opacity="0.9" />
+          <ellipse cx="152" cy="58" rx="9" ry="6.5" fill="#ffffff" opacity="0.88" />
+
+          {/* Tactical Left-Side Small Braid (Photo 2 & 7!) */}
+          {outfit === 'tactical' && (
+            <path
+              d="M72 58 C64 68 68 78 60 88 C66 96 60 106 64 116"
+              fill="none"
+              stroke="#78757a"
+              strokeWidth="3.2"
+              strokeDasharray="6 4"
+              strokeLinecap="round"
+            />
+          )}
+
+          {/* Crimson-Horn Twin Curved Red Antennae Ribbons (Photos 1, 3, 9!) */}
+          {isCrimson && (
+            <g>
+              <path
+                d="M118 36 C100 12 72 22 68 74 C76 50 96 34 114 42 Z"
+                fill="#d63f3a"
+                stroke={outlineColor}
+                strokeWidth="3.2"
+                strokeLinejoin="round"
+              />
+              <path
+                d="M122 36 C140 12 168 22 172 74 C164 50 144 34 126 42 Z"
+                fill="#d63f3a"
+                stroke={outlineColor}
+                strokeWidth="3.2"
+                strokeLinejoin="round"
+              />
+            </g>
+          )}
+        </g>
+
+        {/* Vector Mode Scene Props Overlay (reusing the crisp 14-scene prop layer!) */}
+        <PhotoSceneFxOverlay
+          actionId={actionId}
+          emotion={emotion}
+          isSpeaking={isSpeaking}
+          mouthOpen={mouthOpen}
+          outfit={outfit}
+        />
+      </g>
+    </svg>
+  );
+};

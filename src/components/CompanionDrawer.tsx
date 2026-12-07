@@ -1,0 +1,224 @@
+import React from 'react';
+import { BookOpen, KeyRound, MessageSquare, Settings, X } from 'lucide-react';
+import type {
+  BattleHistoryDay,
+  BlackSiteProfit,
+  BondProgress,
+  ChatMessage,
+  CraftTimer,
+  DailyBattleMemory,
+  DailyPasswordBundle,
+  GameAnnouncement,
+  GunBuildCode,
+  LongTermMemoryNote,
+  MarketItemPrice,
+  SlangEntry,
+  UnknownSlangCandidate,
+  UserSettings,
+} from '@shared/types';
+import { ChatPanel } from './ChatPanel';
+import { IntelPanel } from './IntelPanel';
+import { SlangPanel } from './SlangPanel';
+import { SettingsPanel } from './SettingsPanel';
+
+export type DrawerTab = 'chat' | 'intel' | 'slang' | 'settings';
+
+interface CompanionDrawerProps {
+  activeTab: DrawerTab;
+  onChangeTab: (tab: DrawerTab) => void;
+  onClose: () => void;
+  onHoverInteractive: (hovering: boolean) => void;
+
+  // Data props
+  messages: ChatMessage[];
+  battleMemory: DailyBattleMemory;
+  battleHistory: BattleHistoryDay[];
+  bondProgress: BondProgress;
+  longTermNotes: LongTermMemoryNote[];
+  unknownSlangQueue: UnknownSlangCandidate[];
+  settings: UserSettings;
+  envKeyStatus: { hasEnvLlmKey: boolean; hasEnvDashscopeKey: boolean };
+  isSending: boolean;
+  streamingText: string | null;
+  prewarmState?: { running: boolean; done: number; total: number; summary?: string };
+  dailyMessageCount: number;
+  passwordBundle: DailyPasswordBundle | null;
+  isFetchingPasswords: boolean;
+  marketPrices: MarketItemPrice[];
+  blackSiteProfits: BlackSiteProfit[];
+  gunBuilds: GunBuildCode[];
+  craftTimers: CraftTimer[];
+  slangDictionary: SlangEntry[];
+
+  // Handlers
+  onSendMessage: (text: string, imageDataUrl?: string) => void;
+  onBattleReport: (type: 'extract_success' | 'red_loot' | 'kia' | 'heavy_loss') => void;
+  onReplayMessageVoice: (msg: ChatMessage) => void;
+  onRefreshPasswords: () => void;
+  onSaveManualPassword: (mapName: string, password: string) => void;
+  onClearManualPasswords: () => void;
+  onAddCraftTimer: (benchName: string, itemName: string, durationMinutes: number) => void;
+  onDeleteCraftTimer: (id: string) => void;
+  onTriggerSeasonEvent: (ann: GameAnnouncement) => void;
+  onPetHeadpat: () => void;
+  onAskExplainSlang: (term: string) => void;
+  onAddCustomSlang: (entry: Omit<SlangEntry, 'id' | 'isCustom'>) => void;
+  onDismissUnknownSlang: (term: string) => void;
+  onAddLongTermNote: (content: string) => void;
+  onDeleteLongTermNote: (id: string) => void;
+  onResetBattleMemory: () => void;
+  onUpdateSettings: (patch: Partial<UserSettings>) => void;
+  onTestVoice: () => void;
+  onPrewarmVoices: () => void;
+  onClearAudioCache: () => void;
+  onClearAllLocalData: () => void;
+  onNotify: (msg: string) => void;
+}
+
+export const CompanionDrawer: React.FC<CompanionDrawerProps> = (props) => {
+  const { activeTab, onChangeTab, onClose, onHoverInteractive } = props;
+
+  return (
+    <aside
+      className="companion-drawer"
+      aria-label="骇爪小麦战术助手面板"
+      onMouseEnter={() => onHoverInteractive(true)}
+      onMouseLeave={() => onHoverInteractive(false)}
+    >
+      <div className="drawer-header">
+        <div className="drawer-brand">
+          <div className="drawer-brand-mark">麦</div>
+          <div>
+            <div className="drawer-brand-title">
+              <span>骇爪小麦 · 战术终端</span>
+              <span className="status-badge manual">非盈利粉丝二创</span>
+            </div>
+            <div className="drawer-brand-sub">
+              Hy4 flash 驱动 · 千问专属音色 · ACE 安全无注入
+            </div>
+          </div>
+        </div>
+        <button
+          type="button"
+          className="icon-mini-btn"
+          style={{ width: 28, height: 28 }}
+          onClick={onClose}
+          title="收起助手面板"
+          aria-label="收起助手面板"
+        >
+          <X size={16} />
+        </button>
+      </div>
+
+      <nav className="drawer-tabs" role="tablist">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'chat'}
+          className={`drawer-tab ${activeTab === 'chat' ? 'active' : ''}`}
+          onClick={() => onChangeTab('chat')}
+        >
+          <MessageSquare size={14} />
+          <span>对话战报</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'intel'}
+          className={`drawer-tab ${activeTab === 'intel' ? 'active' : ''}`}
+          onClick={() => onChangeTab('intel')}
+        >
+          <KeyRound size={14} />
+          <span>实时情报</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'slang'}
+          className={`drawer-tab ${activeTab === 'slang' ? 'active' : ''}`}
+          onClick={() => onChangeTab('slang')}
+        >
+          <BookOpen size={14} />
+          <span>羁绊黑话</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'settings'}
+          className={`drawer-tab ${activeTab === 'settings' ? 'active' : ''}`}
+          onClick={() => onChangeTab('settings')}
+        >
+          <Settings size={14} />
+          <span>设置合规</span>
+        </button>
+      </nav>
+
+      <div className="drawer-body">
+        {activeTab === 'chat' && (
+          <ChatPanel
+            messages={props.messages}
+            battleMemory={props.battleMemory}
+            settings={props.settings}
+            hasEnvLlmKey={props.envKeyStatus.hasEnvLlmKey}
+            isSending={props.isSending}
+            streamingText={props.streamingText}
+            dailyMessageCount={props.dailyMessageCount}
+            onSendMessage={props.onSendMessage}
+            onBattleReport={props.onBattleReport}
+            onReplayMessageVoice={props.onReplayMessageVoice}
+            onNotify={props.onNotify}
+          />
+        )}
+
+        {activeTab === 'intel' && (
+          <IntelPanel
+            passwordBundle={props.passwordBundle}
+            isFetchingPasswords={props.isFetchingPasswords}
+            marketPrices={props.marketPrices}
+            blackSiteProfits={props.blackSiteProfits}
+            gunBuilds={props.gunBuilds}
+            craftTimers={props.craftTimers}
+            onRefreshPasswords={props.onRefreshPasswords}
+            onSaveManualPassword={props.onSaveManualPassword}
+            onClearManualPasswords={props.onClearManualPasswords}
+            onAddCraftTimer={props.onAddCraftTimer}
+            onDeleteCraftTimer={props.onDeleteCraftTimer}
+            onTriggerSeasonEvent={props.onTriggerSeasonEvent}
+            onNotify={props.onNotify}
+          />
+        )}
+
+        {activeTab === 'slang' && (
+          <SlangPanel
+            slangDictionary={props.slangDictionary}
+            battleMemory={props.battleMemory}
+            battleHistory={props.battleHistory}
+            bondProgress={props.bondProgress}
+            longTermNotes={props.longTermNotes}
+            unknownSlangQueue={props.unknownSlangQueue}
+            onPetHeadpat={props.onPetHeadpat}
+            onAskExplain={props.onAskExplainSlang}
+            onAddCustomSlang={props.onAddCustomSlang}
+            onDismissUnknownSlang={props.onDismissUnknownSlang}
+            onAddLongTermNote={props.onAddLongTermNote}
+            onDeleteLongTermNote={props.onDeleteLongTermNote}
+            onResetBattleMemory={props.onResetBattleMemory}
+          />
+        )}
+
+        {activeTab === 'settings' && (
+          <SettingsPanel
+            settings={props.settings}
+            envKeyStatus={props.envKeyStatus}
+            prewarmState={props.prewarmState}
+            onUpdateSettings={props.onUpdateSettings}
+            onTestVoice={props.onTestVoice}
+            onPrewarmVoices={props.onPrewarmVoices}
+            onClearAudioCache={props.onClearAudioCache}
+            onClearAllLocalData={props.onClearAllLocalData}
+          />
+        )}
+      </div>
+    </aside>
+  );
+};

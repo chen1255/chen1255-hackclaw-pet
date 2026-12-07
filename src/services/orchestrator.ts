@@ -1,0 +1,972 @@
+import type {
+  ActionId,
+  AssistantStructuredReply,
+  BlackSiteProfit,
+  BondProgress,
+  ChatMessage,
+  DailyBattleMemory,
+  DailyPasswordBundle,
+  EmotionId,
+  GunBuildCode,
+  LongTermMemoryNote,
+  MarketItemPrice,
+  SceneId,
+  SlangEntry,
+  UserSettings,
+} from '@shared/types';
+import { DELTA_MAPS } from '@shared/dataAggregator';
+import { buildHackclawSystemPrompt, filterInputSafety, filterOutputSafety } from '../data/persona';
+import { detectExplainIntent, detectSlangInText } from '../data/slang';
+import { GEAR_VALUE_THRESHOLDS } from '../data/gameKnowledge';
+import { searchMapKnowledge } from '../data/mapKnowledge';
+import { runtimeBridge } from './bridge';
+
+export interface OrchestratorContext {
+  settings: UserSettings;
+  hasEnvLlmKey?: boolean;
+  activeScene: SceneId;
+  activeEmotion: EmotionId;
+  battleMemory: DailyBattleMemory;
+  bondProgress?: BondProgress;
+  longTermNotes?: LongTermMemoryNote[];
+  passwordBundle: DailyPasswordBundle | null;
+  marketPrices: MarketItemPrice[];
+  blackSiteProfits: BlackSiteProfit[];
+  gunBuilds: GunBuildCode[];
+  slangDictionary: SlangEntry[];
+  recentMessages: ChatMessage[];
+  onCreateCraftTimer?: (benchName: string, itemName: string, durationMinutes: number) => void;
+}
+
+const VALID_EMOTIONS = new Set<EmotionId>([
+  'energetic',
+  'smug',
+  'excited',
+  'quiet',
+  'happy',
+  'ecstatic',
+  'sad',
+  'worried',
+  'empathetic',
+  'caring',
+  'sleepy',
+  'bored',
+  'annoyed',
+  'expectant',
+]);
+
+const VALID_ACTIONS = new Set<ActionId>([
+  'wave',
+  'decode',
+  'headphones',
+  'corner_hide',
+  'cheer_coins',
+  'takeoff',
+  'hold_head',
+  'pass_water',
+  'empty_pockets',
+  'stretch',
+  'yawn',
+  'spin_dagger_sleep',
+  'dodge',
+  'unbox',
+]);
+
+const HY4_TOOLS = [
+  {
+    type: 'function',
+    function: {
+      name: 'get_daily_passwords',
+      description: '查询《三角洲行动》今日各地图密码门密码（零号大坝、长弓溪谷、巴克什、航天基地、潮汐监狱、AZ3核电站）。事实查询必须调用此工具，严禁编造密码。',
+      parameters: {
+        type: 'object',
+        properties: {
+          map_name: {
+            type: 'string',
+            description: '可选地图名称，例如 零号大坝、长弓溪谷、航天基地、巴克什、潮汐监狱、AZ3核电站；留空返回全部地图。',
+          },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'get_market_prices',
+      description: '查询交易行热门大红藏品、金弹或装备的价格行情。严禁凭空编造价格。',
+      parameters: {
+        type: 'object',
+        properties: {
+          keyword: { type: 'string', description: '物品关键词，如 非洲之心、显卡、M995、五级甲' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'get_blacksite_profits',
+      description: '查询特勤处四个制造台（技术中心、工作台、制药台、防具台）当前最赚钱的制造产物与利润。',
+      parameters: { type: 'object', properties: {} },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'get_gun_builds',
+      description: '查询《三角洲行动》热门改枪方案与改枪码。',
+      parameters: {
+        type: 'object',
+        properties: {
+          keyword: { type: 'string', description: '武器名或流派，如 M4A1、MP5、猛攻、跑刀、狙击' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'lookup_slang',
+      description: '查询三角洲黑话词典，获取准确释义与用法，适合新手科普。',
+      parameters: {
+        type: 'object',
+        properties: {
+          term: { type: 'string', description: '黑话词条，如 卡战备、鼠鼠、老六、非洲之心' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'create_craft_timer',
+      description: '为用户登记一个特勤处收菜倒计时提醒（无需游戏账号）。',
+      parameters: {
+        type: 'object',
+        properties: {
+          bench_name: { type: 'string', description: '制造台名称，如 工作台、制药台、技术中心、防具台' },
+          item_name: { type: 'string', description: '正在制造的物品名称' },
+          duration_minutes: { type: 'number', description: '剩余制造分钟数' },
+        },
+        required: ['bench_name', 'item_name', 'duration_minutes'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'get_map_intel',
+      description: '检索《三角洲行动》全 6 张地图的钥匙房推荐、出红点位、撤离点条件、战备门槛与骇爪技巧（F-26 知识库）。',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: { type: 'string', description: '地图名或关键词，如 零号大坝、航天基地、钥匙房、丢包撤、总裁室' },
+        },
+      },
+    },
+  },
+];
+
+function formatNumber(n: number): string {
+  if (n >= 10000) {
+    return `${(n / 10000).toFixed(n % 10000 === 0 ? 0 : 1)} 万`;
+  }
+  return n.toLocaleString('zh-CN');
+}
+
+function executeLocalTool(
+  name: string,
+  rawArgs: string,
+  ctx: OrchestratorContext,
+): { result: string; hintedScene?: SceneId } {
+  let args: Record<string, any> = {};
+  try {
+    args = rawArgs ? JSON.parse(rawArgs) : {};
+  } catch {
+    args = {};
+  }
+
+  if (name === 'get_daily_passwords') {
+    const bundle = ctx.passwordBundle;
+    if (!bundle) {
+      return {
+        result: JSON.stringify({ status: 'unavailable', message: '暂未拉取到密码数据，请提醒用户点击刷新或人工录入。' }),
+        hintedScene: 'password_update',
+      };
+    }
+    const query = String(args.map_name || '').trim();
+    const matched = query
+      ? bundle.entries.filter((e) => {
+          const mapDef = DELTA_MAPS.find((m) => m.name === e.mapName);
+          return (
+            e.mapName.includes(query) ||
+            query.includes(e.mapName) ||
+            Boolean(mapDef?.aliases.some((a) => query.includes(a)))
+          );
+        })
+      : bundle.entries;
+    const list = matched.length > 0 ? matched : bundle.entries;
+    return {
+      result: JSON.stringify({
+        date: bundle.date,
+        fetchedAt: bundle.fetchedAt,
+        entries: list.map((e) => ({
+          mapName: e.mapName,
+          password: e.password ?? '暂未更新',
+          status: e.status,
+          sources: e.sources,
+          locationHint: e.locationHint,
+        })),
+      }),
+      hintedScene: 'password_update',
+    };
+  }
+
+  if (name === 'get_market_prices') {
+    const keyword = String(args.keyword || '').trim().toLowerCase();
+    const matches = keyword
+      ? ctx.marketPrices.filter(
+          (item) =>
+            item.name.toLowerCase().includes(keyword) || item.category.toLowerCase().includes(keyword),
+        )
+      : ctx.marketPrices.slice(0, 6);
+    if (matches.length === 0) {
+      return {
+        result: JSON.stringify({
+          status: 'not_found',
+          message: `物价库暂未收录「${args.keyword}」，请勿编造价格。`,
+        }),
+      };
+    }
+    return {
+      result: JSON.stringify({
+        items: matches.map((i) => ({
+          name: i.name,
+          price: `${formatNumber(i.price)} 哈夫币`,
+          changePct: `${i.changePct >= 0 ? '+' : ''}${i.changePct}%`,
+          source: i.source,
+          updatedAt: i.updatedAt,
+          note: i.note,
+        })),
+      }),
+    };
+  }
+
+  if (name === 'get_blacksite_profits') {
+    return {
+      result: JSON.stringify({
+        benches: ctx.blackSiteProfits.map((b) => ({
+          benchName: b.benchName,
+          itemName: b.itemName,
+          totalProfit: `${formatNumber(b.totalProfit)} 哈夫币`,
+          profitPerHour: `${formatNumber(b.profitPerHour)}/时`,
+          source: b.source,
+        })),
+      }),
+    };
+  }
+
+  if (name === 'get_gun_builds') {
+    const kw = String(args.keyword || '').trim().toLowerCase();
+    const list = kw
+      ? ctx.gunBuilds.filter(
+          (g) =>
+            g.weapon.toLowerCase().includes(kw) ||
+            g.title.toLowerCase().includes(kw) ||
+            g.playstyle.toLowerCase().includes(kw) ||
+            g.tags.some((t) => t.toLowerCase().includes(kw)),
+        )
+      : ctx.gunBuilds.slice(0, 3);
+    return {
+      result: JSON.stringify({ builds: list.length > 0 ? list : ctx.gunBuilds.slice(0, 2) }),
+    };
+  }
+
+  if (name === 'lookup_slang') {
+    const kw = String(args.term || '').trim();
+    const hits = detectSlangInText(kw, ctx.slangDictionary);
+    if (hits.length === 0) {
+      const fuzzy = ctx.slangDictionary.find(
+        (s) => s.term.includes(kw) || s.meaning.includes(kw),
+      );
+      if (!fuzzy) {
+        return { result: JSON.stringify({ found: false, term: kw }) };
+      }
+      return { result: JSON.stringify({ found: true, entry: fuzzy }) };
+    }
+    return { result: JSON.stringify({ found: true, entry: hits[0].entry }) };
+  }
+
+  if (name === 'create_craft_timer') {
+    const benchName = String(args.bench_name || '工作台');
+    const itemName = String(args.item_name || '特勤处产物');
+    const mins = Math.max(1, Math.min(2880, Number(args.duration_minutes || 60)));
+    ctx.onCreateCraftTimer?.(benchName, itemName, mins);
+    return {
+      result: JSON.stringify({ created: true, benchName, itemName, durationMinutes: mins }),
+    };
+  }
+
+  if (name === 'get_map_intel') {
+    const query = String(args.query || '').trim();
+    const guides = searchMapKnowledge(query).slice(0, 2);
+    return {
+      result: JSON.stringify({
+        guides: guides.map((g) => ({
+          mapName: g.mapName,
+          difficulty: g.difficulty,
+          gearThresholds: g.gearThresholds,
+          keyRooms: g.keyRooms,
+          extractions: g.extractions,
+          hackclawTip: g.hackclawTip,
+        })),
+      }),
+    };
+  }
+
+  return { result: JSON.stringify({ error: `Unknown tool: ${name}` }) };
+}
+
+const VALID_OUTCOMES = new Set(['extract_success', 'red_loot', 'kia', 'heavy_loss'] as const);
+
+/**
+ * Live streaming extractor: reads the growing `"text": "..."` value out of a partially streamed
+ * JSON object so users see smooth Chinese text streaming instead of raw JSON syntax.
+ */
+export function extractPartialJsonText(rawStream: string): string {
+  const trimmed = rawStream.trimStart().replace(/^```(?:json)?\s*/i, '');
+  if (!trimmed) return '';
+  if (!trimmed.startsWith('{')) {
+    return trimmed;
+  }
+  const match = trimmed.match(/"text"\s*:\s*"/);
+  if (!match || match.index === undefined) return '';
+  const start = match.index + match[0].length;
+  let out = '';
+  let escaped = false;
+  for (let i = start; i < trimmed.length; i += 1) {
+    const ch = trimmed[i];
+    if (escaped) {
+      if (ch === 'n') out += '\n';
+      else if (ch === 't') out += ' ';
+      else out += ch;
+      escaped = false;
+      continue;
+    }
+    if (ch === '\\') {
+      escaped = true;
+      continue;
+    }
+    if (ch === '"') {
+      break;
+    }
+    out += ch;
+  }
+  return out;
+}
+
+function extractReadableTextFromObject(obj: Record<string, any>): string | null {
+  for (const key of ['text', 'reply', 'content', 'message', 'answer']) {
+    if (typeof obj[key] === 'string' && obj[key].trim()) {
+      return obj[key].trim();
+    }
+  }
+  if (typeof obj.meaning === 'string' && obj.meaning.trim()) {
+    const prefix = typeof obj.term === 'string' ? `「${obj.term}」：` : '';
+    const extra = typeof obj.detail === 'string' ? ` ${obj.detail.trim()}` : '';
+    return `${prefix}${obj.meaning.trim()}${extra}`;
+  }
+  return null;
+}
+
+export function parseStructuredReply(
+  rawText: string,
+  fallbackEmotion: EmotionId,
+  fallbackAction: ActionId,
+): AssistantStructuredReply {
+  const trimmed = rawText.trim();
+  const unwrapped = trimmed.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+
+  const tryObject = (candidate: string): AssistantStructuredReply | null => {
+    try {
+      const parsed = JSON.parse(candidate) as Record<string, any>;
+      if (!parsed || typeof parsed !== 'object') return null;
+      const readable = extractReadableTextFromObject(parsed);
+      if (!readable) return null;
+      const outcome =
+        typeof parsed.battle_outcome === 'string' && VALID_OUTCOMES.has(parsed.battle_outcome as any)
+          ? (parsed.battle_outcome as AssistantStructuredReply['battle_outcome'])
+          : undefined;
+      return {
+        text: filterOutputSafety(readable),
+        emotion:
+          typeof parsed.emotion === 'string' && VALID_EMOTIONS.has(parsed.emotion as EmotionId)
+            ? (parsed.emotion as EmotionId)
+            : fallbackEmotion,
+        action_id:
+          typeof parsed.action_id === 'string' && VALID_ACTIONS.has(parsed.action_id as ActionId)
+            ? (parsed.action_id as ActionId)
+            : fallbackAction,
+        need_tts: parsed.need_tts !== false,
+        battle_outcome: outcome,
+      };
+    } catch {
+      return null;
+    }
+  };
+
+  const direct = tryObject(unwrapped);
+  if (direct) return direct;
+
+  const jsonMatch = unwrapped.match(/\{[\s\S]*\}/);
+  if (jsonMatch) {
+    const embedded = tryObject(jsonMatch[0]);
+    if (embedded) return embedded;
+  }
+
+  // Last-resort partial JSON text salvage if response truncated mid-JSON
+  const salvaged = extractPartialJsonText(unwrapped);
+  if (salvaged && unwrapped.startsWith('{')) {
+    return {
+      text: filterOutputSafety(salvaged),
+      emotion: fallbackEmotion,
+      action_id: fallbackAction,
+      need_tts: true,
+    };
+  }
+
+  return {
+    text: filterOutputSafety(trimmed || '信号波动了一下，我没听清，长官再说一遍？'),
+    emotion: fallbackEmotion,
+    action_id: fallbackAction,
+    need_tts: true,
+  };
+}
+
+/**
+ * Offline / Fallback Persona Engine (runs when no Hy4 flash API key is set or when LLM times out).
+ * Strictly factual for passwords/prices/blacksite/builds — never fabricates data!
+ */
+export function runOfflinePersonaReply(
+  userText: string,
+  ctx: OrchestratorContext,
+  imageDataUrl?: string,
+): AssistantStructuredReply {
+  const title = ctx.settings.userTitle || '长官';
+  const toxic = ctx.settings.toxicLevel;
+
+  // 1. Screenshot upload without Hy4 flash key
+  if (imageDataUrl) {
+    return {
+      text: `${title}，结算截图我收到啦！不过当前处于离线演示模式，还没接入 Hy4 flash 多模态密钥——去「设置」里填上腾讯云 TokenHub Key，我就能精准读图分析你的撤离收益和大红战利品啦！现在也可以直接点下方战报按钮让我陪你庆祝或回血～`,
+      emotion: 'expectant',
+      action_id: 'decode',
+      need_tts: true,
+      isDemo: true,
+    };
+  }
+
+  // 2. Daily password query
+  if (/(?:密码|密码门|大坝|长弓|溪谷|航天|巴克什|监狱|核电站|az3)/i.test(userText) && /密码|多少|今日|今天/.test(userText)) {
+    const bundle = ctx.passwordBundle;
+    const requestedMap = DELTA_MAPS.find(
+      (m) => userText.includes(m.name) || m.aliases.some((a) => userText.includes(a)),
+    );
+
+    if (!bundle) {
+      return {
+        text: `破译器还没同步到今天的数据呢，${title}点一下右侧「实时情报 → 刷新」或者手动录入，我绝不瞎编四位数坑你在门外罚站！`,
+        emotion: 'worried',
+        action_id: 'decode',
+        need_tts: true,
+        scene_id: 'password_update',
+        toolUsed: ['get_daily_passwords'],
+        isDemo: true,
+      };
+    }
+
+    if (requestedMap) {
+      const entry = bundle.entries.find((e) => e.mapName === requestedMap.name);
+      if (entry?.password) {
+        const tag =
+          entry.status === 'verified'
+            ? '多源已核实'
+            : entry.status === 'manual'
+              ? '人工录入'
+              : '单源待核实';
+        const quip =
+          toxic === 'spicy'
+            ? '抄好别站在门口当靶子！'
+            : toxic === 'gentle'
+              ? '记得进房快搜快撤哦～'
+              : '别再站门口当雕塑啦！';
+        const locNote = entry.locationHint ? ` 门位提示：${entry.locationHint}` : '';
+        return {
+          text: `破解完成！${entry.mapName}今日密码是 ${entry.password}（${tag}，来源：${entry.sources.join('/')}）。${locNote}${quip}`,
+          emotion: 'smug',
+          action_id: 'decode',
+          need_tts: true,
+          scene_id: 'password_update',
+          toolUsed: ['get_daily_passwords'],
+          isDemo: true,
+        };
+      }
+      return {
+        text: `${title}，${requestedMap.name}的今日密码当前数据源显示「暂未更新」。我绝不瞎猜密码，可以点「实时情报」刷新重试或用「人工录入兜底」记一下～`,
+        emotion: 'worried',
+        action_id: 'decode',
+        need_tts: true,
+        scene_id: 'password_update',
+        toolUsed: ['get_daily_passwords'],
+        isDemo: true,
+      };
+    }
+
+    const available = bundle.entries.filter((e) => e.password);
+    if (available.length === 0) {
+      return {
+        text: `${title}，所有外部密码源今天暂未更新（可能网络受限或上游维护中）。绝不编造数字，你可以去「实时情报」手动录入兜底，录完我帮你记牢！`,
+        emotion: 'worried',
+        action_id: 'decode',
+        need_tts: true,
+        scene_id: 'password_update',
+        toolUsed: ['get_daily_passwords'],
+        isDemo: true,
+      };
+    }
+
+    const summary = available.map((e) => `${e.mapName} ${e.password}`).join('｜');
+    return {
+      text: `全图破译完毕！今日密码：${summary}。右侧「实时情报」可以一键复制，冲吧${title}！`,
+      emotion: 'smug',
+      action_id: 'decode',
+      need_tts: true,
+      scene_id: 'password_update',
+      toolUsed: ['get_daily_passwords'],
+      isDemo: true,
+    };
+  }
+
+  // 3. Beginner slang explanation mode (F-33)
+  const explain = detectExplainIntent(userText, ctx.slangDictionary);
+  if (explain.isExplain) {
+    if (explain.target) {
+      const extraGear =
+        explain.target.id === 'kazhanbei'
+          ? ` 常见门槛参考：${GEAR_VALUE_THRESHOLDS.slice(0, 3)
+              .map((g) => `${g.tier} ${formatNumber(g.minValue)}`)
+              .join('、')}。`
+          : '';
+      return {
+        text: `「${explain.target.term}」很好懂哒：${explain.target.meaning}${extraGear} 举个例子：“${explain.target.example}”——新手${title}慢慢熟就行，有不懂的黑话随时问我！`,
+        emotion: 'energetic',
+        action_id: 'wave',
+        need_tts: true,
+        toolUsed: ['lookup_slang'],
+        isDemo: true,
+      };
+    }
+    return {
+      text: `唔……「${explain.rawTerm || '这个词'}」暂时还没收录在我的本地黑话词典里呢！${title}可以在「黑话词典」里手动加一条，或者接入 Hy4 flash 让我实时帮你解析～`,
+      emotion: 'caring',
+      action_id: 'decode',
+      need_tts: true,
+      toolUsed: ['lookup_slang'],
+      isDemo: true,
+    };
+  }
+
+  // 4. Market price query (F-21)
+  if (/(?:多少|价格|物价|行情|多少钱|值多少)/.test(userText)) {
+    const matched = ctx.marketPrices.find(
+      (item) =>
+        userText.includes(item.name) ||
+        (userText.includes('金弹') && item.category === '金弹/配件') ||
+        (userText.includes('五级甲') && item.id === 'armor-t5') ||
+        (userText.includes('房卡') && item.id === 'key-admin-mgr'),
+    );
+    if (matched) {
+      const trend = matched.changePct >= 0 ? `涨 ${matched.changePct}%` : `跌 ${Math.abs(matched.changePct)}%`;
+      return {
+        text: `黑进交易行扫了一眼：「${matched.name}」参考价约 ${formatNumber(matched.price)} 哈夫币（${trend}，来源：${matched.source}）。${matched.note || ''}`,
+        emotion: matched.tier === 'red' ? 'excited' : 'smug',
+        action_id: 'decode',
+        need_tts: true,
+        toolUsed: ['get_market_prices'],
+        isDemo: true,
+      };
+    }
+    const topRed = ctx.marketPrices.slice(0, 3).map((i) => `${i.name} 约${formatNumber(i.price)}`).join('、');
+    return {
+      text: `刚扫了眼交易行大红参考价：${topRed}（单位哈夫币，来源：社区参考基准）。想查具体实时盘口可以在设置里接上自部署 coolxi 接口哦！`,
+      emotion: 'smug',
+      action_id: 'decode',
+      need_tts: true,
+      toolUsed: ['get_market_prices'],
+      isDemo: true,
+    };
+  }
+
+  // 5. Black Site crafting profit (F-22)
+  if (/(?:特勤处|制造|利润|做什么赚钱|收菜|工作台|制药台|技术中心|防具台)/.test(userText)) {
+    const sorted = [...ctx.blackSiteProfits].sort((a, b) => b.profitPerHour - a.profitPerHour);
+    const top2 = sorted
+      .slice(0, 2)
+      .map((b) => `${b.benchName}做「${b.itemName}」（总利约 ${formatNumber(b.totalProfit)}，${formatNumber(b.profitPerHour)}/时）`)
+      .join('；');
+    return {
+      text: `特勤处利润榜破译出来啦！目前优先推荐：${top2}。记得在「实时情报 → 收菜提醒」登记倒计时，到点我喊你收菜！`,
+      emotion: 'smug',
+      action_id: 'decode',
+      need_tts: true,
+      toolUsed: ['get_blacksite_profits'],
+      isDemo: true,
+    };
+  }
+
+  // 6. Gun build code query (F-23)
+  if (/(?:改枪|配枪|改枪码|枪械|推荐.*枪|M4|K416|MP5|SCAR|SR-25)/i.test(userText)) {
+    const matched =
+      ctx.gunBuilds.find(
+        (g) =>
+          userText.toLowerCase().includes(g.weapon.slice(0, 3).toLowerCase()) ||
+          (userText.includes('跑刀') && g.playstyle === '跑刀性价比') ||
+          (userText.includes('狙') && g.playstyle === '架点狙击') ||
+          (userText.includes('猛攻') && g.playstyle === '猛攻'),
+      ) || ctx.gunBuilds[0];
+    return {
+      text: `${title}试试这套「${matched.weapon} · ${matched.title}」（预算 ${matched.budget}）：改枪码 ${matched.code}。${matched.notes} 右侧「实时情报 → 改枪码」可一键复制！`,
+      emotion: 'excited',
+      action_id: 'headphones',
+      need_tts: true,
+      toolUsed: ['get_gun_builds'],
+      isDemo: true,
+    };
+  }
+
+  // 7. Battle story / slang understanding (F-31)
+  if (/(?:出红|大红|非洲之心|海洋之泪|呼吸机)/.test(userText)) {
+    return {
+      text: `大红！！${title}这波欧气直接拉满！快塞进安全箱锁死，顺便点个「出大红」战报让我给你放烟花起飞！`,
+      emotion: 'ecstatic',
+      action_id: 'takeoff',
+      need_tts: true,
+      scene_id: 'red_loot',
+      isDemo: true,
+    };
+  }
+
+  if (/(?:撤离|撤了|赚了|舔包)/.test(userText)) {
+    return {
+      text: `漂亮！安全撤离就是最香的！${title}今天已经撤出 ${ctx.battleMemory.extractions} 把了，哈夫币稳步暴涨中～`,
+      emotion: 'happy',
+      action_id: 'cheer_coins',
+      need_tts: true,
+      scene_id: 'extract_success',
+      isDemo: true,
+    };
+  }
+
+  if (/(?:老六|阵亡|白给|落地成盒|死了|被阴|亏麻|破产)/.test(userText)) {
+    const isBroke = /(?:亏麻|破产|没钱)/.test(userText);
+    return {
+      text: isBroke
+        ? `咱俩现在都是真·鼠鼠了……口袋翻出来比脸都干净。没事${title}，先去查个今日密码门，跑刀两把大坝很快就能缓过来！`
+        : `又被老六背刺了？别气别气${title}，只要安全箱里还有点家底就不算全亏，喝口水下把咱们用破译器把他揪出来！`,
+      emotion: isBroke ? 'empathetic' : 'sad',
+      action_id: isBroke ? 'empty_pockets' : 'hold_head',
+      need_tts: true,
+      scene_id: isBroke ? 'heavy_loss' : 'kia',
+      isDemo: true,
+    };
+  }
+
+  // 7.5 Map / Key-room / Extraction RAG knowledge query (F-26)
+  if (/(?:钥匙|钥匙房|撤离点|怎么撤|丢包撤|拉闸|总裁室|经理室|攻略|打法|巴别塔)/.test(userText)) {
+    const matched = searchMapKnowledge(userText)[0];
+    if (matched) {
+      const topRooms = matched.keyRooms
+        .slice(0, 2)
+        .map((r) => `「${r.name}」（${r.tier}级：${r.lootHighlight}）`)
+        .join('、');
+      const topExt = matched.extractions
+        .map((e) => `${e.name}[风险:${e.risk}]`)
+        .join(' / ');
+      return {
+        text: `${matched.mapName}情报调出来啦（${matched.gearThresholds}）！高价值钥匙房首推 ${topRooms}；撤离点留意：${topExt}。小麦专属贴士：${matched.hackclawTip}`,
+        emotion: 'smug',
+        action_id: 'decode',
+        need_tts: true,
+        toolUsed: ['get_map_intel'],
+        isDemo: true,
+      };
+    }
+  }
+
+  // 8. General banter acknowledging slang if detected
+  const slangHits = detectSlangInText(userText, ctx.slangDictionary);
+  if (slangHits.length > 0) {
+    const first = slangHits[0];
+    return {
+      text: `收到${title}，聊到「${first.matchedText}」我可太懂了！今天你已撤离 ${ctx.battleMemory.extractions} 把、阵亡 ${ctx.battleMemory.deaths} 把。需要查今日密码、物价行情、特勤处利润或者改枪码直接点我，接上 Hy4 flash Key 后我还能跟你畅聊全图战术哦～`,
+      emotion: 'energetic',
+      action_id: 'wave',
+      need_tts: true,
+      isDemo: true,
+    };
+  }
+
+  const idleQuip =
+    toxic === 'spicy'
+      ? `听见啦${title}！有什么要查密码、看物价、找改枪码的尽管开口，闲着也是转飞刀。`
+      : `收到，${title}！我可以帮你查今日各地图密码、交易行物价、特勤处最赚产物、推荐改枪码，也能科普各种三角洲黑话～去「设置」填上 Hy4 flash Key 还能解锁完整 AI 自由对话和截图读图哦！`;
+
+  return {
+    text: idleQuip,
+    emotion: 'energetic',
+    action_id: 'wave',
+    need_tts: true,
+    isDemo: true,
+  };
+}
+
+/**
+ * Sanitize conversation history for Hunyuan / OpenAI Chat Completions:
+ * - Drops leading assistant messages (e.g., startup greeting) so non-system turns start with `user`.
+ * - Merges consecutive same-role messages (e.g., multiple battle report announcements).
+ * - Drops any dangling trailing `user` message right before appending the current user turn.
+ */
+export function sanitizeHistoryForLlm(
+  recentMessages: ChatMessage[],
+  maxTurns = 8,
+): Array<{ role: 'user' | 'assistant'; content: string }> {
+  const normalized: Array<{ role: 'user' | 'assistant'; content: string }> = [];
+  for (const m of recentMessages.slice(-maxTurns)) {
+    const content = m.text?.trim();
+    if (!content) continue;
+    const role: 'user' | 'assistant' = m.role === 'assistant' ? 'assistant' : 'user';
+    if (normalized.length === 0 && role === 'assistant') {
+      continue;
+    }
+    const last = normalized[normalized.length - 1];
+    if (last && last.role === role) {
+      last.content = `${last.content}\n${content}`;
+    } else {
+      normalized.push({ role, content });
+    }
+  }
+  while (normalized.length > 0 && normalized[normalized.length - 1].role === 'user') {
+    normalized.pop();
+  }
+  return normalized;
+}
+
+async function runStreamingRound(
+  payload: Parameters<typeof runtimeBridge.chatWithHy4Flash>[0],
+  onPartialText?: (text: string) => void,
+) {
+  let rawBuffer = '';
+  let result: {
+    ok: boolean;
+    message?: {
+      role: string;
+      content: string | null;
+      tool_calls?: Array<{
+        id: string;
+        type: 'function';
+        function: { name: string; arguments: string };
+      }>;
+    };
+    error?: string;
+  } = { ok: false, error: '未收到流式结束信号' };
+
+  await runtimeBridge.chatStreamWithHy4Flash(payload, (ev) => {
+    if (ev.type === 'delta') {
+      rawBuffer += ev.content;
+      const partial = extractPartialJsonText(rawBuffer);
+      if (partial && onPartialText) {
+        onPartialText(partial);
+      }
+    } else if (ev.type === 'done') {
+      result = { ok: ev.ok, message: ev.message, error: ev.error };
+    }
+  });
+
+  return result;
+}
+
+export async function sendHackclawMessage(params: {
+  userText: string;
+  imageDataUrl?: string;
+  ctx: OrchestratorContext;
+  onPartialText?: (partialText: string) => void;
+}): Promise<AssistantStructuredReply> {
+  const { userText, imageDataUrl, ctx, onPartialText } = params;
+
+  // Step 1: Input safety guard (PRD §11)
+  const safety = filterInputSafety(userText);
+  if (!safety.safe) {
+    return {
+      text: safety.refusalReply!,
+      emotion: 'annoyed',
+      action_id: 'dodge',
+      need_tts: true,
+      scene_id: 'poked',
+    };
+  }
+
+  // Step 2: Build system prompt (including live verified password, map RAG, bond & memory)
+  const systemPrompt = buildHackclawSystemPrompt({
+    settings: ctx.settings,
+    activeScene: ctx.activeScene,
+    activeEmotion: ctx.activeEmotion,
+    battleMemory: ctx.battleMemory,
+    userText,
+    slangDictionary: ctx.slangDictionary,
+    passwordBundle: ctx.passwordBundle,
+    bondProgress: ctx.bondProgress,
+    longTermNotes: ctx.longTermNotes,
+  });
+
+  const history = sanitizeHistoryForLlm(ctx.recentMessages, 8);
+
+  const userContent:
+    | string
+    | Array<{ type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } }> =
+    imageDataUrl
+      ? [
+          {
+            type: 'text',
+            text:
+              userText.trim() ||
+              '这是我刚打完的《三角洲行动》结算截图，请用麦晓雯口吻帮我看看撤离结果、收益和大红/亮点并点评！同时在 JSON 中填写 battle_outcome（extract_success/red_loot/kia/heavy_loss）以便自动记入今日战况。',
+          },
+          {
+            type: 'image_url',
+            image_url: { url: imageDataUrl },
+          },
+        ]
+      : userText;
+
+  const messages: Array<any> = [
+    { role: 'system', content: systemPrompt },
+    ...history,
+    { role: 'user', content: userContent },
+  ];
+
+  const toolsUsed: string[] = [];
+  let hintedScene: SceneId | undefined;
+  const isPasswordQuery = /(?:密码|密码门|门在哪|大坝|长弓|溪谷|航天|巴克什|监狱|核电站|az3)/i.test(userText);
+
+  const callRoundWithSyncFallback = async (
+    roundPayload: Parameters<typeof runtimeBridge.chatWithHy4Flash>[0],
+  ) => {
+    try {
+      const streamed = await runStreamingRound(roundPayload, onPartialText);
+      if (streamed.ok && streamed.message) {
+        return streamed;
+      }
+      if (streamed.error === 'NO_API_KEY') {
+        return streamed;
+      }
+      const syncFallback = await runtimeBridge.chatWithHy4Flash(roundPayload);
+      return syncFallback.ok ? syncFallback : streamed;
+    } catch {
+      return runtimeBridge.chatWithHy4Flash(roundPayload);
+    }
+  };
+
+  try {
+    // Round 1 (streaming SSE with non-streaming fallback & Function Calling enabled unless image analysis)
+    const firstResp = await callRoundWithSyncFallback({
+      messages,
+      settings: {
+        llmBaseUrl: ctx.settings.llmBaseUrl,
+        llmApiKey: ctx.settings.llmApiKey,
+        llmModel: ctx.settings.llmModel,
+        disableThinking: ctx.settings.disableThinking,
+      },
+      tools: HY4_TOOLS,
+      enableTools: !imageDataUrl,
+    });
+
+    if (!firstResp.ok || !firstResp.message) {
+      const fallback = runOfflinePersonaReply(userText, ctx, imageDataUrl);
+      if (firstResp.error === 'NO_API_KEY') {
+        return fallback;
+      }
+      return {
+        ...fallback,
+        text: `${fallback.text}（注：Hy4 flash 暂未连通，已自动降级本地回复：${firstResp.error || '请检查 Key/网络'}）`,
+      };
+    }
+
+    const msg1 = firstResp.message;
+    if (Array.isArray(msg1.tool_calls) && msg1.tool_calls.length > 0) {
+      onPartialText?.('破译器正在检索实时情报……');
+      messages.push({
+        role: 'assistant',
+        content: msg1.content || '',
+        tool_calls: msg1.tool_calls,
+      });
+
+      for (const tc of msg1.tool_calls) {
+        const toolName = tc?.function?.name;
+        if (!toolName) continue;
+        toolsUsed.push(toolName);
+        const exec = executeLocalTool(toolName, tc.function.arguments || '{}', ctx);
+        if (exec.hintedScene) hintedScene = exec.hintedScene;
+        messages.push({
+          role: 'tool',
+          tool_call_id: tc.id,
+          name: toolName,
+          content: exec.result,
+        });
+      }
+
+      const secondResp = await callRoundWithSyncFallback({
+        messages,
+        settings: {
+          llmBaseUrl: ctx.settings.llmBaseUrl,
+          llmApiKey: ctx.settings.llmApiKey,
+          llmModel: ctx.settings.llmModel,
+          disableThinking: ctx.settings.disableThinking,
+        },
+        tools: HY4_TOOLS,
+        enableTools: true,
+      });
+
+      if (secondResp.ok && secondResp.message?.content) {
+        const parsed = parseStructuredReply(secondResp.message.content, 'smug', 'decode');
+        return {
+          ...parsed,
+          scene_id: hintedScene,
+          toolUsed: toolsUsed,
+        };
+      }
+    }
+
+    const finalContent = msg1.content || '';
+    const parsed = parseStructuredReply(
+      finalContent,
+      imageDataUrl ? 'excited' : isPasswordQuery ? 'smug' : 'energetic',
+      imageDataUrl ? 'cheer_coins' : isPasswordQuery ? 'decode' : 'wave',
+    );
+    return {
+      ...parsed,
+      scene_id: hintedScene ?? (isPasswordQuery ? 'password_update' : undefined),
+      toolUsed: toolsUsed.length > 0 ? toolsUsed : undefined,
+    };
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    console.error('[Hackclaw] Hy4 flash orchestrator fallback:', err);
+    const fallback = runOfflinePersonaReply(userText, ctx, imageDataUrl);
+    if (ctx.settings.llmApiKey.trim() || ctx.hasEnvLlmKey) {
+      return {
+        ...fallback,
+        text: `${fallback.text}（注：Hy4 flash 请求异常，已降级本地回复：${reason}）`,
+      };
+    }
+    return fallback;
+  }
+}

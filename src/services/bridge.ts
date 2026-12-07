@@ -1,0 +1,387 @@
+import type {
+  AsrRequestPayload,
+  BlackSiteProfit,
+  ChatRequestPayload,
+  DailyPasswordBundle,
+  GameProcessStatus,
+  MarketItemPrice,
+  StreamChatEvent,
+  TtsRequestPayload,
+} from '@shared/types';
+import type { DataSourceConfig } from '@shared/dataAggregator';
+
+interface ElectronBridgeApi {
+  isElectron: true;
+  setIgnoreMouse: (ignore: boolean) => Promise<boolean>;
+  setManualClickThrough: (enabled: boolean) => Promise<boolean>;
+  setAutoLaunch: (enabled: boolean) => Promise<boolean>;
+  getGameStatus: () => Promise<GameProcessStatus>;
+  fetchPasswords: (
+    config: DataSourceConfig,
+  ) => Promise<{ bundle: DailyPasswordBundle; liveProfits: BlackSiteProfit[] }>;
+  fetchCoolxiMarket: (coolxiBaseUrl: string) => Promise<MarketItemPrice[] | null>;
+  getEnvKeyStatus: () => Promise<{ hasEnvLlmKey: boolean; hasEnvDashscopeKey: boolean }>;
+  chatWithHy4Flash: (payload: ChatRequestPayload) => Promise<any>;
+  chatStreamWithHy4Flash: (
+    payload: ChatRequestPayload,
+    onEvent: (ev: StreamChatEvent) => void,
+  ) => Promise<void>;
+  synthesizeQwenTts: (payload: TtsRequestPayload) => Promise<any>;
+  transcribeQwenAsr: (payload: AsrRequestPayload) => Promise<any>;
+  storageRead: <T>(key: string, fallback: T) => Promise<T>;
+  storageWrite: <T>(key: string, value: T) => Promise<boolean>;
+  storageClear: (keys: string[]) => Promise<boolean>;
+  audioCacheGet: (cacheKey: string) => Promise<string | null>;
+  audioCacheSet: (cacheKey: string, dataUrl: string) => Promise<boolean>;
+  audioCacheClear: () => Promise<number>;
+  onGameStatusChanged: (callback: (status: GameProcessStatus) => void) => () => void;
+  onTrayCommand: (callback: (cmd: { type: string; value?: boolean }) => void) => () => void;
+}
+
+declare global {
+  interface Window {
+    hackclawBridge?: ElectronBridgeApi;
+  }
+}
+
+const memoryAudioCache = new Map<string, string>();
+const LS_PREFIX = 'hackclaw_pet_v02_';
+
+function getElectronBridge(): ElectronBridgeApi | null {
+  if (typeof window !== 'undefined' && window.hackclawBridge?.isElectron) {
+    return window.hackclawBridge;
+  }
+  return null;
+}
+
+export const isElectronEnv = (): boolean => Boolean(getElectronBridge());
+
+export const runtimeBridge = {
+  async setIgnoreMouse(ignore: boolean): Promise<void> {
+    const eb = getElectronBridge();
+    if (eb) {
+      await eb.setIgnoreMouse(ignore);
+    }
+  },
+
+  async setManualClickThrough(enabled: boolean): Promise<void> {
+    const eb = getElectronBridge();
+    if (eb) {
+      await eb.setManualClickThrough(enabled);
+    }
+  },
+
+  async setAutoLaunch(enabled: boolean): Promise<boolean> {
+    const eb = getElectronBridge();
+    if (eb && typeof eb.setAutoLaunch === 'function') {
+      return eb.setAutoLaunch(enabled);
+    }
+    return enabled;
+  },
+
+  async getGameStatus(): Promise<GameProcessStatus> {
+    const eb = getElectronBridge();
+    if (eb) {
+      return eb.getGameStatus();
+    }
+    return {
+      isRunning: false,
+      isForegroundFullscreen: false,
+      processName: null,
+      checkedAt: Date.now(),
+      mode: 'web-simulation',
+    };
+  },
+
+  async fetchPasswords(
+    config: DataSourceConfig,
+  ): Promise<{ bundle: DailyPasswordBundle; liveProfits: BlackSiteProfit[] }> {
+    const eb = getElectronBridge();
+    if (eb) {
+      return eb.fetchPasswords(config);
+    }
+    const resp = await fetch('/api/passwords', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(config),
+    });
+    if (!resp.ok) {
+      throw new Error(`HTTP ${resp.status}`);
+    }
+    return resp.json();
+  },
+
+  async fetchCoolxiMarket(coolxiBaseUrl: string): Promise<MarketItemPrice[] | null> {
+    const eb = getElectronBridge();
+    if (eb) {
+      return eb.fetchCoolxiMarket(coolxiBaseUrl);
+    }
+    const resp = await fetch('/api/market', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ coolxiBaseUrl }),
+    });
+    if (!resp.ok) return null;
+    const data = (await resp.json()) as { items?: MarketItemPrice[] | null };
+    return data.items ?? null;
+  },
+
+  async getEnvKeyStatus(): Promise<{ hasEnvLlmKey: boolean; hasEnvDashscopeKey: boolean }> {
+    const eb = getElectronBridge();
+    if (eb) {
+      return eb.getEnvKeyStatus();
+    }
+    try {
+      const resp = await fetch('/api/env-status');
+      if (!resp.ok) return { hasEnvLlmKey: false, hasEnvDashscopeKey: false };
+      return resp.json();
+    } catch {
+      return { hasEnvLlmKey: false, hasEnvDashscopeKey: false };
+    }
+  },
+
+  async chatWithHy4Flash(payload: ChatRequestPayload): Promise<{
+    ok: boolean;
+    message?: {
+      role: string;
+      content: string | null;
+      tool_calls?: Array<{
+        id: string;
+        type: 'function';
+        function: { name: string; arguments: string };
+      }>;
+    };
+    error?: string;
+  }> {
+    const eb = getElectronBridge();
+    if (eb) {
+      return eb.chatWithHy4Flash(payload);
+    }
+    const resp = await fetch('/api/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const text = await resp.text();
+    try {
+      return JSON.parse(text);
+    } catch {
+      return {
+        ok: false,
+        error: `HTTP ${resp.status} 非 JSON 响应: ${text.slice(0, 80)}`,
+      };
+    }
+  },
+
+  async chatStreamWithHy4Flash(
+    payload: ChatRequestPayload,
+    onEvent: (ev: StreamChatEvent) => void,
+  ): Promise<void> {
+    const eb = getElectronBridge();
+    if (eb && typeof eb.chatStreamWithHy4Flash === 'function') {
+      return eb.chatStreamWithHy4Flash(payload, onEvent);
+    }
+
+    const resp = await fetch('/api/chat-stream', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+
+    if (!resp.ok || !resp.body) {
+      const fallback = await this.chatWithHy4Flash(payload);
+      onEvent({
+        type: 'done',
+        ok: fallback.ok,
+        message: fallback.message,
+        error: fallback.error,
+      });
+      return;
+    }
+
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+    let gotDone = false;
+
+    const processBlock = (block: string) => {
+      for (const line of block.split(/\r?\n/)) {
+        const trimmed = line.trim();
+        if (!trimmed.startsWith('data:')) continue;
+        const jsonStr = trimmed.slice(5).trim();
+        if (!jsonStr) continue;
+        try {
+          const ev = JSON.parse(jsonStr) as StreamChatEvent;
+          if (ev.type === 'done') gotDone = true;
+          onEvent(ev);
+        } catch {
+          // ignore partial frame
+        }
+      }
+    };
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+
+      const parts = buffer.split(/\r?\n\r?\n/);
+      buffer = parts.pop() ?? '';
+      for (const block of parts) {
+        processBlock(block);
+      }
+    }
+
+    buffer += decoder.decode();
+    if (buffer.trim()) {
+      processBlock(buffer);
+    }
+
+    if (!gotDone) {
+      const fallback = await this.chatWithHy4Flash(payload);
+      onEvent({
+        type: 'done',
+        ok: fallback.ok,
+        message: fallback.message,
+        error: fallback.error || '流式连接提前结束',
+      });
+    }
+  },
+
+  async synthesizeQwenTts(payload: TtsRequestPayload): Promise<{
+    ok: boolean;
+    audioDataUrl?: string;
+    mimeType?: string;
+    reusedSocket?: boolean;
+    error?: string;
+  }> {
+    const eb = getElectronBridge();
+    if (eb) {
+      return eb.synthesizeQwenTts(payload);
+    }
+    const resp = await fetch('/api/tts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const text = await resp.text();
+    try {
+      return JSON.parse(text);
+    } catch {
+      return {
+        ok: false,
+        error: `HTTP ${resp.status} 非 JSON 响应: ${text.slice(0, 80)}`,
+      };
+    }
+  },
+
+  async transcribeQwenAsr(payload: AsrRequestPayload): Promise<{
+    ok: boolean;
+    text?: string;
+    error?: string;
+  }> {
+    const eb = getElectronBridge();
+    if (eb) {
+      return eb.transcribeQwenAsr(payload);
+    }
+    const resp = await fetch('/api/asr', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const text = await resp.text();
+    try {
+      return JSON.parse(text);
+    } catch {
+      return {
+        ok: false,
+        error: `HTTP ${resp.status} 非 JSON 响应: ${text.slice(0, 80)}`,
+      };
+    }
+  },
+
+  async storageRead<T>(key: string, fallback: T): Promise<T> {
+    const eb = getElectronBridge();
+    if (eb) {
+      return eb.storageRead(key, fallback);
+    }
+    try {
+      const raw = localStorage.getItem(LS_PREFIX + key);
+      if (!raw) return fallback;
+      return JSON.parse(raw) as T;
+    } catch {
+      return fallback;
+    }
+  },
+
+  async storageWrite<T>(key: string, value: T): Promise<boolean> {
+    const eb = getElectronBridge();
+    if (eb) {
+      return eb.storageWrite(key, value);
+    }
+    try {
+      localStorage.setItem(LS_PREFIX + key, JSON.stringify(value));
+      return true;
+    } catch {
+      return false;
+    }
+  },
+
+  async storageClear(keys: string[]): Promise<boolean> {
+    const eb = getElectronBridge();
+    if (eb) {
+      return eb.storageClear(keys);
+    }
+    for (const k of keys) {
+      localStorage.removeItem(LS_PREFIX + k);
+    }
+    return true;
+  },
+
+  async audioCacheGet(cacheKey: string): Promise<string | null> {
+    const eb = getElectronBridge();
+    if (eb) {
+      return eb.audioCacheGet(cacheKey);
+    }
+    return memoryAudioCache.get(cacheKey) ?? null;
+  },
+
+  async audioCacheSet(cacheKey: string, dataUrl: string): Promise<void> {
+    const eb = getElectronBridge();
+    if (eb) {
+      await eb.audioCacheSet(cacheKey, dataUrl);
+      return;
+    }
+    if (memoryAudioCache.size > 60) {
+      const firstKey = memoryAudioCache.keys().next().value;
+      if (firstKey) memoryAudioCache.delete(firstKey);
+    }
+    memoryAudioCache.set(cacheKey, dataUrl);
+  },
+
+  async audioCacheClear(): Promise<number> {
+    const eb = getElectronBridge();
+    if (eb) {
+      return eb.audioCacheClear();
+    }
+    const count = memoryAudioCache.size;
+    memoryAudioCache.clear();
+    return count;
+  },
+
+  onGameStatusChanged(cb: (status: GameProcessStatus) => void): () => void {
+    const eb = getElectronBridge();
+    if (eb) {
+      return eb.onGameStatusChanged(cb);
+    }
+    return () => {};
+  },
+
+  onTrayCommand(cb: (cmd: { type: string; value?: boolean }) => void): () => void {
+    const eb = getElectronBridge();
+    if (eb) {
+      return eb.onTrayCommand(cb);
+    }
+    return () => {};
+  },
+};

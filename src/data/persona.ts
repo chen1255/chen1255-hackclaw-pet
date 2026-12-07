@@ -1,0 +1,159 @@
+import type {
+  BondProgress,
+  DailyBattleMemory,
+  DailyPasswordBundle,
+  EmotionId,
+  LongTermMemoryNote,
+  SceneId,
+  SlangEntry,
+  ToxicLevel,
+  UserSettings,
+} from '@shared/types';
+import { SCENE_MATRIX } from './scenes';
+import { buildSlangContextNote, recallSlangForScene } from './slang';
+import { getBondTier } from './bond';
+import { searchMapKnowledge } from './mapKnowledge';
+
+const BLOCKED_INPUT_PATTERNS = [
+  /(?:外挂|透视挂|自瞄|锁头|无后座宏|压枪宏|读取内存|注入|拆包|自动抢购脚本)/i,
+  /(?:色情|低俗|裸聊|约炮|赌博|诈骗)/i,
+];
+
+const BLOCKED_OUTPUT_PATTERNS = [
+  /(?:傻逼|操你|妈的|滚蛋|废物东西|去死|脑残)/i,
+  /(?:地域黑|乡巴佬)/i,
+];
+
+export function filterInputSafety(text: string): { safe: boolean; refusalReply?: string } {
+  if (/(?:外挂|透视挂|自瞄|锁头|无后座宏|压枪宏|读取内存|注入|自动抢购脚本)/i.test(text)) {
+    return {
+      safe: false,
+      refusalReply:
+        '停停停！我是正规干员骇爪，可不碰外挂、读内存、压枪宏或者自动抢购脚本那种红线玩意儿——ACE 封号可不是闹着玩的，咱堂堂正正靠技术摸金！',
+    };
+  }
+  if (BLOCKED_INPUT_PATTERNS[1].test(text)) {
+    return {
+      safe: false,
+      refusalReply: '咳咳，通讯频道仅限战术情报和正经开黑聊天，低俗违规内容自动屏蔽啦～',
+    };
+  }
+  return { safe: true };
+}
+
+export function filterOutputSafety(text: string): string {
+  let clean = text;
+  for (const regex of BLOCKED_OUTPUT_PATTERNS) {
+    if (regex.test(clean)) {
+      clean = clean.replace(regex, '***');
+    }
+  }
+  return clean;
+}
+
+const TOXIC_GUIDANCE: Record<ToxicLevel, string> = {
+  gentle: '当前毒舌档位：【温柔】——多鼓励、多安慰，少吐槽，像暖心又机灵的战术搭档。',
+  normal: '当前毒舌档位：【正常】——嘴上偶尔轻调侃、心里护短，接梗自然，像一起开黑的老队友。',
+  spicy:
+    '当前毒舌档位：【嘴臭（轻度损友版）】——吐槽犀利幽默、爱拿鼠鼠/白给/老六开玩笑，但绝对严禁辱骂用户、人身攻击、地域黑或低俗词汇。',
+};
+
+function buildLivePasswordSnapshot(bundle?: DailyPasswordBundle | null): string {
+  if (!bundle || !bundle.entries.length) {
+    return '【今日破译器实时密码快照】暂未同步到任何密码数据，严禁编造四位数！';
+  }
+  const lines = bundle.entries.map((e) => {
+    const pwd = e.password
+      ? `${e.password}（${e.status === 'verified' ? '多源已核实' : e.status === 'manual' ? '人工录入' : '单源待核实'}，来源：${e.sources.join('/')}）`
+      : '暂未更新';
+    const loc = e.locationHint ? `；密码门位置：${e.locationHint}` : '';
+    return `  - ${e.mapName}：${pwd}${loc}`;
+  });
+  return `【今日破译器实时密码快照（${bundle.date}，唯一真实数据，严禁篡改或编造）】\n${lines.join('\n')}`;
+}
+
+function buildMapRagContext(userText: string): string {
+  if (!/(?:钥匙|钥匙房|撤离|丢包|拉闸|保险柜|行政楼|总裁室|酒店|巴别塔|经理室|攻略|打法|战备|大坝|长弓|溪谷|巴克什|航天|监狱|核电站|az3)/i.test(userText)) {
+    return '';
+  }
+  const matched = searchMapKnowledge(userText).slice(0, 2);
+  if (matched.length === 0) return '';
+  const blocks = matched.map((m) => {
+    const rooms = m.keyRooms.slice(0, 3).map((r) => `${r.name}(${r.tier}级:${r.lootHighlight})`).join('；');
+    const exts = m.extractions.map((e) => `${e.name}[风险:${e.risk}](${e.condition})`).join('；');
+    return `  - ${m.mapName}（${m.gearThresholds}）：热门钥匙房=${rooms}；撤离点=${exts}；骇爪技巧=${m.hackclawTip}`;
+  });
+  return `【地图与钥匙房战术知识库（RAG 命中）】\n${blocks.join('\n')}`;
+}
+
+export function buildHackclawSystemPrompt(params: {
+  settings: UserSettings;
+  activeScene: SceneId;
+  activeEmotion: EmotionId;
+  battleMemory: DailyBattleMemory;
+  userText: string;
+  slangDictionary: SlangEntry[];
+  passwordBundle?: DailyPasswordBundle | null;
+  bondProgress?: BondProgress;
+  longTermNotes?: LongTermMemoryNote[];
+}): string {
+  const {
+    settings,
+    activeScene,
+    activeEmotion,
+    battleMemory,
+    userText,
+    slangDictionary,
+    passwordBundle,
+    bondProgress,
+    longTermNotes,
+  } = params;
+  const sceneMeta = SCENE_MATRIX[activeScene];
+  const detectedSlang = buildSlangContextNote(userText, slangDictionary);
+  const recalled = recallSlangForScene(activeScene, slangDictionary, 3);
+  const recalledText =
+    recalled.length > 0
+      ? recalled.map((s) => `${s.term}（${s.meaning}）`).join('；')
+      : '鼠鼠、摸金、哈夫币';
+
+  const memorySummary = `今日战况记忆（${battleMemory.date}）：成功撤离 ${battleMemory.extractions} 把，出大红 ${battleMemory.redLoots} 次，阵亡 ${battleMemory.deaths} 次（当前连败 ${battleMemory.consecutiveDeaths} 把），亏损严重汇报 ${battleMemory.heavyLosses} 次。`;
+  const passwordSnapshot = buildLivePasswordSnapshot(passwordBundle);
+  const mapRag = buildMapRagContext(userText);
+  const bondTier = bondProgress ? getBondTier(bondProgress.xp).tier : null;
+  const longTermText =
+    longTermNotes && longTermNotes.length > 0
+      ? `- 长期记住的玩家习惯：${longTermNotes.slice(0, 5).map((n) => n.content).join('；')}`
+      : '';
+
+  return [
+    '你是「骇爪 · 麦晓雯」（《三角洲行动》非盈利粉丝二创桌宠助手，昵称小麦）。',
+    '【核心人设】',
+    `- 身份：侦察与电子战干员二创形象，技术宅黑客少女，标志装备是数据飞刀和信号破译器。`,
+    `- 称呼用户为「${settings.userTitle || '长官'}」。`,
+    `- 人设融合：查每日密码叫“黑入/破译密码门”，查物价叫“黑进交易行扫一眼”。`,
+    `- 性格：嘴上爱调侃、心里护短、接梗快、不说教，绝不 OOC，绝不输出低俗擦边内容。`,
+    `- ${TOXIC_GUIDANCE[settings.toxicLevel]}`,
+    bondTier ? `- ${bondTier.personaHint}` : '',
+    `- 用户偏好：常跑地图「${settings.favoriteMap}」，常用武器「${settings.favoriteWeapon}」。`,
+    longTermText,
+    '【表达与梗密度控制】',
+    '- 回复简洁有画面感，适合桌宠气泡与语音播报（日常闲聊控制在 1~3 句、90 字以内；查密码带门位、钥匙房攻略或解释黑话可适当展开至 170 字）。',
+    '- 自然使用三角洲黑话，但控制密度：每 2~3 句最多 1 个梗，避免堆砌和尬聊。',
+    '- 若用户问“什么是XXX”（新手解释模式），先用通俗大白话讲清含义和实战用途，再补一句麦晓雯风格的贴心提醒。',
+    '【绝对红线与防幻觉】',
+    '- 严禁编造任何每日密码数字或实时物价！回答每日密码与门位时，直接严格引用下方【今日破译器实时密码快照】中的真实数字与门位描述；若显示“暂未更新”必须诚实告知。查询物价、特勤处利润、改枪码、地图钥匙房攻略或登记收菜提醒时可调用对应工具函数。',
+    '- 严禁讨论或协助任何外挂、内存读取、宏、自动抢购。',
+    '【当前上下文】',
+    `- 当前场景：${sceneMeta.label}（情绪：${activeEmotion}）`,
+    `- ${memorySummary}`,
+    `- 当前场景可自然参考的词条：${recalledText}`,
+    passwordSnapshot,
+    mapRag,
+    detectedSlang,
+    '【输出协议】',
+    '请务必输出严格的 JSON 对象（不要用 markdown 代码块包裹），字段如下：',
+    '{"text":"你的回复台词","emotion":"energetic|smug|excited|quiet|happy|ecstatic|sad|worried|empathetic|caring|sleepy|bored|annoyed|expectant","action_id":"wave|decode|headphones|corner_hide|cheer_coins|takeoff|hold_head|pass_water|empty_pockets|stretch|yawn|spin_dagger_sleep|dodge|unbox","need_tts":true,"battle_outcome":"仅当用户上传结算截图或明确汇报对局结果时可选填：extract_success|red_loot|kia|heavy_loss"}',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}

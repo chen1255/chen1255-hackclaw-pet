@@ -1,0 +1,352 @@
+export type SceneId =
+  | 'greeting'
+  | 'password_update'
+  | 'game_start'
+  | 'in_game'
+  | 'extract_success'
+  | 'red_loot'
+  | 'kia'
+  | 'loss_streak'
+  | 'heavy_loss'
+  | 'long_play'
+  | 'late_night'
+  | 'idle_sleep'
+  | 'poked'
+  | 'season_event';
+
+export type EmotionId =
+  | 'energetic'
+  | 'smug'
+  | 'excited'
+  | 'quiet'
+  | 'happy'
+  | 'ecstatic'
+  | 'sad'
+  | 'worried'
+  | 'empathetic'
+  | 'caring'
+  | 'sleepy'
+  | 'bored'
+  | 'annoyed'
+  | 'expectant';
+
+export type ActionId =
+  | 'wave'
+  | 'decode'
+  | 'headphones'
+  | 'corner_hide'
+  | 'cheer_coins'
+  | 'takeoff'
+  | 'hold_head'
+  | 'pass_water'
+  | 'empty_pockets'
+  | 'stretch'
+  | 'yawn'
+  | 'spin_dagger_sleep'
+  | 'dodge'
+  | 'unbox';
+
+export type ToxicLevel = 'gentle' | 'normal' | 'spicy';
+
+export type VerificationStatus = 'verified' | 'unverified' | 'manual' | 'unavailable';
+
+export interface MapPasswordEntry {
+  mapId: string;
+  mapName: string;
+  password: string | null;
+  status: VerificationStatus;
+  sources: string[];
+  locationHint?: string;
+  conflictNote?: string;
+  updatedAt: string;
+}
+
+export interface DailyPasswordBundle {
+  date: string;
+  fetchedAt: string;
+  entries: MapPasswordEntry[];
+  sourceHealth: {
+    coolxi: 'ok' | 'unconfigured' | 'error';
+    eleven: 'ok' | 'error';
+    tmini: 'ok' | 'error';
+  };
+  notice?: string;
+}
+
+export interface MarketItemPrice {
+  id: string;
+  name: string;
+  category: '大红藏品' | '高价值物资' | '金弹/配件' | '护甲/头盔';
+  tier: 'red' | 'gold' | 'purple';
+  price: number;
+  changePct: number;
+  updatedAt: string;
+  source: string;
+  note?: string;
+}
+
+export interface BlackSiteProfit {
+  benchId: 'tech' | 'workbench' | 'pharmacy' | 'armory';
+  benchName: string;
+  itemName: string;
+  profitPerHour: number;
+  totalProfit: number;
+  craftMinutes: number;
+  updatedAt: string;
+  source: string;
+}
+
+export interface GunBuildCode {
+  id: string;
+  weapon: string;
+  title: string;
+  playstyle: '猛攻' | '跑刀性价比' | '架点狙击' | '近战泼水';
+  budget: string;
+  code: string;
+  tags: string[];
+  notes: string;
+}
+
+export interface GameAnnouncement {
+  id: string;
+  title: string;
+  tag: '新赛季' | '限时活动' | '维护公告';
+  date: string;
+  summary: string;
+}
+
+export interface CraftTimer {
+  id: string;
+  benchName: string;
+  itemName: string;
+  durationMinutes: number;
+  startedAt: number;
+  endsAt: number;
+  notified: boolean;
+}
+
+export interface SlangEntry {
+  id: string;
+  term: string;
+  synonyms: string[];
+  meaning: string;
+  usage: string;
+  tone: '自嘲' | '调侃' | '鼓励' | '吐槽' | '庆祝' | '中性' | '安慰';
+  sceneTags: SceneId[];
+  example: string;
+  sensitivity: 'safe' | 'mild';
+  isCustom?: boolean;
+}
+
+export interface BattleRecord {
+  id: string;
+  type: 'extract_success' | 'red_loot' | 'kia' | 'heavy_loss';
+  note?: string;
+  lootName?: string;
+  timestamp: number;
+}
+
+export interface DailyBattleMemory {
+  date: string;
+  extractions: number;
+  redLoots: number;
+  deaths: number;
+  consecutiveDeaths: number;
+  heavyLosses: number;
+  records: BattleRecord[];
+}
+
+export interface ChatMessage {
+  id: string;
+  role: 'user' | 'assistant' | 'system';
+  text: string;
+  emotion?: EmotionId;
+  actionId?: ActionId;
+  sceneId?: SceneId;
+  imagePreview?: string;
+  toolUsed?: string[];
+  timestamp: number;
+  isDemo?: boolean;
+}
+
+export interface GameProcessStatus {
+  isRunning: boolean;
+  isForegroundFullscreen: boolean;
+  processName: string | null;
+  checkedAt: number;
+  mode: 'electron-windows' | 'web-simulation';
+}
+
+export interface UserSettings {
+  // Persona
+  userTitle: string;
+  toxicLevel: ToxicLevel;
+  favoriteMap: string;
+  favoriteWeapon: string;
+
+  // Hy4 flash (Tencent Cloud TokenHub)
+  llmBaseUrl: string;
+  llmApiKey: string;
+  llmModel: string;
+  disableThinking: boolean;
+  dailyMessageLimit: number;
+
+  // Qwen TTS & ASR (Alibaba Cloud DashScope)
+  dashscopeApiKey: string;
+  dashscopeRegion: 'beijing' | 'singapore' | 'custom';
+  dashscopeCustomUrl: string;
+  ttsWsUrl: string;
+  ttsModel: string;
+  ttsVoiceId: string;
+  ttsEnableEmotionInstruction: boolean;
+  asrModel: string;
+  ttsEnabled: boolean;
+  ttsVolume: number;
+  ttsMuted: boolean;
+  muteInGame: boolean;
+  useBrowserSpeechFallback: boolean;
+
+  // Live Data Sources
+  coolxiBaseUrl: string;
+  enableElevenBackup: boolean;
+  enableTminiBackup: boolean;
+  passwordPollMinutes: number;
+
+  // Desktop Pet UX
+  petScale: number;
+  clickThrough: boolean;
+  autoHideInGame: boolean;
+  autoLaunch: boolean;
+  longPlayReminderMinutes: number;
+  avatarMode: 'photo_scene' | 'chibi_svg' | 'live2d_custom';
+  outfit: 'tactical' | 'ink_cloud' | 'crimson_horn';
+  live2dModelPath: string;
+  collectUnknownSlang: boolean;
+}
+
+export type OutfitId = UserSettings['outfit'];
+export type AvatarMode = UserSettings['avatarMode'];
+
+export interface PetPositionState {
+  x: number;
+  y: number;
+  snappedEdge: 'left' | 'right' | null;
+}
+
+export interface BondProgress {
+  xp: number;
+  level: number;
+  totalInteractions: number;
+  companionMinutes: number;
+  lastCheckInDate: string;
+}
+
+export interface BattleHistoryDay {
+  date: string;
+  extractions: number;
+  redLoots: number;
+  deaths: number;
+  heavyLosses: number;
+}
+
+export interface LongTermMemoryNote {
+  id: string;
+  category: 'map' | 'weapon' | 'style' | 'note';
+  content: string;
+  createdAt: number;
+}
+
+export interface UnknownSlangCandidate {
+  term: string;
+  sampleQuery: string;
+  count: number;
+  firstSeenAt: number;
+}
+
+export interface MapKeyRoom {
+  name: string;
+  tier: 'S' | 'A' | 'B';
+  lootHighlight: string;
+  tip: string;
+}
+
+export interface MapExtractionInfo {
+  name: string;
+  condition: string;
+  risk: '低' | '中' | '高';
+}
+
+export interface MapIntelGuide {
+  mapId: string;
+  mapName: string;
+  aliases: string[];
+  difficulty: string;
+  gearThresholds: string;
+  keyRooms: MapKeyRoom[];
+  extractions: MapExtractionInfo[];
+  hackclawTip: string;
+}
+
+export interface AssistantStructuredReply {
+  text: string;
+  emotion: EmotionId;
+  action_id: ActionId;
+  need_tts: boolean;
+  scene_id?: SceneId;
+  battle_outcome?: 'extract_success' | 'red_loot' | 'kia' | 'heavy_loss';
+  toolUsed?: string[];
+  isDemo?: boolean;
+}
+
+export type StreamChatEvent =
+  | { type: 'delta'; content: string }
+  | {
+      type: 'done';
+      ok: boolean;
+      message?: {
+        role: string;
+        content: string | null;
+        tool_calls?: Array<{
+          id: string;
+          type: 'function';
+          function: { name: string; arguments: string };
+        }>;
+      };
+      error?: string;
+    };
+
+export interface ChatRequestPayload {
+  messages: Array<{
+    role: 'system' | 'user' | 'assistant' | 'tool';
+    content: string | Array<{ type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } }>;
+    tool_call_id?: string;
+    name?: string;
+    tool_calls?: unknown[];
+  }>;
+  settings: Pick<UserSettings, 'llmBaseUrl' | 'llmApiKey' | 'llmModel' | 'disableThinking'>;
+  tools?: unknown[];
+  enableTools?: boolean;
+}
+
+export interface TtsRequestPayload {
+  text: string;
+  emotion?: EmotionId;
+  voiceStyle?: string;
+  settings: Pick<
+    UserSettings,
+    | 'dashscopeApiKey'
+    | 'dashscopeRegion'
+    | 'dashscopeCustomUrl'
+    | 'ttsWsUrl'
+    | 'ttsModel'
+    | 'ttsVoiceId'
+    | 'ttsEnableEmotionInstruction'
+  >;
+}
+
+export interface AsrRequestPayload {
+  audioBase64: string;
+  mimeType?: string;
+  hotwords: string[];
+  settings: Pick<UserSettings, 'dashscopeApiKey' | 'dashscopeRegion' | 'dashscopeCustomUrl' | 'asrModel'>;
+}

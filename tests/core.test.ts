@@ -1,0 +1,354 @@
+import { describe, expect, it } from 'vitest';
+import { DELTA_MAPS, crossValidatePasswords } from '../shared/dataAggregator';
+import { SCENE_LIST, SCENE_MATRIX, pickSceneLine } from '../src/data/scenes';
+import {
+  DEFAULT_SLANG_DICTIONARY,
+  buildSlangContextNote,
+  detectExplainIntent,
+  detectSlangInText,
+  recallSlangForScene,
+} from '../src/data/slang';
+import { filterInputSafety, filterOutputSafety } from '../src/data/persona';
+import {
+  extractPartialJsonText,
+  parseStructuredReply,
+  runOfflinePersonaReply,
+  sanitizeHistoryForLlm,
+  type OrchestratorContext,
+} from '../src/services/orchestrator';
+import { splitIntoSpeakChunks } from '../src/services/voiceEngine';
+import { DEFAULT_SETTINGS, createEmptyDailyMemory } from '../src/services/defaults';
+import {
+  META_GUN_BUILDS,
+  REFERENCE_BLACKSITE_PROFITS,
+  REFERENCE_MARKET_PRICES,
+} from '../src/data/gameKnowledge';
+import { buildQwenWsRunTaskPayload, shouldUseQwenWsTts } from '../shared/aiClient';
+
+describe('Multi-source Daily Password Cross-Validation (PRD §8.2)', () => {
+  it('marks password verified when >= 2 sources agree and preserves door location hints', () => {
+    const entries = crossValidatePasswords({
+      coolxi: { 零号大坝: '1842', 长弓溪谷: '5930' },
+      eleven: { 零号大坝: '1842', 长弓溪谷: '0000' },
+      tmini: { 零号大坝: '1842', AZ3核电站: '8662' },
+      locationHints: {
+        零号大坝: '图示位置下去后往前走就能看见',
+        AZ3核电站: '外围控制室下方通道',
+      },
+    });
+
+    const dam = entries.find((e) => e.mapName === '零号大坝')!;
+    expect(dam.password).toBe('1842');
+    expect(dam.status).toBe('verified');
+    expect(dam.sources.length).toBeGreaterThanOrEqual(2);
+    expect(dam.locationHint).toBe('图示位置下去后往前走就能看见');
+
+    const layali = entries.find((e) => e.mapName === '长弓溪谷')!;
+    expect(layali.password).toBe('5930'); // Primary source wins on conflict
+    expect(layali.status).toBe('unverified');
+    expect(layali.conflictNote).toContain('多源结果不一致');
+
+    const az3 = entries.find((e) => e.mapName === 'AZ3核电站')!;
+    expect(az3.password).toBe('8662');
+    expect(az3.locationHint).toBe('外围控制室下方通道');
+  });
+
+  it('never fabricates passwords when all sources fail', () => {
+    const entries = crossValidatePasswords({
+      coolxi: null,
+      eleven: null,
+      tmini: null,
+    });
+    expect(entries.length).toBe(DELTA_MAPS.length);
+    expect(entries.length).toBe(6);
+    for (const entry of entries) {
+      expect(entry.password).toBeNull();
+      expect(entry.status).toBe('unavailable');
+    }
+  });
+
+  it('prioritizes manual fallback override cleanly', () => {
+    const entries = crossValidatePasswords({
+      coolxi: null,
+      eleven: { 零号大坝: '1111' },
+      tmini: null,
+      manualOverrides: {
+        零号大坝: { password: '9527', updatedAt: '2026-12-07T08:00:00Z' },
+      },
+    });
+    const dam = entries.find((e) => e.mapName === '零号大坝')!;
+    expect(dam.password).toBe('9527');
+    expect(dam.status).toBe('manual');
+    expect(dam.sources).toEqual(['人工录入兜底']);
+  });
+});
+
+describe('Delta Force Slang Dictionary & Understanding (PRD §4.4 & §9)', () => {
+  it('understands multi-slang user sentences accurately', () => {
+    const hits = detectSlangInText('今天跑刀大坝出了个大红，赶紧塞安全箱撤了！', DEFAULT_SLANG_DICTIONARY);
+    const ids = hits.map((h) => h.entry.id);
+    expect(ids).toContain('paodao');
+    expect(ids).toContain('chuhong');
+    expect(ids).toContain('baoxianxiang');
+    expect(ids).toContain('cheli');
+
+    const note = buildSlangContextNote('今天跑刀大坝出了个大红', DEFAULT_SLANG_DICTIONARY);
+    expect(note).toContain('跑刀');
+    expect(note).toContain('大红');
+  });
+
+  it('detects beginner explanation intent for F-33', () => {
+    const res = detectExplainIntent('什么是卡战备？', DEFAULT_SLANG_DICTIONARY);
+    expect(res.isExplain).toBe(true);
+    expect(res.target?.id).toBe('kazhanbei');
+  });
+
+  it('recalls scene-appropriate slang entries', () => {
+    const recalled = recallSlangForScene('red_loot', DEFAULT_SLANG_DICTIONARY, 3);
+    expect(recalled.length).toBeGreaterThan(0);
+    expect(recalled.length).toBeLessThanOrEqual(3);
+  });
+});
+
+describe('Safety & Anti-Cheat Compliance Filters (PRD §11)', () => {
+  it('refuses cheat, memory-read, and macro requests', () => {
+    expect(filterInputSafety('帮我写个压枪宏和读取内存透视').safe).toBe(false);
+    expect(filterInputSafety('今天零号大坝密码多少').safe).toBe(true);
+  });
+
+  it('redacts disallowed abusive phrasing in outputs', () => {
+    const cleaned = filterOutputSafety('别当废物东西了');
+    expect(cleaned).not.toContain('废物东西');
+  });
+});
+
+describe('14-Scene Matrix & Offline Orchestrator (PRD §5 & §7)', () => {
+  it('defines all 14 scenes with complete toxic-tier dialogues', () => {
+    expect(SCENE_LIST.length).toBe(14);
+    for (const scene of SCENE_LIST) {
+      expect(SCENE_MATRIX[scene.id]).toBeDefined();
+      expect(scene.lines.gentle.length).toBeGreaterThan(0);
+      expect(scene.lines.normal.length).toBeGreaterThan(0);
+      expect(scene.lines.spicy.length).toBeGreaterThan(0);
+      const rendered = pickSceneLine(scene.id, 'normal', '指挥官', 0);
+      expect(rendered.length).toBeGreaterThan(4);
+      expect(rendered).not.toContain('{title}');
+    }
+  });
+
+  it('returns verified map password without hallucination and reports unavailable honestly', () => {
+    const baseCtx: OrchestratorContext = {
+      settings: DEFAULT_SETTINGS,
+      activeScene: 'greeting',
+      activeEmotion: 'energetic',
+      battleMemory: createEmptyDailyMemory('2026-12-07'),
+      passwordBundle: {
+        date: '2026-12-07',
+        fetchedAt: '2026-12-07T08:00:00Z',
+        entries: crossValidatePasswords({
+          coolxi: { 零号大坝: '4821' },
+          eleven: { 零号大坝: '4821' },
+          tmini: null,
+        }),
+        sourceHealth: { coolxi: 'ok', eleven: 'ok', tmini: 'error' },
+      },
+      marketPrices: REFERENCE_MARKET_PRICES,
+      blackSiteProfits: REFERENCE_BLACKSITE_PROFITS,
+      gunBuilds: META_GUN_BUILDS,
+      slangDictionary: DEFAULT_SLANG_DICTIONARY,
+      recentMessages: [],
+    };
+
+    const damReply = runOfflinePersonaReply('今天大坝密码多少？', baseCtx);
+    expect(damReply.text).toContain('4821');
+    expect(damReply.action_id).toBe('decode');
+
+    const spaceReply = runOfflinePersonaReply('航天基地今天密码是多少', baseCtx);
+    expect(spaceReply.text).toContain('暂未更新');
+    expect(spaceReply.text).not.toMatch(/\b\d{4}\b/);
+
+    const explainReply = runOfflinePersonaReply('什么是卡战备？', baseCtx);
+    expect(explainReply.text).toContain('卡战备');
+    expect(explainReply.text).toContain('战备值');
+
+    const redReply = runOfflinePersonaReply('刚跑刀大坝摸出非洲之心了！', baseCtx);
+    expect(redReply.emotion).toBe('ecstatic');
+    expect(redReply.action_id).toBe('takeoff');
+  });
+});
+
+describe('Qwen-Audio-3.1 WebSocket TTS Protocol (tts_v2)', () => {
+  it('routes qwen-audio-3.1 and cosyvoice models to WebSocket and qwen3-tts to HTTP', () => {
+    expect(shouldUseQwenWsTts('qwen-audio-3.1-tts-plus')).toBe(true);
+    expect(shouldUseQwenWsTts('qwen-audio-3.1-tts-flash')).toBe(true);
+    expect(shouldUseQwenWsTts('cosyvoice-v3-plus')).toBe(true);
+    expect(shouldUseQwenWsTts('qwen3-tts-flash')).toBe(false);
+    expect(shouldUseQwenWsTts('qwen3-tts-vc-flash')).toBe(false);
+  });
+
+  it('builds valid DashScope tts_v2 run-task frame with emotion prosody and optional instruction', () => {
+    const standardFrame = buildQwenWsRunTaskPayload({
+      taskId: 'task-123',
+      model: 'qwen-audio-3.1-tts-plus',
+      voice: 'longanhuan_v3.1',
+      emotion: 'ecstatic',
+      enableInstruction: false,
+    });
+    expect(standardFrame.header.action).toBe('run-task');
+    expect(standardFrame.header.task_id).toBe('task-123');
+    expect(standardFrame.payload.model).toBe('qwen-audio-3.1-tts-plus');
+    expect(standardFrame.payload.parameters.voice).toBe('longanhuan_v3.1');
+    expect(standardFrame.payload.parameters.format).toBe('mp3');
+    expect(standardFrame.payload.parameters.rate).toBeGreaterThan(1);
+    expect(standardFrame.payload.parameters.instruction).toBeUndefined();
+
+    const instructedFrame = buildQwenWsRunTaskPayload({
+      taskId: 'task-456',
+      model: 'qwen-audio-3.1-tts-plus',
+      voice: 'longanhuan_v3.1',
+      emotion: 'sad',
+      voiceStyle: '低沉转安慰',
+      enableInstruction: true,
+    });
+    expect(instructedFrame.payload.parameters.rate).toBeLessThan(1);
+    expect(String(instructedFrame.payload.parameters.instruction)).toContain('低沉转安慰');
+  });
+
+  it('sanitizes chat history so turns start with user and alternate cleanly for Hy4 flash', () => {
+    const cleaned = sanitizeHistoryForLlm([
+      { id: '1', role: 'assistant', text: '长官早！', timestamp: 1 },
+      { id: '2', role: 'user', text: '今天大坝密码多少？', timestamp: 2 },
+      { id: '3', role: 'assistant', text: '大坝 0928！', timestamp: 3 },
+      { id: '4', role: 'assistant', text: '出大红啦！', timestamp: 4 },
+      { id: '5', role: 'user', text: '未完成消息', timestamp: 5 },
+    ]);
+    expect(cleaned).toEqual([
+      { role: 'user', content: '今天大坝密码多少？' },
+      { role: 'assistant', content: '大坝 0928！\n出大红啦！' },
+    ]);
+  });
+});
+
+describe('Streaming JSON Extraction, Hardened Reply Parser & Pipelined TTS Chunking', () => {
+  it('extracts growing text smoothly from partial JSON chunks', () => {
+    expect(extractPartialJsonText('{"text": "破译完成！大坝')).toBe('破译完成！大坝');
+    expect(extractPartialJsonText('```json\n{"text": "第一行\\n\\"引用\\"测试", "emotion": "smug"}')).toBe(
+      '第一行\n"引用"测试',
+    );
+    expect(extractPartialJsonText('纯文本流式片段')).toBe('纯文本流式片段');
+    expect(extractPartialJsonText('{"emo')).toBe('');
+  });
+
+  it('salvages non-standard JSON shapes and extracts battle_outcome for screenshot auto-accounting', () => {
+    const slangObj = parseStructuredReply(
+      '{"term": "卡战备", "meaning": "把配装价值刚好卡在进图门槛。", "detail": "省哈夫币必备！"}',
+      'energetic',
+      'wave',
+    );
+    expect(slangObj.text).toContain('卡战备');
+    expect(slangObj.text).toContain('省哈夫币必备');
+
+    const screenshotObj = parseStructuredReply(
+      '{"text": "卧槽出非洲之心了！长官原地起飞！", "emotion": "ecstatic", "action_id": "takeoff", "need_tts": true, "battle_outcome": "red_loot"}',
+      'excited',
+      'cheer_coins',
+    );
+    expect(screenshotObj.emotion).toBe('ecstatic');
+    expect(screenshotObj.action_id).toBe('takeoff');
+    expect(screenshotObj.battle_outcome).toBe('red_loot');
+  });
+
+  it('splits long replies into natural Chinese chunks while keeping short utterances whole', () => {
+    expect(splitIntoSpeakChunks('长官早，大坝密码 0928！')).toEqual(['长官早，大坝密码 0928！']);
+
+    const chunks = splitIntoSpeakChunks(
+      '破译完成！零号大坝今日密码是0928，快去管道门摸金。长弓溪谷密码0019，记得塞安全箱别被老六蹲了！祝你今天出大红！',
+    );
+    expect(chunks.length).toBeGreaterThanOrEqual(2);
+    expect(chunks.length).toBeLessThanOrEqual(5);
+    expect(chunks.join('')).toContain('0928');
+    expect(chunks.join('')).toContain('0019');
+  });
+});
+
+describe('2D Photo-Scene Sprite Manifest (3 Outfits x 14 Scenes)', () => {
+  it('resolves every outfit x scene action to an existing transparent PNG sprite on disk', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const { OUTFIT_LIST, OUTFIT_SCENE_SPRITES, resolveSceneSprite } = await import(
+      '../src/data/spriteManifest'
+    );
+
+    expect(OUTFIT_LIST.map((o) => o.id)).toEqual(['tactical', 'ink_cloud', 'crimson_horn']);
+
+    const spritesDir = path.resolve(process.cwd(), 'public', 'sprites');
+    for (const outfit of OUTFIT_LIST) {
+      for (const scene of SCENE_LIST) {
+        const spec = resolveSceneSprite(outfit.id, scene.actionId);
+        expect(OUTFIT_SCENE_SPRITES[outfit.id][scene.actionId]).toBeDefined();
+        const filePath = path.join(spritesDir, spec.fileName);
+        expect(fs.existsSync(filePath), `Missing sprite file: ${filePath}`).toBe(true);
+      }
+    }
+  });
+});
+
+describe('P2 Features: Companion Bond (F-06), Long-Term Memory (F-16), Map RAG (F-26) & Unknown Slang (F-34)', () => {
+  it('levels up companion bond XP cleanly across tiers', async () => {
+    const { grantBondXp, getBondTier } = await import('../src/data/bond');
+    const initial = {
+      xp: 55,
+      level: 1,
+      totalInteractions: 10,
+      companionMinutes: 5,
+      lastCheckInDate: '2026-12-07',
+    };
+    const { next, leveledUpTo } = grantBondXp(initial, 10, { addInteraction: true });
+    expect(next.xp).toBe(65);
+    expect(next.level).toBe(2);
+    expect(leveledUpTo?.title).toBe('默契鼠鼠');
+    expect(getBondTier(700).tier.level).toBe(5);
+  });
+
+  it('extracts long-term user preferences and rolls 7-day battle history', async () => {
+    const { extractLongTermMemoryFromText, upsertBattleHistory } = await import('../src/data/bond');
+    const learned = extractLongTermMemoryFromText('以后叫我阿哲，我主玩航天基地，最近爱用K416！');
+    expect(learned.settingsPatch.userTitle).toBe('阿哲');
+    expect(learned.settingsPatch.favoriteMap).toBe('航天基地');
+    expect(learned.settingsPatch.favoriteWeapon).toBe('K416');
+    expect(learned.notes.length).toBeGreaterThanOrEqual(3);
+
+    const history = upsertBattleHistory(
+      [{ date: '2026-12-06', extractions: 2, redLoots: 0, deaths: 1, heavyLosses: 0 }],
+      {
+        date: '2026-12-07',
+        extractions: 3,
+        redLoots: 1,
+        deaths: 0,
+        consecutiveDeaths: 0,
+        heavyLosses: 0,
+        records: [],
+      },
+    );
+    expect(history.length).toBe(2);
+    expect(history[1].redLoots).toBe(1);
+  });
+
+  it('retrieves accurate map key-room and extraction intel for all 6 maps and flags unknown slang', async () => {
+    const { MAP_INTEL_GUIDES, searchMapKnowledge } = await import('../src/data/mapKnowledge');
+    const { detectUnknownSlangCandidate } = await import('../src/data/bond');
+
+    expect(MAP_INTEL_GUIDES.length).toBe(6);
+    const spaceGuides = searchMapKnowledge('航天基地总裁室怎么撤离');
+    expect(spaceGuides[0].mapName).toBe('航天基地');
+    expect(spaceGuides[0].keyRooms.some((r) => r.name.includes('总裁室'))).toBe(true);
+
+    expect(detectUnknownSlangCandidate('什么是卡战备？', DEFAULT_SLANG_DICTIONARY)).toBeNull();
+    expect(detectUnknownSlangCandidate('什么是飞升车？', DEFAULT_SLANG_DICTIONARY)).toBe('飞升车');
+  });
+});
+
+
+
+
+

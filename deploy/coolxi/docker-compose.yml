@@ -1,0 +1,23 @@
+# Self-hosted coolxi-tech/deltaforce primary data source (CC BY-NC-SA 4.0, non-commercial use only)
+services:
+  deltaforce-api:
+    image: php:8.2-cli-alpine
+    container_name: hackclaw-coolxi-api
+    restart: unless-stopped
+    working_dir: /app
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - coolxi_app:/app
+    command: >
+      sh -c "
+      if [ ! -f /app/think ]; then
+        apk add --no-cache git unzip curl &&
+        curl -sS https://getcomposer.org/installer | php -- --install-dir=/usr/local/bin --filename=composer &&
+        composer create-project coolxitech/deltaforce /app --no-interaction;
+      fi &&
+      php /app/think run --host=0.0.0.0 --port=8000
+      "
+
+volumes:
+  coolxi_app:
