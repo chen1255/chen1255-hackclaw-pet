@@ -48,6 +48,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
   outfit: 'tactical',
   live2dModelPath: '',
   collectUnknownSlang: false,
+  enableStreamerQuotes: true,
 };
 
 export function createEmptyDailyMemory(date = getTodayDateStr()): DailyBattleMemory {
@@ -82,6 +83,7 @@ export const STORAGE_KEYS = {
   CHAT: 'chat_history',
   TIMERS: 'craft_timers',
   CUSTOM_SLANG: 'custom_slang',
+  CUSTOM_QUOTES: 'custom_streamer_quotes',
   MANUAL_PASSWORDS: 'manual_passwords',
   DAILY_USAGE: 'daily_usage',
   UNKNOWN_SLANG: 'unknown_slang_log',

@@ -13,6 +13,7 @@ import type {
   LongTermMemoryNote,
   MarketItemPrice,
   SlangEntry,
+  StreamerQuoteEntry,
   UnknownSlangCandidate,
   UserSettings,
 } from '@shared/types';
@@ -48,6 +49,7 @@ interface CompanionDrawerProps {
   gunBuilds: GunBuildCode[];
   craftTimers: CraftTimer[];
   slangDictionary: SlangEntry[];
+  streamerQuotes: StreamerQuoteEntry[];
 
   // Handlers
   onSendMessage: (text: string, imageDataUrl?: string) => void;
@@ -62,6 +64,10 @@ interface CompanionDrawerProps {
   onPetHeadpat: () => void;
   onAskExplainSlang: (term: string) => void;
   onAddCustomSlang: (entry: Omit<SlangEntry, 'id' | 'isCustom'>) => void;
+  onPerformStreamerQuote: (entry: StreamerQuoteEntry) => void;
+  onAskExplainQuote: (entry: StreamerQuoteEntry) => void;
+  onAddCustomQuote: (entry: Omit<StreamerQuoteEntry, 'id' | 'isCustom'>) => void;
+  onDeleteCustomQuote: (id: string) => void;
   onDismissUnknownSlang: (term: string) => void;
   onAddLongTermNote: (content: string) => void;
   onDeleteLongTermNote: (id: string) => void;
@@ -136,7 +142,7 @@ export const CompanionDrawer: React.FC<CompanionDrawerProps> = (props) => {
           onClick={() => onChangeTab('slang')}
         >
           <BookOpen size={14} />
-          <span>羁绊黑话</span>
+          <span>黑话名梗</span>
         </button>
         <button
           type="button"
@@ -188,6 +194,9 @@ export const CompanionDrawer: React.FC<CompanionDrawerProps> = (props) => {
         {activeTab === 'slang' && (
           <SlangPanel
             slangDictionary={props.slangDictionary}
+            streamerQuotes={props.streamerQuotes}
+            userTitle={props.settings.userTitle}
+            enableStreamerQuotes={props.settings.enableStreamerQuotes !== false}
             battleMemory={props.battleMemory}
             battleHistory={props.battleHistory}
             bondProgress={props.bondProgress}
@@ -196,6 +205,13 @@ export const CompanionDrawer: React.FC<CompanionDrawerProps> = (props) => {
             onPetHeadpat={props.onPetHeadpat}
             onAskExplain={props.onAskExplainSlang}
             onAddCustomSlang={props.onAddCustomSlang}
+            onToggleStreamerQuotes={(enabled) =>
+              props.onUpdateSettings({ enableStreamerQuotes: enabled })
+            }
+            onPerformStreamerQuote={props.onPerformStreamerQuote}
+            onAskExplainQuote={props.onAskExplainQuote}
+            onAddCustomQuote={props.onAddCustomQuote}
+            onDeleteCustomQuote={props.onDeleteCustomQuote}
             onDismissUnknownSlang={props.onDismissUnknownSlang}
             onAddLongTermNote={props.onAddLongTermNote}
             onDeleteLongTermNote={props.onDeleteLongTermNote}

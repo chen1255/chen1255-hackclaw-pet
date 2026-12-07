@@ -6,11 +6,17 @@ import type {
   LongTermMemoryNote,
   SceneId,
   SlangEntry,
+  StreamerQuoteEntry,
   ToxicLevel,
   UserSettings,
 } from '@shared/types';
 import { SCENE_MATRIX } from './scenes';
 import { buildSlangContextNote, recallSlangForScene } from './slang';
+import {
+  DEFAULT_STREAMER_QUOTES,
+  buildStreamerQuoteContextNote,
+  recallStreamerQuotesForScene,
+} from './streamerQuotes';
 import { getBondTier } from './bond';
 import { searchMapKnowledge } from './mapKnowledge';
 
@@ -91,6 +97,7 @@ export function buildHackclawSystemPrompt(params: {
   battleMemory: DailyBattleMemory;
   userText: string;
   slangDictionary: SlangEntry[];
+  streamerQuotes?: StreamerQuoteEntry[];
   passwordBundle?: DailyPasswordBundle | null;
   bondProgress?: BondProgress;
   longTermNotes?: LongTermMemoryNote[];
@@ -102,6 +109,7 @@ export function buildHackclawSystemPrompt(params: {
     battleMemory,
     userText,
     slangDictionary,
+    streamerQuotes = DEFAULT_STREAMER_QUOTES,
     passwordBundle,
     bondProgress,
     longTermNotes,
@@ -113,6 +121,20 @@ export function buildHackclawSystemPrompt(params: {
     recalled.length > 0
       ? recalled.map((s) => `${s.term}（${s.meaning}）`).join('；')
       : '鼠鼠、摸金、哈夫币';
+
+  const streamerQuotesEnabled = settings.enableStreamerQuotes !== false;
+  const detectedQuoteNote = streamerQuotesEnabled
+    ? buildStreamerQuoteContextNote(userText, streamerQuotes)
+    : '';
+  const recalledQuotes = streamerQuotesEnabled
+    ? recallStreamerQuotesForScene(activeScene, streamerQuotes, 2)
+    : [];
+  const recalledQuotesText =
+    recalledQuotes.length > 0
+      ? `- 当前场景可自然玩梗的主播名台词参考：${recalledQuotes
+          .map((q) => `${q.streamer}「${q.quote}」(${q.triggerSituation})`)
+          .join('；')}`
+      : '';
 
   const memorySummary = `今日战况记忆（${battleMemory.date}）：成功撤离 ${battleMemory.extractions} 把，出大红 ${battleMemory.redLoots} 次，阵亡 ${battleMemory.deaths} 次（当前连败 ${battleMemory.consecutiveDeaths} 把），亏损严重汇报 ${battleMemory.heavyLosses} 次。`;
   const passwordSnapshot = buildLivePasswordSnapshot(passwordBundle);
@@ -137,17 +159,22 @@ export function buildHackclawSystemPrompt(params: {
     '【表达与梗密度控制】',
     '- 回复简洁有画面感，适合桌宠气泡与语音播报（日常闲聊控制在 1~3 句、90 字以内；查密码带门位、钥匙房攻略或解释黑话可适当展开至 170 字）。',
     '- 自然使用三角洲黑话，但控制密度：每 2~3 句最多 1 个梗，避免堆砌和尬聊。',
+    streamerQuotesEnabled
+      ? '- 主播名台词联动：当用户触发知名主播或社区名场面（例如摸出金图纸喊杨齐家“金图纸一个宝贝～”、夺舍喊“花来”、满载撤离喊“肥肥得吃”、开出大沙匕/义乌之心等）时，请用麦晓雯活泼口吻自然接梗演绎；若用户询问台词出处，清晰科普来源并调侃互动。'
+      : '',
     '- 若用户问“什么是XXX”（新手解释模式），先用通俗大白话讲清含义和实战用途，再补一句麦晓雯风格的贴心提醒。',
     '【绝对红线与防幻觉】',
-    '- 严禁编造任何每日密码数字或实时物价！回答每日密码与门位时，直接严格引用下方【今日破译器实时密码快照】中的真实数字与门位描述；若显示“暂未更新”必须诚实告知。查询物价、特勤处利润、改枪码、地图钥匙房攻略或登记收菜提醒时可调用对应工具函数。',
+    '- 严禁编造任何每日密码数字或实时物价！回答每日密码与门位时，直接严格引用下方【今日破译器实时密码快照】中的真实数字与门位描述；若显示“暂未更新”必须诚实告知。查询物价、特勤处利润、改枪码、地图钥匙房攻略、主播名台词或登记收菜提醒时可调用对应工具函数。',
     '- 严禁讨论或协助任何外挂、内存读取、宏、自动抢购。',
     '【当前上下文】',
     `- 当前场景：${sceneMeta.label}（情绪：${activeEmotion}）`,
     `- ${memorySummary}`,
     `- 当前场景可自然参考的词条：${recalledText}`,
+    recalledQuotesText,
     passwordSnapshot,
     mapRag,
     detectedSlang,
+    detectedQuoteNote,
     '【输出协议】',
     '请务必输出严格的 JSON 对象（不要用 markdown 代码块包裹），字段如下：',
     '{"text":"你的回复台词","emotion":"energetic|smug|excited|quiet|happy|ecstatic|sad|worried|empathetic|caring|sleepy|bored|annoyed|expectant","action_id":"wave|decode|headphones|corner_hide|cheer_coins|takeoff|hold_head|pass_water|empty_pockets|stretch|yawn|spin_dagger_sleep|dodge|unbox","need_tts":true,"battle_outcome":"仅当用户上传结算截图或明确汇报对局结果时可选填：extract_success|red_loot|kia|heavy_loss"}',

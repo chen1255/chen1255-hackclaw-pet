@@ -16,12 +16,14 @@ import type {
   PetPositionState,
   SceneId,
   SlangEntry,
+  StreamerQuoteEntry,
   UnknownSlangCandidate,
   UserSettings,
 } from '@shared/types';
 import { DELTA_MAPS } from '@shared/dataAggregator';
 import { SCENE_MATRIX, pickSceneLine } from './data/scenes';
 import { DEFAULT_SLANG_DICTIONARY } from './data/slang';
+import { DEFAULT_STREAMER_QUOTES, renderQuoteDelivery } from './data/streamerQuotes';
 import {
   detectUnknownSlangCandidate,
   extractLongTermMemoryFromText,
@@ -95,6 +97,7 @@ export const App: React.FC = () => {
   const [unknownSlangQueue, setUnknownSlangQueue] = useState<UnknownSlangCandidate[]>([]);
   const [petPosition, setPetPosition] = useState<PetPositionState | null>(null);
   const [customSlang, setCustomSlang] = useState<SlangEntry[]>([]);
+  const [customStreamerQuotes, setCustomStreamerQuotes] = useState<StreamerQuoteEntry[]>([]);
   const [manualPasswords, setManualPasswords] = useState<
     Record<string, { password: string; updatedAt: string }>
   >({});
@@ -126,6 +129,11 @@ export const App: React.FC = () => {
   const slangDictionary = useMemo(
     () => [...customSlang, ...DEFAULT_SLANG_DICTIONARY],
     [customSlang],
+  );
+
+  const streamerQuotes = useMemo(
+    () => [...customStreamerQuotes, ...DEFAULT_STREAMER_QUOTES],
+    [customStreamerQuotes],
   );
 
   const showToast = useCallback((msg: string) => {
@@ -169,6 +177,7 @@ export const App: React.FC = () => {
         savedChat,
         savedTimers,
         savedSlang,
+        savedQuotes,
         savedManualPwds,
         savedUsage,
         envStatus,
@@ -183,6 +192,7 @@ export const App: React.FC = () => {
         runtimeBridge.storageRead<ChatMessage[]>(STORAGE_KEYS.CHAT, []),
         runtimeBridge.storageRead<CraftTimer[]>(STORAGE_KEYS.TIMERS, []),
         runtimeBridge.storageRead<SlangEntry[]>(STORAGE_KEYS.CUSTOM_SLANG, []),
+        runtimeBridge.storageRead<StreamerQuoteEntry[]>(STORAGE_KEYS.CUSTOM_QUOTES, []),
         runtimeBridge.storageRead<Record<string, { password: string; updatedAt: string }>>(
           STORAGE_KEYS.MANUAL_PASSWORDS,
           {},
@@ -245,6 +255,7 @@ export const App: React.FC = () => {
       setPetPosition(savedPetPos ?? null);
       setCraftTimers(Array.isArray(savedTimers) ? savedTimers : []);
       setCustomSlang(Array.isArray(savedSlang) ? savedSlang : []);
+      setCustomStreamerQuotes(Array.isArray(savedQuotes) ? savedQuotes : []);
       setManualPasswords(savedManualPwds || {});
       setDailyUsage(savedUsage?.date === today ? savedUsage : { date: today, count: 0 });
 
@@ -334,6 +345,11 @@ export const App: React.FC = () => {
     if (!hydrated) return;
     runtimeBridge.storageWrite(STORAGE_KEYS.CUSTOM_SLANG, customSlang);
   }, [customSlang, hydrated]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    runtimeBridge.storageWrite(STORAGE_KEYS.CUSTOM_QUOTES, customStreamerQuotes);
+  }, [customStreamerQuotes, hydrated]);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -923,6 +939,7 @@ export const App: React.FC = () => {
             blackSiteProfits,
             gunBuilds: META_GUN_BUILDS,
             slangDictionary,
+            streamerQuotes,
             recentMessages: messages,
             onCreateCraftTimer: handleAddCraftTimer,
           },
@@ -991,6 +1008,7 @@ export const App: React.FC = () => {
       marketPrices,
       blackSiteProfits,
       slangDictionary,
+      streamerQuotes,
       messages,
       handleAddCraftTimer,
       recordBattleOutcome,
@@ -1071,6 +1089,63 @@ export const App: React.FC = () => {
     [showToast],
   );
 
+  const handlePerformStreamerQuote = useCallback(
+    (entry: StreamerQuoteEntry) => {
+      lastActivityRef.current = Date.now();
+      const text = renderQuoteDelivery(entry, settings.userTitle);
+      const sceneId = entry.sceneTags[0] ?? 'extract_success';
+      setActiveScene(sceneId);
+      setActiveEmotion(entry.emotion);
+      setActiveAction(entry.actionId);
+      setBubbleText(text);
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: makeId('quote'),
+          role: 'assistant',
+          text,
+          emotion: entry.emotion,
+          actionId: entry.actionId,
+          sceneId,
+          toolUsed: ['lookup_streamer_quote'],
+          timestamp: Date.now(),
+        },
+      ]);
+      addBondXp(2, { addInteraction: true });
+      speakLine(text, entry.emotion, SCENE_MATRIX[sceneId]?.voiceStyle, false);
+    },
+    [settings.userTitle, addBondXp, speakLine],
+  );
+
+  const handleAskExplainQuote = useCallback(
+    (entry: StreamerQuoteEntry) => {
+      setDrawerTab('chat');
+      handleSendMessage(`「${entry.quote}」是什么梗？出自哪里？`);
+    },
+    [handleSendMessage],
+  );
+
+  const handleAddCustomQuote = useCallback(
+    (entry: Omit<StreamerQuoteEntry, 'id' | 'isCustom'>) => {
+      const created: StreamerQuoteEntry = {
+        ...entry,
+        id: makeId('quote'),
+        isCustom: true,
+      };
+      setCustomStreamerQuotes((prev) => [created, ...prev]);
+      showToast(`已收录「${created.streamer}」名台词：「${created.quote}」`);
+    },
+    [showToast],
+  );
+
+  const handleDeleteCustomQuote = useCallback(
+    (id: string) => {
+      setCustomStreamerQuotes((prev) => prev.filter((q) => q.id !== id));
+      showToast('已删除自定义主播名台词');
+    },
+    [showToast],
+  );
+
   const handlePetHeadpat = useCallback(() => {
     addBondXp(3, { addInteraction: true });
     triggerScene('greeting', {
@@ -1091,6 +1166,7 @@ export const App: React.FC = () => {
     setPetPosition(null);
     setCraftTimers([]);
     setCustomSlang([]);
+    setCustomStreamerQuotes([]);
     setManualPasswords({});
     setDailyUsage({ date: getTodayDateStr(), count: 0 });
     const greet = pickSceneLine('greeting', DEFAULT_SETTINGS.toxicLevel, DEFAULT_SETTINGS.userTitle, 0);
@@ -1204,6 +1280,7 @@ export const App: React.FC = () => {
           gunBuilds={META_GUN_BUILDS}
           craftTimers={craftTimers}
           slangDictionary={slangDictionary}
+          streamerQuotes={streamerQuotes}
           onSendMessage={handleSendMessage}
           onBattleReport={handleBattleReport}
           onReplayMessageVoice={(msg) =>
@@ -1225,6 +1302,10 @@ export const App: React.FC = () => {
           onPetHeadpat={handlePetHeadpat}
           onAskExplainSlang={handleAskExplainSlang}
           onAddCustomSlang={handleAddCustomSlang}
+          onPerformStreamerQuote={handlePerformStreamerQuote}
+          onAskExplainQuote={handleAskExplainQuote}
+          onAddCustomQuote={handleAddCustomQuote}
+          onDeleteCustomQuote={handleDeleteCustomQuote}
           onDismissUnknownSlang={(term) =>
             setUnknownSlangQueue((prev) => prev.filter((item) => item.term !== term))
           }

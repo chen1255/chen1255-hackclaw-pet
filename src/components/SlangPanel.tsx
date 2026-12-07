@@ -1,16 +1,19 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   BookOpen,
   Brain,
   Check,
   Heart,
   MessageCircleQuestion,
+  Mic2,
   Plus,
   RotateCcw,
   Search,
+  Shuffle,
   Sparkles,
   Trash2,
   Trophy,
+  Volume2,
   X,
 } from 'lucide-react';
 import type {
@@ -19,12 +22,17 @@ import type {
   DailyBattleMemory,
   LongTermMemoryNote,
   SlangEntry,
+  StreamerQuoteEntry,
   UnknownSlangCandidate,
 } from '@shared/types';
 import { getBondTier } from '../data/bond';
+import { renderQuoteDelivery } from '../data/streamerQuotes';
 
 interface SlangPanelProps {
   slangDictionary: SlangEntry[];
+  streamerQuotes: StreamerQuoteEntry[];
+  userTitle: string;
+  enableStreamerQuotes: boolean;
   battleMemory: DailyBattleMemory;
   battleHistory: BattleHistoryDay[];
   bondProgress: BondProgress;
@@ -33,6 +41,11 @@ interface SlangPanelProps {
   onPetHeadpat: () => void;
   onAskExplain: (term: string) => void;
   onAddCustomSlang: (entry: Omit<SlangEntry, 'id' | 'isCustom'>) => void;
+  onToggleStreamerQuotes: (enabled: boolean) => void;
+  onPerformStreamerQuote: (entry: StreamerQuoteEntry) => void;
+  onAskExplainQuote: (entry: StreamerQuoteEntry) => void;
+  onAddCustomQuote: (entry: Omit<StreamerQuoteEntry, 'id' | 'isCustom'>) => void;
+  onDeleteCustomQuote: (id: string) => void;
   onDismissUnknownSlang: (term: string) => void;
   onAddLongTermNote: (content: string) => void;
   onDeleteLongTermNote: (id: string) => void;
@@ -41,6 +54,9 @@ interface SlangPanelProps {
 
 export const SlangPanel: React.FC<SlangPanelProps> = ({
   slangDictionary,
+  streamerQuotes,
+  userTitle,
+  enableStreamerQuotes,
   battleMemory,
   battleHistory,
   bondProgress,
@@ -49,6 +65,11 @@ export const SlangPanel: React.FC<SlangPanelProps> = ({
   onPetHeadpat,
   onAskExplain,
   onAddCustomSlang,
+  onToggleStreamerQuotes,
+  onPerformStreamerQuote,
+  onAskExplainQuote,
+  onAddCustomQuote,
+  onDeleteCustomQuote,
   onDismissUnknownSlang,
   onAddLongTermNote,
   onDeleteLongTermNote,
@@ -58,6 +79,17 @@ export const SlangPanel: React.FC<SlangPanelProps> = ({
   const [toneFilter, setToneFilter] = useState<string>('全部');
   const [showAdd, setShowAdd] = useState(false);
 
+  // Streamer quotes state
+  const [quoteQuery, setQuoteQuery] = useState('');
+  const [streamerFilter, setStreamerFilter] = useState<string>('全部');
+  const [showAddQuote, setShowAddQuote] = useState(false);
+  const [newQuoteStreamer, setNewQuoteStreamer] = useState('');
+  const [newQuoteLine, setNewQuoteLine] = useState('');
+  const [newQuoteSituation, setNewQuoteSituation] = useState('');
+  const [newQuoteKeywords, setNewQuoteKeywords] = useState('');
+  const [newQuoteDelivery, setNewQuoteDelivery] = useState('');
+  const [newQuoteOrigin, setNewQuoteOrigin] = useState('');
+
   const [newTerm, setNewTerm] = useState('');
   const [newSynonyms, setNewSynonyms] = useState('');
   const [newMeaning, setNewMeaning] = useState('');
@@ -66,6 +98,66 @@ export const SlangPanel: React.FC<SlangPanelProps> = ({
 
   const { tier, progressPct, xpToNext } = getBondTier(bondProgress.xp);
   const tones = ['全部', '自嘲', '调侃', '鼓励', '庆祝', '吐槽', '安慰', '中性'];
+
+  const streamerTabs = useMemo(() => {
+    const names = Array.from(new Set(streamerQuotes.map((q) => q.streamer)));
+    const hasCustom = streamerQuotes.some((q) => q.isCustom);
+    return ['全部', ...names, ...(hasCustom ? ['自定义'] : [])];
+  }, [streamerQuotes]);
+
+  const filteredQuotes = streamerQuotes.filter((entry) => {
+    const matchesStreamer =
+      streamerFilter === '全部' ||
+      (streamerFilter === '自定义' ? Boolean(entry.isCustom) : entry.streamer === streamerFilter);
+    const q = quoteQuery.trim().toLowerCase();
+    const matchesQ =
+      !q ||
+      entry.streamer.toLowerCase().includes(q) ||
+      (entry.streamerAliases || []).some((a) => a.toLowerCase().includes(q)) ||
+      entry.quote.toLowerCase().includes(q) ||
+      entry.triggerSituation.toLowerCase().includes(q) ||
+      entry.origin.toLowerCase().includes(q) ||
+      entry.triggerKeywords.some((k) => k.toLowerCase().includes(q));
+    return matchesStreamer && matchesQ;
+  });
+
+  const handleAddQuoteSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newQuoteStreamer.trim() || !newQuoteLine.trim()) return;
+    const quoteText = newQuoteLine.trim();
+    const streamerName = newQuoteStreamer.trim();
+    const keywords = newQuoteKeywords
+      .split(/[,，、\s]+/)
+      .map((k) => k.trim())
+      .filter(Boolean);
+    onAddCustomQuote({
+      streamer: streamerName,
+      quote: quoteText,
+      triggerSituation: newQuoteSituation.trim() || '日常开黑整活时',
+      triggerKeywords: keywords.length > 0 ? keywords : [quoteText.slice(0, 6)],
+      hackclawDelivery:
+        newQuoteDelivery.trim() ||
+        `{title}，${streamerName}经典台词走起——「${quoteText}」！这波节目效果直接拉满！`,
+      origin: newQuoteOrigin.trim() || `由玩家补充收录的「${streamerName}」三角洲名台词。`,
+      sceneTags: ['extract_success', 'red_loot'],
+      emotion: 'excited',
+      actionId: 'cheer_coins',
+    });
+    setNewQuoteStreamer('');
+    setNewQuoteLine('');
+    setNewQuoteSituation('');
+    setNewQuoteKeywords('');
+    setNewQuoteDelivery('');
+    setNewQuoteOrigin('');
+    setShowAddQuote(false);
+  };
+
+  const handleRandomQuote = () => {
+    const pool = filteredQuotes.length > 0 ? filteredQuotes : streamerQuotes;
+    if (pool.length === 0) return;
+    const picked = pool[Math.floor(Math.random() * pool.length)];
+    onPerformStreamerQuote(picked);
+  };
 
   const filtered = slangDictionary.filter((s) => {
     const matchesTone = toneFilter === '全部' || s.tone === toneFilter;
@@ -389,6 +481,228 @@ export const SlangPanel: React.FC<SlangPanelProps> = ({
           </div>
         </div>
       )}
+
+      {/* Delta Force Streamer Catchphrases & Viral Meme Quotes */}
+      <div className="section-card">
+        <div className="section-header">
+          <div className="section-title">
+            <Mic2 size={14} color="#facc15" />
+            <span>主播名台词 &amp; 整活语录 ({streamerQuotes.length} 条)</span>
+          </div>
+          <div style={{ display: 'flex', gap: 5 }}>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              style={{ padding: '4px 8px', fontSize: 11 }}
+              onClick={handleRandomQuote}
+              title="随机让小麦喊一句三角洲主播名台词"
+            >
+              <Shuffle size={11} />
+              随机整一句
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              style={{ padding: '4px 9px', fontSize: 11.5 }}
+              onClick={() => setShowAddQuote((v) => !v)}
+            >
+              <Plus size={12} />
+              补充台词
+            </button>
+          </div>
+        </div>
+
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 8,
+            marginBottom: 8,
+            fontSize: 11,
+            color: 'var(--text-muted)',
+          }}
+        >
+          <span>聊天提到触发词（如“摸出金图纸”“花来”“大沙匕”）时小麦会自动接梗</span>
+          <label
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 5,
+              cursor: 'pointer',
+              color: enableStreamerQuotes ? 'var(--accent-teal-text)' : 'var(--text-muted)',
+              flexShrink: 0,
+            }}
+          >
+            <input
+              type="checkbox"
+              checked={enableStreamerQuotes}
+              onChange={(e) => onToggleStreamerQuotes(e.target.checked)}
+            />
+            自动接梗
+          </label>
+        </div>
+
+        {showAddQuote && (
+          <form
+            onSubmit={handleAddQuoteSubmit}
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 7,
+              marginBottom: 10,
+              padding: 10,
+              borderRadius: 9,
+              background: 'rgba(13, 18, 24, 0.72)',
+              border: '1px solid var(--border-strong)',
+            }}
+          >
+            <div className="field-inline">
+              <input
+                className="input"
+                placeholder="主播/出处（如：杨齐家）"
+                value={newQuoteStreamer}
+                onChange={(e) => setNewQuoteStreamer(e.target.value)}
+                required
+              />
+              <input
+                className="input"
+                placeholder="标志性台词（如：金图纸一个宝贝～）"
+                value={newQuoteLine}
+                onChange={(e) => setNewQuoteLine(e.target.value)}
+                required
+              />
+            </div>
+            <div className="field-inline">
+              <input
+                className="input"
+                placeholder="触发情境（如：摸出金图纸时）"
+                value={newQuoteSituation}
+                onChange={(e) => setNewQuoteSituation(e.target.value)}
+              />
+              <input
+                className="input"
+                placeholder="触发关键词（逗号分隔，如：金图纸,出金）"
+                value={newQuoteKeywords}
+                onChange={(e) => setNewQuoteKeywords(e.target.value)}
+              />
+            </div>
+            <input
+              className="input"
+              placeholder="小麦演绎台词（可选，支持 {title} 称呼占位符）"
+              value={newQuoteDelivery}
+              onChange={(e) => setNewQuoteDelivery(e.target.value)}
+            />
+            <input
+              className="input"
+              placeholder="梗出处/背景说明（可选）"
+              value={newQuoteOrigin}
+              onChange={(e) => setNewQuoteOrigin(e.target.value)}
+            />
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
+              <button type="button" className="btn btn-ghost" onClick={() => setShowAddQuote(false)}>
+                取消
+              </button>
+              <button type="submit" className="btn btn-primary">
+                收录台词
+              </button>
+            </div>
+          </form>
+        )}
+
+        <div style={{ position: 'relative', marginBottom: 8 }}>
+          <Search
+            size={13}
+            style={{
+              position: 'absolute',
+              left: 10,
+              top: '50%',
+              transform: 'translateY(-50%)',
+              color: 'var(--text-muted)',
+            }}
+          />
+          <input
+            className="input"
+            style={{ paddingLeft: 30 }}
+            placeholder="搜索主播、名台词或触发情境，如：杨齐家、金图纸、花来、大沙匕、堵桥…"
+            value={quoteQuery}
+            onChange={(e) => setQuoteQuery(e.target.value)}
+          />
+        </div>
+
+        <div className="subtab-pills" style={{ marginBottom: 10 }}>
+          {streamerTabs.map((st) => (
+            <button
+              key={st}
+              type="button"
+              className={`subtab-pill ${streamerFilter === st ? 'active' : ''}`}
+              onClick={() => setStreamerFilter(st)}
+            >
+              {st}
+            </button>
+          ))}
+        </div>
+
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          {filteredQuotes.length === 0 ? (
+            <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+              没有搜到匹配的主播名台词，点右上角「补充台词」就能自己加一条～
+            </div>
+          ) : (
+            filteredQuotes.map((entry) => (
+              <div key={entry.id} className="list-item">
+                <div className="list-item-row" style={{ alignItems: 'flex-start', gap: 8 }}>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
+                    <strong style={{ fontSize: 13, color: '#fde047' }}>「{entry.quote}」</strong>
+                    <span className="status-badge verified">{entry.streamer}</span>
+                    {entry.isCustom && <span className="status-badge manual">自定义</span>}
+                  </div>
+                  <div style={{ display: 'flex', gap: 5, flexShrink: 0 }}>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      style={{ padding: '3px 8px', fontSize: 11 }}
+                      onClick={() => onPerformStreamerQuote(entry)}
+                      title="让小麦立刻配合表情动作喊出这句台词"
+                    >
+                      <Volume2 size={11} />
+                      让小麦喊
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost"
+                      style={{ padding: '3px 7px', fontSize: 11 }}
+                      onClick={() => onAskExplainQuote(entry)}
+                      title="在聊天里让小麦科普这句台词的出处"
+                    >
+                      <MessageCircleQuestion size={12} />
+                    </button>
+                    {entry.isCustom && (
+                      <button
+                        type="button"
+                        className="icon-mini-btn"
+                        onClick={() => onDeleteCustomQuote(entry.id)}
+                        title="删除该条自定义台词"
+                      >
+                        <Trash2 size={12} />
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <div style={{ fontSize: 11.5, color: 'var(--accent-teal-text)' }}>
+                  触发情境：{entry.triggerSituation}
+                </div>
+                <div style={{ fontSize: 11.5, lineHeight: 1.5, color: 'var(--text-secondary)' }}>
+                  {entry.origin}
+                </div>
+                <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                  小麦演绎：“{renderQuoteDelivery(entry, userTitle)}”
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      </div>
 
       {/* F-30 ~ F-34 Structured Slang Dictionary */}
       <div className="section-card">

@@ -376,6 +376,87 @@ describe('P2 Features: Companion Bond (F-06), Long-Term Memory (F-16), Map RAG (
   });
 });
 
+describe('Delta Force Streamer Catchphrases & Community Meme Quotes', () => {
+  it('matches Yang Qijia gold blueprint catchphrase on loot trigger and supports both spellings', async () => {
+    const {
+      DEFAULT_STREAMER_QUOTES,
+      detectStreamerQuoteInText,
+      renderQuoteDelivery,
+    } = await import('../src/data/streamerQuotes');
+
+    expect(DEFAULT_STREAMER_QUOTES.length).toBeGreaterThanOrEqual(16);
+    for (const q of DEFAULT_STREAMER_QUOTES) {
+      expect(q.quote.length).toBeGreaterThan(2);
+      expect(q.triggerKeywords.length).toBeGreaterThan(0);
+      expect(renderQuoteDelivery(q, '阿哲')).not.toContain('{title}');
+    }
+
+    const hits = detectStreamerQuoteInText('刚在大坝摸出金图纸了！', DEFAULT_STREAMER_QUOTES);
+    expect(hits[0]?.entry.id).toBe('yqj-gold-blueprint');
+    expect(hits[0]?.entry.quote).toContain('金图纸一个宝贝');
+
+    const aliasHits = detectStreamerQuoteInText('杨起家有什么台词', DEFAULT_STREAMER_QUOTES);
+    expect(aliasHits[0]?.entry.streamer).toBe('杨齐家');
+    expect(aliasHits[0]?.entry.id).toBe('yqj-gold-blueprint');
+  });
+
+  it('triggers in-character streamer catchphrases and origin explanations in offline orchestrator & prompt', async () => {
+    const { DEFAULT_STREAMER_QUOTES } = await import('../src/data/streamerQuotes');
+    const { buildHackclawSystemPrompt } = await import('../src/data/persona');
+
+    const ctx: OrchestratorContext = {
+      settings: DEFAULT_SETTINGS,
+      activeScene: 'greeting',
+      activeEmotion: 'energetic',
+      battleMemory: createEmptyDailyMemory('2026-12-07'),
+      passwordBundle: null,
+      marketPrices: REFERENCE_MARKET_PRICES,
+      blackSiteProfits: REFERENCE_BLACKSITE_PROFITS,
+      gunBuilds: META_GUN_BUILDS,
+      slangDictionary: DEFAULT_SLANG_DICTIONARY,
+      streamerQuotes: DEFAULT_STREAMER_QUOTES,
+      recentMessages: [],
+    };
+
+    const goldReply = runOfflinePersonaReply('兄弟我摸出金图纸了！', ctx);
+    expect(goldReply.text).toContain('金图纸一个宝贝');
+    expect(goldReply.emotion).toBe('ecstatic');
+    expect(goldReply.action_id).toBe('takeoff');
+    expect(goldReply.toolUsed).toContain('lookup_streamer_quote');
+
+    const streamerAsk = runOfflinePersonaReply('杨起家有什么知名台词？', ctx);
+    expect(streamerAsk.text).toContain('杨齐家');
+    expect(streamerAsk.text).toContain('金图纸一个宝贝');
+
+    const originReply = runOfflinePersonaReply('「花来」是什么梗？', ctx);
+    expect(originReply.text).toContain('苏醒游戏解说');
+    expect(originReply.text).toContain('花来');
+
+    const promptWithQuotes = buildHackclawSystemPrompt({
+      settings: { ...DEFAULT_SETTINGS, enableStreamerQuotes: true },
+      activeScene: 'red_loot',
+      activeEmotion: 'ecstatic',
+      battleMemory: createEmptyDailyMemory('2026-12-07'),
+      userText: '摸出金图纸了',
+      slangDictionary: DEFAULT_SLANG_DICTIONARY,
+      streamerQuotes: DEFAULT_STREAMER_QUOTES,
+    });
+    expect(promptWithQuotes).toContain('金图纸一个宝贝');
+
+    const promptWithoutQuotes = buildHackclawSystemPrompt({
+      settings: { ...DEFAULT_SETTINGS, enableStreamerQuotes: false },
+      activeScene: 'red_loot',
+      activeEmotion: 'ecstatic',
+      battleMemory: createEmptyDailyMemory('2026-12-07'),
+      userText: '摸出金图纸了',
+      slangDictionary: DEFAULT_SLANG_DICTIONARY,
+      streamerQuotes: DEFAULT_STREAMER_QUOTES,
+    });
+    expect(promptWithoutQuotes).not.toContain('命中的三角洲主播名台词');
+  });
+});
+
+
 
 
 

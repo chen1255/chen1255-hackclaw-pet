@@ -12,11 +12,17 @@ import type {
   MarketItemPrice,
   SceneId,
   SlangEntry,
+  StreamerQuoteEntry,
   UserSettings,
 } from '@shared/types';
 import { DELTA_MAPS } from '@shared/dataAggregator';
 import { buildHackclawSystemPrompt, filterInputSafety, filterOutputSafety } from '../data/persona';
 import { detectExplainIntent, detectSlangInText } from '../data/slang';
+import {
+  DEFAULT_STREAMER_QUOTES,
+  detectStreamerQuoteInText,
+  renderQuoteDelivery,
+} from '../data/streamerQuotes';
 import { GEAR_VALUE_THRESHOLDS } from '../data/gameKnowledge';
 import { searchMapKnowledge } from '../data/mapKnowledge';
 import { runtimeBridge } from './bridge';
@@ -34,6 +40,7 @@ export interface OrchestratorContext {
   blackSiteProfits: BlackSiteProfit[];
   gunBuilds: GunBuildCode[];
   slangDictionary: SlangEntry[];
+  streamerQuotes?: StreamerQuoteEntry[];
   recentMessages: ChatMessage[];
   onCreateCraftTimer?: (benchName: string, itemName: string, durationMinutes: number) => void;
 }
@@ -161,6 +168,19 @@ const HY4_TOOLS = [
         type: 'object',
         properties: {
           query: { type: 'string', description: '地图名或关键词，如 零号大坝、航天基地、钥匙房、丢包撤、总裁室' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'lookup_streamer_quote',
+      description: '查询《三角洲行动》知名主播名台词与社区热梗语录（如杨齐家「金图纸一个宝贝～」「拯救大兵」、苏醒「花来」、老飞宇「肥肥得吃」、大沙匕、义乌之心、堵桥等）及其出处与触发场景。',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: { type: 'string', description: '主播名、台词或触发场景，如 杨齐家、金图纸、花来、肥肥得吃、大沙匕' },
         },
       },
     },
@@ -321,6 +341,30 @@ function executeLocalTool(
           hackclawTip: g.hackclawTip,
         })),
       }),
+    };
+  }
+
+  if (name === 'lookup_streamer_quote') {
+    const query = String(args.query || '').trim();
+    const quotes = ctx.streamerQuotes ?? DEFAULT_STREAMER_QUOTES;
+    const hits = query
+      ? detectStreamerQuoteInText(query, quotes).slice(0, 3)
+      : quotes.slice(0, 3).map((entry) => ({ entry, matchedText: entry.quote, matchType: 'quote' as const }));
+    if (hits.length === 0) {
+      return { result: JSON.stringify({ found: false, query }) };
+    }
+    return {
+      result: JSON.stringify({
+        found: true,
+        quotes: hits.map((h) => ({
+          streamer: h.entry.streamer,
+          quote: h.entry.quote,
+          triggerSituation: h.entry.triggerSituation,
+          origin: h.entry.origin,
+          suggestedDelivery: renderQuoteDelivery(h.entry, ctx.settings.userTitle),
+        })),
+      }),
+      hintedScene: hits[0].entry.sceneTags[0],
     };
   }
 
@@ -547,9 +591,24 @@ export function runOfflinePersonaReply(
     };
   }
 
-  // 3. Beginner slang explanation mode (F-33)
+  // 3. Beginner slang & streamer quote explanation mode (F-33)
+  const quotesPool = ctx.streamerQuotes ?? DEFAULT_STREAMER_QUOTES;
+  const streamerQuoteHits = detectStreamerQuoteInText(userText, quotesPool);
+  const isQuoteOriginQuery = /(?:什么梗|啥梗|出处|谁说的|哪里来的|科普一下|解释一下)/.test(userText);
   const explain = detectExplainIntent(userText, ctx.slangDictionary);
-  if (explain.isExplain) {
+  if (explain.isExplain || (isQuoteOriginQuery && streamerQuoteHits.length > 0)) {
+    if (streamerQuoteHits.length > 0 && (!explain.target || isQuoteOriginQuery)) {
+      const q = streamerQuoteHits[0].entry;
+      return {
+        text: `「${q.quote}」出自【${q.streamer}】（触发场景：${q.triggerSituation}）——${q.origin} 换小麦来演就是：“${renderQuoteDelivery(q, title)}”`,
+        emotion: q.emotion,
+        action_id: q.actionId,
+        need_tts: true,
+        scene_id: q.sceneTags[0],
+        toolUsed: ['lookup_streamer_quote'],
+        isDemo: true,
+      };
+    }
     if (explain.target) {
       const extraGear =
         explain.target.id === 'kazhanbei'
@@ -567,7 +626,7 @@ export function runOfflinePersonaReply(
       };
     }
     return {
-      text: `唔……「${explain.rawTerm || '这个词'}」暂时还没收录在我的本地黑话词典里呢！${title}可以在「黑话词典」里手动加一条，或者接入 Hy4 flash 让我实时帮你解析～`,
+      text: `唔……「${explain.rawTerm || '这个词'}」暂时还没收录在我的本地黑话词典里呢！${title}可以在「羁绊黑话」里手动加一条，或者接入 Hy4 flash 让我实时帮你解析～`,
       emotion: 'caring',
       action_id: 'decode',
       need_tts: true,
@@ -640,6 +699,40 @@ export function runOfflinePersonaReply(
       action_id: 'headphones',
       need_tts: true,
       toolUsed: ['get_gun_builds'],
+      isDemo: true,
+    };
+  }
+
+  // 6.5 Streamer catchphrase & viral meme auto-trigger
+  if (ctx.settings.enableStreamerQuotes !== false && streamerQuoteHits.length > 0) {
+    const topHit = streamerQuoteHits[0];
+    const asksQuoteList =
+      topHit.matchType === 'streamer' && /(?:台词|语录|口头禅|名言|名句|梗|金句)/.test(userText);
+    if (asksQuoteList) {
+      const sameStreamer = streamerQuoteHits
+        .filter((h) => h.entry.streamer === topHit.entry.streamer)
+        .slice(0, 3);
+      const listStr = sameStreamer
+        .map((h) => `「${h.entry.quote}」（${h.entry.triggerSituation}）`)
+        .join('、');
+      return {
+        text: `${topHit.entry.streamer}的名台词我可太熟啦！收录了：${listStr}。现在先给${title}喊一句招牌——${renderQuoteDelivery(topHit.entry, title)}`,
+        emotion: topHit.entry.emotion,
+        action_id: topHit.entry.actionId,
+        need_tts: true,
+        scene_id: topHit.entry.sceneTags[0],
+        toolUsed: ['lookup_streamer_quote'],
+        isDemo: true,
+      };
+    }
+
+    return {
+      text: renderQuoteDelivery(topHit.entry, title),
+      emotion: topHit.entry.emotion,
+      action_id: topHit.entry.actionId,
+      need_tts: true,
+      scene_id: topHit.entry.sceneTags[0],
+      toolUsed: ['lookup_streamer_quote'],
       isDemo: true,
     };
   }
@@ -815,7 +908,7 @@ export async function sendHackclawMessage(params: {
     };
   }
 
-  // Step 2: Build system prompt (including live verified password, map RAG, bond & memory)
+  // Step 2: Build system prompt (including live verified password, map RAG, streamer quotes, bond & memory)
   const systemPrompt = buildHackclawSystemPrompt({
     settings: ctx.settings,
     activeScene: ctx.activeScene,
@@ -823,6 +916,7 @@ export async function sendHackclawMessage(params: {
     battleMemory: ctx.battleMemory,
     userText,
     slangDictionary: ctx.slangDictionary,
+    streamerQuotes: ctx.streamerQuotes ?? DEFAULT_STREAMER_QUOTES,
     passwordBundle: ctx.passwordBundle,
     bondProgress: ctx.bondProgress,
     longTermNotes: ctx.longTermNotes,

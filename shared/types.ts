@@ -138,6 +138,21 @@ export interface SlangEntry {
   isCustom?: boolean;
 }
 
+export interface StreamerQuoteEntry {
+  id: string;
+  streamer: string;
+  streamerAliases?: string[];
+  quote: string;
+  triggerSituation: string;
+  triggerKeywords: string[];
+  hackclawDelivery: string;
+  origin: string;
+  sceneTags: SceneId[];
+  emotion: EmotionId;
+  actionId: ActionId;
+  isCustom?: boolean;
+}
+
 export interface BattleRecord {
   id: string;
   type: 'extract_success' | 'red_loot' | 'kia' | 'heavy_loss';
@@ -222,6 +237,7 @@ export interface UserSettings {
   outfit: 'tactical' | 'ink_cloud' | 'crimson_horn';
   live2dModelPath: string;
   collectUnknownSlang: boolean;
+  enableStreamerQuotes: boolean;
 }
 
 export type OutfitId = UserSettings['outfit'];

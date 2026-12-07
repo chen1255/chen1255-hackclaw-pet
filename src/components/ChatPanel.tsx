@@ -29,6 +29,7 @@ interface ChatPanelProps {
 
 const QUICK_PROMPTS = [
   '今天大坝密码多少？',
+  '摸出金图纸了！',
   '什么是卡战备？',
   '非洲之心现在多少？',
   '特勤处做什么赚钱？',
