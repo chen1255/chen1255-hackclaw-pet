@@ -20,8 +20,8 @@ const BLOCKED_INPUT_PATTERNS = [
 ];
 
 const BLOCKED_OUTPUT_PATTERNS = [
-  /(?:傻逼|操你|妈的|滚蛋|废物东西|去死|脑残)/i,
-  /(?:地域黑|乡巴佬)/i,
+  /(?:傻逼|操你|妈的|滚蛋|废物东西|去死|脑残)/gi,
+  /(?:地域黑|乡巴佬)/gi,
 ];
 
 export function filterInputSafety(text: string): { safe: boolean; refusalReply?: string } {
@@ -44,9 +44,7 @@ export function filterInputSafety(text: string): { safe: boolean; refusalReply?:
 export function filterOutputSafety(text: string): string {
   let clean = text;
   for (const regex of BLOCKED_OUTPUT_PATTERNS) {
-    if (regex.test(clean)) {
-      clean = clean.replace(regex, '***');
-    }
+    clean = clean.replace(regex, '***');
   }
   return clean;
 }

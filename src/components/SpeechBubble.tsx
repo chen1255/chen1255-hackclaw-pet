@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Volume2, X } from 'lucide-react';
 import type { ActionId, EmotionId, SceneId } from '@shared/types';
+import { voiceEngine } from '../services/voiceEngine';
 
 const EMOTION_LABELS: Record<EmotionId, string> = {
   energetic: '元气',
@@ -41,7 +42,6 @@ interface SpeechBubbleProps {
   sceneId: SceneId;
   emotion: EmotionId;
   actionId: ActionId;
-  isSpeaking: boolean;
   onReplayVoice: () => void;
   onClose: () => void;
 }
@@ -50,10 +50,16 @@ export const SpeechBubble: React.FC<SpeechBubbleProps> = ({
   text,
   emotion,
   actionId,
-  isSpeaking,
   onReplayVoice,
   onClose,
 }) => {
+  const [isSpeaking, setIsSpeaking] = useState(false);
+
+  useEffect(() => {
+    return voiceEngine.subscribeLipSync((_amp, speaking) => {
+      setIsSpeaking((prev) => (prev === speaking ? prev : speaking));
+    });
+  }, []);
   const chipClass =
     emotion === 'ecstatic' || emotion === 'annoyed'
       ? 'emotion-chip red'

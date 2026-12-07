@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import type { ActionId, AvatarMode, EmotionId, OutfitId } from '@shared/types';
 import { OUTFIT_SCENE_SPRITES, resolveSceneSprite } from '../data/spriteManifest';
+import { voiceEngine } from '../services/voiceEngine';
 import { Live2DCanvas } from './Live2DCanvas';
 
 let spritesPreloaded = false;
@@ -22,8 +23,6 @@ function preloadAllSpritesOnce() {
 interface HackclawAvatarProps {
   emotion: EmotionId;
   actionId: ActionId;
-  mouthOpen: number; // 0.0 ~ 1.0 real-time audio amplitude
-  isSpeaking: boolean;
   avatarMode: AvatarMode;
   outfit?: OutfitId;
   live2dModelPath: string;
@@ -391,32 +390,46 @@ const PhotoSceneFxOverlay: React.FC<{
 export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
   emotion,
   actionId,
-  mouthOpen,
-  isSpeaking,
   avatarMode,
   outfit = 'tactical',
   live2dModelPath,
   onFallbackToChibi,
 }) => {
+  const [mouthOpen, setMouthOpen] = useState(0);
+  const [isSpeaking, setIsSpeaking] = useState(false);
   const [isBlinking, setIsBlinking] = useState(false);
   const [gaze, setGaze] = useState({ x: 0, y: 0 });
   const [tilt, setTilt] = useState({ rx: 0, ry: 0 });
 
+  // Subscribe to real-time 60fps lip-sync locally so parent App tree stays 0-rerender during speech
+  useEffect(() => {
+    return voiceEngine.subscribeLipSync((amp, speaking) => {
+      setMouthOpen(amp);
+      setIsSpeaking((prev) => (prev === speaking ? prev : speaking));
+    });
+  }, []);
+
   // Natural blinking loop (for vector mode)
   useEffect(() => {
+    let cancelled = false;
     let timeoutId: number;
     const scheduleBlink = () => {
       const wait = 2400 + Math.random() * 2800;
       timeoutId = window.setTimeout(() => {
+        if (cancelled) return;
         setIsBlinking(true);
-        window.setTimeout(() => {
+        timeoutId = window.setTimeout(() => {
+          if (cancelled) return;
           setIsBlinking(false);
           scheduleBlink();
         }, 145);
       }, wait);
     };
     scheduleBlink();
-    return () => window.clearTimeout(timeoutId);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timeoutId);
+    };
   }, []);
 
   // Subtle eye gaze + 3D parallax tilt toward cursor

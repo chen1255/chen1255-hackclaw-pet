@@ -48,6 +48,7 @@ class VoiceEngine {
   private rafId: number | null = null;
   private simTimer: number | null = null;
   private lipSyncListeners = new Set<LipSyncCallback>();
+  private currentLipSync = { amplitude: 0, isSpeaking: false };
   private speakGeneration = 0;
 
   // PTT Recording state (AudioWorkletNode with fallback)
@@ -55,17 +56,20 @@ class VoiceEngine {
   private recAudioCtx: AudioContext | null = null;
   private recWorkletNode: AudioWorkletNode | null = null;
   private recLegacyNode: ScriptProcessorNode | null = null;
+  private recMuteNode: GainNode | null = null;
   private recChunks: Float32Array[] = [];
   private recSampleRate = 16000;
 
   subscribeLipSync(cb: LipSyncCallback): () => void {
     this.lipSyncListeners.add(cb);
+    cb(this.currentLipSync.amplitude, this.currentLipSync.isSpeaking);
     return () => {
       this.lipSyncListeners.delete(cb);
     };
   }
 
   private emitLipSync(amplitude: number, isSpeaking: boolean) {
+    this.currentLipSync = { amplitude, isSpeaking };
     for (const cb of this.lipSyncListeners) {
       cb(amplitude, isSpeaking);
     }
@@ -258,21 +262,23 @@ class VoiceEngine {
     }
 
     if (firstRes.ok && firstRes.audioDataUrl) {
-      // Prefetch remaining chunks sequentially in background while playing current chunk
-      const pendingPromises: Array<Promise<{ ok: boolean; audioDataUrl?: string }>> = [];
-      for (let i = 1; i < chunks.length; i += 1) {
-        pendingPromises.push(this.fetchOrCacheChunk(chunks[i], emotion, voiceStyle, false, settings));
-      }
-
-      await this.playAudioDataUrlWithLipSync(firstRes.audioDataUrl, settings.ttsVolume, myGen);
-
-      for (const p of pendingPromises) {
+      // Pipeline 1-ahead sequential prefetch so consecutive chunks reuse the warm WS pool slot
+      let currentAudioUrl: string | undefined = firstRes.audioDataUrl;
+      for (let i = 0; i < chunks.length; i += 1) {
         if (myGen !== this.speakGeneration) break;
-        const nextChunk = await p;
-        if (myGen !== this.speakGeneration) break;
-        if (nextChunk.ok && nextChunk.audioDataUrl) {
-          await this.playAudioDataUrlWithLipSync(nextChunk.audioDataUrl, settings.ttsVolume, myGen);
+        const nextPrefetch =
+          i + 1 < chunks.length
+            ? this.fetchOrCacheChunk(chunks[i + 1], emotion, voiceStyle, false, settings)
+            : null;
+
+        if (currentAudioUrl) {
+          await this.playAudioDataUrlWithLipSync(currentAudioUrl, settings.ttsVolume, myGen);
         }
+
+        if (!nextPrefetch || myGen !== this.speakGeneration) break;
+        const nextChunk = await nextPrefetch;
+        if (myGen !== this.speakGeneration) break;
+        currentAudioUrl = nextChunk.ok ? nextChunk.audioDataUrl : undefined;
       }
 
       return { mode: firstRes.cached ? 'qwen_cached' : 'qwen_live' };
@@ -427,6 +433,41 @@ class VoiceEngine {
     }, 85);
   }
 
+  private async releaseRecordingResources() {
+    if (this.recWorkletNode) {
+      try {
+        this.recWorkletNode.disconnect();
+      } catch {
+        // ignore
+      }
+      this.recWorkletNode = null;
+    }
+    if (this.recLegacyNode) {
+      try {
+        this.recLegacyNode.disconnect();
+      } catch {
+        // ignore
+      }
+      this.recLegacyNode = null;
+    }
+    if (this.recMuteNode) {
+      try {
+        this.recMuteNode.disconnect();
+      } catch {
+        // ignore
+      }
+      this.recMuteNode = null;
+    }
+    if (this.recAudioCtx) {
+      await this.recAudioCtx.close().catch(() => {});
+      this.recAudioCtx = null;
+    }
+    if (this.mediaStream) {
+      for (const track of this.mediaStream.getTracks()) track.stop();
+      this.mediaStream = null;
+    }
+  }
+
   /**
    * Push-to-Talk microphone capture using modern AudioWorkletNode (with ScriptProcessor fallback).
    */
@@ -434,12 +475,17 @@ class VoiceEngine {
     if (!navigator.mediaDevices?.getUserMedia) {
       return { ok: false, error: '当前环境不支持麦克风录音，请使用文字输入。' };
     }
+    await this.releaseRecordingResources();
     try {
       this.mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const AudioContextCtor = window.AudioContext || (window as any).webkitAudioContext;
       this.recAudioCtx = new AudioContextCtor({ sampleRate: 16000 });
       this.recSampleRate = this.recAudioCtx.sampleRate;
       const source = this.recAudioCtx.createMediaStreamSource(this.mediaStream);
+      const silentSink = this.recAudioCtx.createGain();
+      silentSink.gain.value = 0;
+      silentSink.connect(this.recAudioCtx.destination);
+      this.recMuteNode = silentSink;
       this.recChunks = [];
 
       if (this.recAudioCtx.audioWorklet && typeof AudioWorkletNode !== 'undefined') {
@@ -454,7 +500,7 @@ class VoiceEngine {
             }
           };
           source.connect(this.recWorkletNode);
-          this.recWorkletNode.connect(this.recAudioCtx.destination);
+          this.recWorkletNode.connect(silentSink);
           return { ok: true };
         } finally {
           URL.revokeObjectURL(moduleUrl);
@@ -468,9 +514,11 @@ class VoiceEngine {
         this.recChunks.push(new Float32Array(input));
       };
       source.connect(this.recLegacyNode);
-      this.recLegacyNode.connect(this.recAudioCtx.destination);
+      this.recLegacyNode.connect(silentSink);
       return { ok: true };
     } catch (err) {
+      await this.releaseRecordingResources();
+      this.recChunks = [];
       const msg = err instanceof Error ? err.message : String(err);
       return { ok: false, error: `无法打开麦克风：${msg}` };
     }
@@ -478,22 +526,7 @@ class VoiceEngine {
 
   async stopPttAndTranscribe(settings: UserSettings): Promise<{ ok: boolean; text?: string; error?: string }> {
     try {
-      if (this.recWorkletNode) {
-        this.recWorkletNode.disconnect();
-        this.recWorkletNode = null;
-      }
-      if (this.recLegacyNode) {
-        this.recLegacyNode.disconnect();
-        this.recLegacyNode = null;
-      }
-      if (this.recAudioCtx) {
-        await this.recAudioCtx.close().catch(() => {});
-        this.recAudioCtx = null;
-      }
-      if (this.mediaStream) {
-        for (const track of this.mediaStream.getTracks()) track.stop();
-        this.mediaStream = null;
-      }
+      await this.releaseRecordingResources();
 
       if (this.recChunks.length === 0) {
         return { ok: false, error: '未采集到有效语音，请按住按钮说话 1 秒以上。' };

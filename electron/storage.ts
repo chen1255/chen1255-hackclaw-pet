@@ -32,13 +32,42 @@ function decryptSecret(val: string): string {
   return '';
 }
 
+const DEFAULT_MAX_AUDIO_CACHE_FILES = 80;
+const DEFAULT_MAX_AUDIO_CACHE_BYTES = 40 * 1024 * 1024; // 40 MB
+
+function writeFileAtomic(filePath: string, content: string): void {
+  const tmpPath = `${filePath}.tmp.${process.pid}.${crypto.randomBytes(4).toString('hex')}`;
+  try {
+    fs.writeFileSync(tmpPath, content, 'utf-8');
+    fs.renameSync(tmpPath, filePath);
+  } catch (err) {
+    try {
+      if (fs.existsSync(tmpPath)) {
+        fs.unlinkSync(tmpPath);
+      }
+    } catch {
+      // ignore cleanup failure
+    }
+    throw err;
+  }
+}
+
+export interface StorageLimits {
+  maxAudioCacheFiles?: number;
+  maxAudioCacheBytes?: number;
+}
+
 export class LocalStorageManager {
   private readonly dataDir: string;
   private readonly audioCacheDir: string;
+  private readonly maxAudioCacheFiles: number;
+  private readonly maxAudioCacheBytes: number;
 
-  constructor(baseDir: string) {
+  constructor(baseDir: string, limits?: StorageLimits) {
     this.dataDir = path.join(baseDir, 'hackclaw-data');
     this.audioCacheDir = path.join(this.dataDir, 'tts-cache');
+    this.maxAudioCacheFiles = limits?.maxAudioCacheFiles ?? DEFAULT_MAX_AUDIO_CACHE_FILES;
+    this.maxAudioCacheBytes = limits?.maxAudioCacheBytes ?? DEFAULT_MAX_AUDIO_CACHE_BYTES;
     fs.mkdirSync(this.dataDir, { recursive: true });
     fs.mkdirSync(this.audioCacheDir, { recursive: true });
   }
@@ -79,7 +108,7 @@ export class LocalStorageManager {
           }
         }
       }
-      fs.writeFileSync(filePath, JSON.stringify(toPersist, null, 2), 'utf-8');
+      writeFileAtomic(filePath, JSON.stringify(toPersist, null, 2));
       return true;
     } catch {
       return false;
@@ -104,10 +133,49 @@ export class LocalStorageManager {
     return crypto.createHash('sha256').update(cacheKey).digest('hex').slice(0, 32);
   }
 
+  private pruneAudioCache(): void {
+    try {
+      const files = fs
+        .readdirSync(this.audioCacheDir)
+        .filter((f) => f.endsWith('.b64'))
+        .map((name) => {
+          const fullPath = path.join(this.audioCacheDir, name);
+          const stat = fs.statSync(fullPath);
+          return { fullPath, size: stat.size, mtimeMs: stat.mtimeMs };
+        })
+        .sort((a, b) => a.mtimeMs - b.mtimeMs); // oldest first
+
+      let totalBytes = files.reduce((sum, f) => sum + f.size, 0);
+      let remainingCount = files.length;
+
+      for (const file of files) {
+        if (remainingCount <= this.maxAudioCacheFiles && totalBytes <= this.maxAudioCacheBytes) {
+          break;
+        }
+        try {
+          fs.unlinkSync(file.fullPath);
+          totalBytes -= file.size;
+          remainingCount -= 1;
+        } catch {
+          // ignore per-file deletion errors
+        }
+      }
+    } catch {
+      // ignore pruning errors
+    }
+  }
+
   getCachedAudio(cacheKey: string): string | null {
     const filePath = path.join(this.audioCacheDir, `${this.hashCacheKey(cacheKey)}.b64`);
     try {
       if (!fs.existsSync(filePath)) return null;
+      // Touch mtime for LRU ordering
+      const now = new Date();
+      try {
+        fs.utimesSync(filePath, now, now);
+      } catch {
+        // ignore touch errors
+      }
       return fs.readFileSync(filePath, 'utf-8');
     } catch {
       return null;
@@ -117,7 +185,8 @@ export class LocalStorageManager {
   setCachedAudio(cacheKey: string, dataUrl: string): boolean {
     const filePath = path.join(this.audioCacheDir, `${this.hashCacheKey(cacheKey)}.b64`);
     try {
-      fs.writeFileSync(filePath, dataUrl, 'utf-8');
+      writeFileAtomic(filePath, dataUrl);
+      this.pruneAudioCache();
       return true;
     } catch {
       return false;

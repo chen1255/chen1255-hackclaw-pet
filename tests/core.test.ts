@@ -116,9 +116,37 @@ describe('Safety & Anti-Cheat Compliance Filters (PRD §11)', () => {
     expect(filterInputSafety('今天零号大坝密码多少').safe).toBe(true);
   });
 
-  it('redacts disallowed abusive phrasing in outputs', () => {
-    const cleaned = filterOutputSafety('别当废物东西了');
+  it('redacts all disallowed abusive phrasing occurrences in outputs', () => {
+    const cleaned = filterOutputSafety('别当废物东西了，也别脑残和地域黑');
     expect(cleaned).not.toContain('废物东西');
+    expect(cleaned).not.toContain('脑残');
+    expect(cleaned).not.toContain('地域黑');
+  });
+});
+
+describe('Sequenced Fullscreen Foreground Probe Parser', () => {
+  it('ignores stale out-of-order sequence responses and distinguishes fullscreen vs windowed', async () => {
+    const { parseForegroundProbeOutput, isDeltaForceProcessName } = await import(
+      '../electron/processMonitor'
+    );
+
+    expect(parseForegroundProbeOutput('1|DeltaForceClient-Win64-Shipping|1', 2)).toEqual({
+      matchedSeq: false,
+      processName: '',
+      isFullscreen: false,
+    });
+    expect(parseForegroundProbeOutput('2|DeltaForceClient-Win64-Shipping|1', 2)).toEqual({
+      matchedSeq: true,
+      processName: 'DeltaForceClient-Win64-Shipping',
+      isFullscreen: true,
+    });
+    expect(parseForegroundProbeOutput('3|DeltaForceClient-Win64-Shipping|0', 3)).toEqual({
+      matchedSeq: true,
+      processName: 'DeltaForceClient-Win64-Shipping',
+      isFullscreen: false,
+    });
+    expect(isDeltaForceProcessName('DeltaForceClient-Win64-Shipping')).toBe(true);
+    expect(isDeltaForceProcessName('notepad')).toBe(false);
   });
 });
 

@@ -27,7 +27,6 @@ interface CompanionDrawerProps {
   activeTab: DrawerTab;
   onChangeTab: (tab: DrawerTab) => void;
   onClose: () => void;
-  onHoverInteractive: (hovering: boolean) => void;
 
   // Data props
   messages: ChatMessage[];
@@ -76,14 +75,12 @@ interface CompanionDrawerProps {
 }
 
 export const CompanionDrawer: React.FC<CompanionDrawerProps> = (props) => {
-  const { activeTab, onChangeTab, onClose, onHoverInteractive } = props;
+  const { activeTab, onChangeTab, onClose } = props;
 
   return (
     <aside
       className="companion-drawer"
       aria-label="骇爪小麦战术助手面板"
-      onMouseEnter={() => onHoverInteractive(true)}
-      onMouseLeave={() => onHoverInteractive(false)}
     >
       <div className="drawer-header">
         <div className="drawer-brand">

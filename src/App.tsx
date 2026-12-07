@@ -68,8 +68,6 @@ export const App: React.FC = () => {
   const [bubbleText, setBubbleText] = useState<string | null>(
     pickSceneLine('greeting', DEFAULT_SETTINGS.toxicLevel, DEFAULT_SETTINGS.userTitle, 0),
   );
-  const [mouthOpen, setMouthOpen] = useState(0);
-  const [isSpeaking, setIsSpeaking] = useState(false);
 
   // Drawer & notifications
   const [drawerOpen, setDrawerOpen] = useState(!inElectron);
@@ -121,7 +119,9 @@ export const App: React.FC = () => {
   const lateNightAlertedDateRef = useRef<string>('');
   const lastVerifiedDigestRef = useRef<string>('');
   const toastTimerRef = useRef<number | null>(null);
-  const hoverCountRef = useRef<number>(0);
+  const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
+  const isPointerDownInteractiveRef = useRef(false);
+  const lastIgnoreMouseRef = useRef<boolean | null>(null);
 
   const slangDictionary = useMemo(
     () => [...customSlang, ...DEFAULT_SLANG_DICTIONARY],
@@ -152,14 +152,6 @@ export const App: React.FC = () => {
     document.body.classList.toggle('electron-transparent', inElectron);
     document.body.classList.toggle('web-preview', !inElectron);
   }, [inElectron]);
-
-  // Subscribe to real-time lip-sync amplitude from VoiceEngine
-  useEffect(() => {
-    return voiceEngine.subscribeLipSync((amp, speaking) => {
-      setMouthOpen(amp);
-      setIsSpeaking(speaking);
-    });
-  }, []);
 
   // Hydrate persisted state on startup
   useEffect(() => {
@@ -353,15 +345,113 @@ export const App: React.FC = () => {
     runtimeBridge.storageWrite(STORAGE_KEYS.DAILY_USAGE, dailyUsage);
   }, [dailyUsage, hydrated]);
 
-  // Electron dynamic mouse click-through management
-  const handleHoverInteractive = useCallback(
-    (hovering: boolean) => {
+  // Electron dynamic mouse click-through management (stateless DOM hit-test, immune to unmount drift)
+  const syncIgnoreMouse = useCallback(
+    (ignore: boolean) => {
       if (!inElectron) return;
-      hoverCountRef.current = Math.max(0, hoverCountRef.current + (hovering ? 1 : -1));
-      runtimeBridge.setIgnoreMouse(hoverCountRef.current === 0);
+      const effective = settings.clickThrough ? true : ignore;
+      if (lastIgnoreMouseRef.current === effective) return;
+      lastIgnoreMouseRef.current = effective;
+      runtimeBridge.setIgnoreMouse(effective);
     },
-    [inElectron],
+    [inElectron, settings.clickThrough],
   );
+
+  const evaluateHitAtPoint = useCallback(
+    (x: number, y: number) => {
+      if (!inElectron) return;
+      if (settings.clickThrough) {
+        syncIgnoreMouse(true);
+        return;
+      }
+      if (isPointerDownInteractiveRef.current) {
+        syncIgnoreMouse(false);
+        return;
+      }
+      const el = document.elementFromPoint(x, y);
+      const isOverInteractive = Boolean(
+        el?.closest('.pet-shell, .companion-drawer, .edge-peek-tab, .toast-banner'),
+      );
+      syncIgnoreMouse(!isOverInteractive);
+    },
+    [inElectron, settings.clickThrough, syncIgnoreMouse],
+  );
+
+  const recomputeClickThrough = useCallback(() => {
+    if (!inElectron) return;
+    window.requestAnimationFrame(() => {
+      const pt = lastPointerRef.current;
+      if (!pt) {
+        syncIgnoreMouse(true);
+        return;
+      }
+      evaluateHitAtPoint(pt.x, pt.y);
+    });
+  }, [inElectron, evaluateHitAtPoint, syncIgnoreMouse]);
+
+  useEffect(() => {
+    if (!inElectron) return;
+
+    const INTERACTIVE_SELECTOR = '.pet-shell, .companion-drawer, .edge-peek-tab, .toast-banner';
+
+    const onPointerMove = (e: MouseEvent) => {
+      lastPointerRef.current = { x: e.clientX, y: e.clientY };
+      if (settings.clickThrough) {
+        syncIgnoreMouse(true);
+        return;
+      }
+      if (isPointerDownInteractiveRef.current) {
+        syncIgnoreMouse(false);
+        return;
+      }
+      const target = e.target as Element | null;
+      const isOverInteractive = Boolean(target?.closest?.(INTERACTIVE_SELECTOR));
+      syncIgnoreMouse(!isOverInteractive);
+    };
+
+    const onPointerDown = (e: PointerEvent) => {
+      lastPointerRef.current = { x: e.clientX, y: e.clientY };
+      const target = e.target as Element | null;
+      if (target?.closest?.(INTERACTIVE_SELECTOR)) {
+        isPointerDownInteractiveRef.current = true;
+        syncIgnoreMouse(false);
+      }
+    };
+
+    const onPointerUp = (e: PointerEvent) => {
+      isPointerDownInteractiveRef.current = false;
+      lastPointerRef.current = { x: e.clientX, y: e.clientY };
+      evaluateHitAtPoint(e.clientX, e.clientY);
+    };
+
+    const onLeaveOrBlur = () => {
+      if (!isPointerDownInteractiveRef.current) {
+        syncIgnoreMouse(true);
+      }
+    };
+
+    window.addEventListener('mousemove', onPointerMove, { passive: true });
+    window.addEventListener('pointerdown', onPointerDown, { passive: true });
+    window.addEventListener('pointerup', onPointerUp, { passive: true });
+    window.addEventListener('pointercancel', onPointerUp, { passive: true });
+    window.addEventListener('blur', onLeaveOrBlur);
+    document.addEventListener('mouseleave', onLeaveOrBlur);
+
+    return () => {
+      window.removeEventListener('mousemove', onPointerMove);
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
+      window.removeEventListener('blur', onLeaveOrBlur);
+      document.removeEventListener('mouseleave', onLeaveOrBlur);
+    };
+  }, [inElectron, settings.clickThrough, evaluateHitAtPoint, syncIgnoreMouse]);
+
+  // Re-evaluate hit target immediately whenever overlays open/close or manual click-through toggles
+  useEffect(() => {
+    lastIgnoreMouseRef.current = null;
+    recomputeClickThrough();
+  }, [drawerOpen, toast, settings.clickThrough, recomputeClickThrough]);
 
   const speakLine = useCallback(
     async (
@@ -1095,7 +1185,6 @@ export const App: React.FC = () => {
           activeTab={drawerTab}
           onChangeTab={setDrawerTab}
           onClose={() => setDrawerOpen(false)}
-          onHoverInteractive={handleHoverInteractive}
           messages={messages}
           battleMemory={battleMemory}
           battleHistory={battleHistory}
@@ -1220,8 +1309,6 @@ export const App: React.FC = () => {
         sceneId={activeScene}
         emotion={activeEmotion}
         actionId={activeAction}
-        mouthOpen={mouthOpen}
-        isSpeaking={isSpeaking}
         bubbleText={bubbleText}
         settings={settings}
         bondLevel={bondProgress.level}
@@ -1249,7 +1336,7 @@ export const App: React.FC = () => {
         }}
         onDismissBubble={() => setBubbleText(null)}
         onFallbackToChibi={() => handleUpdateSettings({ avatarMode: 'photo_scene' })}
-        onHoverInteractive={handleHoverInteractive}
+        onLayoutChanged={recomputeClickThrough}
       />
 
       {toast && <div className="toast-banner">{toast}</div>}

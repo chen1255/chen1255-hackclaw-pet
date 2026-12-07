@@ -15,8 +15,6 @@ interface PetShellProps {
   sceneId: SceneId;
   emotion: EmotionId;
   actionId: ActionId;
-  mouthOpen: number;
-  isSpeaking: boolean;
   bubbleText: string | null;
   settings: UserSettings;
   bondLevel?: number;
@@ -30,15 +28,13 @@ interface PetShellProps {
   onReplayVoice: () => void;
   onDismissBubble: () => void;
   onFallbackToChibi: () => void;
-  onHoverInteractive: (hovering: boolean) => void;
+  onLayoutChanged?: () => void;
 }
 
 export const PetShell: React.FC<PetShellProps> = ({
   sceneId,
   emotion,
   actionId,
-  mouthOpen,
-  isSpeaking,
   bubbleText,
   settings,
   bondLevel = 1,
@@ -52,7 +48,7 @@ export const PetShell: React.FC<PetShellProps> = ({
   onReplayVoice,
   onDismissBubble,
   onFallbackToChibi,
-  onHoverInteractive,
+  onLayoutChanged,
 }) => {
   const [pos, setPos] = useState<{ x: number; y: number }>(() => ({
     x:
@@ -71,6 +67,10 @@ export const PetShell: React.FC<PetShellProps> = ({
 
   const dragOffset = useRef({ x: 0, y: 0, moved: false });
   const clickTimestamps = useRef<number[]>([]);
+
+  useEffect(() => {
+    onLayoutChanged?.();
+  }, [snappedEdge, onLayoutChanged]);
 
   // Restore persisted desktop pet coordinates once hydrated
   useEffect(() => {
@@ -158,8 +158,6 @@ export const PetShell: React.FC<PetShellProps> = ({
       <button
         type="button"
         className={`edge-peek-tab ${snappedEdge}`}
-        onMouseEnter={() => onHoverInteractive(true)}
-        onMouseLeave={() => onHoverInteractive(false)}
         onClick={() => {
           const restoredX = snappedEdge === 'left' ? 28 : Math.max(24, window.innerWidth - 276);
           setSnappedEdge(null);
@@ -195,14 +193,8 @@ export const PetShell: React.FC<PetShellProps> = ({
         transform: `scale(${effectiveScale})`,
         transformOrigin: 'bottom right',
       }}
-      onMouseEnter={() => {
-        setDockVisible(true);
-        onHoverInteractive(true);
-      }}
-      onMouseLeave={() => {
-        setDockVisible(false);
-        onHoverInteractive(false);
-      }}
+      onMouseEnter={() => setDockVisible(true)}
+      onMouseLeave={() => setDockVisible(false)}
     >
       {/* Floating Speech Bubble */}
       {bubbleText && !inGameCompact && (
@@ -211,7 +203,6 @@ export const PetShell: React.FC<PetShellProps> = ({
           sceneId={sceneId}
           emotion={emotion}
           actionId={actionId}
-          isSpeaking={isSpeaking}
           onReplayVoice={onReplayVoice}
           onClose={onDismissBubble}
         />
@@ -229,8 +220,6 @@ export const PetShell: React.FC<PetShellProps> = ({
         <HackclawAvatar
           emotion={emotion}
           actionId={actionId}
-          mouthOpen={mouthOpen}
-          isSpeaking={isSpeaking}
           avatarMode={settings.avatarMode}
           outfit={settings.outfit}
           live2dModelPath={settings.live2dModelPath}

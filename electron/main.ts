@@ -78,7 +78,7 @@ function createPetWindow() {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true,
     },
   });
 
@@ -117,7 +117,7 @@ function registerGlobalShortcuts() {
     });
     globalShortcut.register('Alt+Shift+X', () => {
       manualClickThrough = !manualClickThrough;
-      mainWindow?.setIgnoreMouseEvents(manualClickThrough, { forward: true });
+      mainWindow?.setIgnoreMouseEvents(true, { forward: true });
       mainWindow?.webContents.send('tray:command', {
         type: 'set_click_through',
         value: manualClickThrough,
@@ -174,7 +174,7 @@ function createSystemTray() {
         label: manualClickThrough ? '✓ 点击穿透已开启 (Alt+Shift+X)' : '开启全局点击穿透 (Alt+Shift+X)',
         click: () => {
           manualClickThrough = !manualClickThrough;
-          mainWindow?.setIgnoreMouseEvents(manualClickThrough, { forward: true });
+          mainWindow?.setIgnoreMouseEvents(true, { forward: true });
           mainWindow?.webContents.send('tray:command', {
             type: 'set_click_through',
             value: manualClickThrough,
@@ -218,7 +218,7 @@ function registerIpcHandlers() {
 
   ipcMain.handle('pet:set-manual-click-through', (_event, enabled: boolean) => {
     manualClickThrough = Boolean(enabled);
-    mainWindow?.setIgnoreMouseEvents(manualClickThrough, { forward: true });
+    mainWindow?.setIgnoreMouseEvents(true, { forward: true });
     return manualClickThrough;
   });
 
@@ -312,20 +312,35 @@ function startProcessMonitorLoop() {
   poll();
 }
 
-app.whenReady().then(() => {
-  storage = new LocalStorageManager(app.getPath('userData'));
-  registerIpcHandlers();
-  createPetWindow();
-  createSystemTray();
-  registerGlobalShortcuts();
-  startProcessMonitorLoop();
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
 
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
-      createPetWindow();
+if (!gotSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+      mainWindow.setAlwaysOnTop(true, 'screen-saver');
+      mainWindow.webContents.send('tray:command', { type: 'focus_pet' });
     }
   });
-});
+
+  app.whenReady().then(() => {
+    storage = new LocalStorageManager(app.getPath('userData'));
+    registerIpcHandlers();
+    createPetWindow();
+    createSystemTray();
+    registerGlobalShortcuts();
+    startProcessMonitorLoop();
+
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) {
+        createPetWindow();
+      }
+    });
+  });
+}
 
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
