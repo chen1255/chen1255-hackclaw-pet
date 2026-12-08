@@ -18,7 +18,9 @@ export type AnimationClipId =
   | 'safebox_stuff'
   | 'cheer_coins'
   | 'hold_head'
-  | 'pass_water';
+  | 'pass_water'
+  | 'talk'
+  | 'sleepy_doze';
 
 export interface AnimationFrameStep {
   src: string;
@@ -148,7 +150,7 @@ export const ANIMATION_SEQUENCES: Record<AnimationClipId, AnimationClipSpec> = {
     loop: false,
     steps: [
       { src: './sprites/anim/idle_0.webp', durationMs: 130 },
-      { src: './sprites/ai_dodge.png', durationMs: 360 },
+      { src: './sprites/ms_dodge.webp', durationMs: 360 },
       { src: './sprites/anim/idle_2.webp', durationMs: 240 },
       { src: './sprites/anim/idle_3.webp', durationMs: 260 },
     ],
@@ -213,9 +215,34 @@ export const ANIMATION_SEQUENCES: Record<AnimationClipId, AnimationClipSpec> = {
     loop: true,
     steps: [
       { src: './sprites/anim/idle_0.webp', durationMs: 180 },
-      { src: './sprites/ai_decode.png', durationMs: 500 },
-      { src: './sprites/ai_headphones.png', durationMs: 380 },
+      { src: './sprites/ms_decode.webp', durationMs: 500 },
+      { src: './sprites/ms_headphones.webp', durationMs: 380 },
       { src: './sprites/anim/idle_3.webp', durationMs: 240 },
+    ],
+  },
+
+  // 4-frame uniform-anchor mouth shapes driven directly at 60fps by audio amplitude
+  talk: {
+    id: 'talk',
+    label: '音频同步说话口型',
+    loop: true,
+    steps: [
+      { src: './sprites/anim/talk_0.webp', durationMs: 140 },
+      { src: './sprites/anim/talk_1.webp', durationMs: 120 },
+      { src: './sprites/anim/talk_2.webp', durationMs: 120 },
+      { src: './sprites/anim/talk_3.webp', durationMs: 140 },
+    ],
+  },
+
+  // Gentle curled-up mouse ball snooze loop for late-night / sleepy_doze mini-theater
+  sleepy_doze: {
+    id: 'sleepy_doze',
+    label: '缩成鼠团打盹',
+    loop: true,
+    steps: [
+      { src: './sprites/ms_sleep.webp', durationMs: 1600 },
+      { src: './sprites/ms_yawn.webp', durationMs: 800 },
+      { src: './sprites/ms_sleep.webp', durationMs: 1800 },
     ],
   },
 };

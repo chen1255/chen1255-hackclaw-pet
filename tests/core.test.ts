@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { DELTA_MAPS, crossValidatePasswords } from '../shared/dataAggregator';
 import { SCENE_LIST, SCENE_MATRIX, pickSceneLine } from '../src/data/scenes';
@@ -57,6 +60,8 @@ import {
   computeMapPerformanceStats,
   mergeLongTermMemoryNotes,
 } from '../src/data/memory';
+import { resolveSpeakingMouthFrame } from '../src/components/HackclawAvatar';
+import { OUTFIT_SCENE_SPRITES } from '../src/data/spriteManifest';
 import type { StructuredMatchRecord } from '../shared/types';
 
 describe('Multi-source Daily Password Cross-Validation (PRD §8.2)', () => {
@@ -1260,6 +1265,39 @@ describe('Voice & 2D Avatar P0/P1 Optimizations', () => {
         expect(step.src).toMatch(/^\.\/sprites\/anim\/.+\.webp$/);
         expect(step.durationMs).toBeGreaterThan(0);
       }
+    }
+  });
+
+  it('maps speaking amplitude to 4 talk frames and verifies Mai Xiaoshu sprite assets exist', () => {
+    expect(resolveSpeakingMouthFrame(0)).toBe(0);
+    expect(resolveSpeakingMouthFrame(0.15)).toBe(1);
+    expect(resolveSpeakingMouthFrame(0.4)).toBe(2);
+    expect(resolveSpeakingMouthFrame(0.75)).toBe(3);
+
+    const talkClip = ANIMATION_SEQUENCES.talk;
+    expect(talkClip).toBeDefined();
+    expect(talkClip.steps).toHaveLength(4);
+    for (const step of talkClip.steps) {
+      expect(step.src).toMatch(/^\.\/sprites\/anim\/.+\.webp$/);
+    }
+
+    const sleepyClip = ANIMATION_SEQUENCES.sleepy_doze;
+    expect(sleepyClip).toBeDefined();
+    expect(sleepyClip.steps.length).toBeGreaterThanOrEqual(2);
+
+    const publicDir = fileURLToPath(new URL('../public/', import.meta.url));
+    const assetPaths = new Set<string>();
+    for (const scene of Object.values(OUTFIT_SCENE_SPRITES.ai_unified)) {
+      assetPaths.add(scene.src);
+    }
+    for (const clip of Object.values(ANIMATION_SEQUENCES)) {
+      for (const step of clip.steps) {
+        assetPaths.add(step.src);
+      }
+    }
+    for (const relSrc of assetPaths) {
+      const resolved = path.resolve(publicDir, relSrc.replace(/^\.\//, ''));
+      expect(fs.existsSync(resolved), `Missing sprite on disk: ${relSrc}`).toBe(true);
     }
   });
 });

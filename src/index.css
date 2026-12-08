@@ -1439,17 +1439,31 @@ body.electron-transparent .companion-drawer {
   align-items: flex-end;
   justify-content: center;
   transform-origin: 50% 96%;
-  animation: hc-jelly-breathe 3.1s ease-in-out infinite;
+  animation: hc-jelly-breathe 2.9s ease-in-out infinite;
   will-change: transform;
 }
 
 @keyframes hc-jelly-breathe {
   0%,
   100% {
-    transform: translateY(0) scaleX(1) scaleY(1) rotate(0deg);
+    transform: translateY(0) scaleX(1.01) scaleY(0.99) rotate(0deg);
   }
   50% {
-    transform: translateY(-4px) scaleX(0.985) scaleY(1.022) rotate(0.9deg);
+    transform: translateY(-4px) scaleX(0.98) scaleY(1.028) rotate(1.1deg);
+  }
+}
+
+.hc-speaking .hc-photo-rig {
+  animation: hc-speaking-bounce 0.48s ease-in-out infinite;
+}
+
+@keyframes hc-speaking-bounce {
+  0%,
+  100% {
+    transform: translateY(0) scaleX(1.02) scaleY(0.985) rotate(-0.6deg);
+  }
+  50% {
+    transform: translateY(-4px) scaleX(0.985) scaleY(1.026) rotate(0.9deg);
   }
 }
 

@@ -21,9 +21,9 @@ export interface OutfitMeta {
 export const OUTFIT_LIST: OutfitMeta[] = [
   {
     id: 'ai_unified',
-    label: 'AI 统一精绘版（14 场景全套定制）',
-    shortLabel: 'AI统一精绘',
-    tagline: 'Qwen-Image 3.0 统一画风精绘 · 14 个独立场景专属动作与道具',
+    label: '麦小鼠萌化版（无口罩 · 真口型 · 全套精绘）',
+    shortLabel: '麦小鼠萌版',
+    tagline: '无口罩软萌麦小鼠 · 粉嫩圆鼠耳与泪痣 · 60fps 音频驱动真嘴型',
     accentColor: '#34d399',
   },
   {
@@ -73,65 +73,65 @@ export const INTERACTION_SPRITES = {
 
 /**
  * Complete 4 Outfits x 14 Scene Actions sprite manifest:
- * - `ai_unified`: 14 bespoke unified-style 2D anime chibi sprites (featuring user's chibi tactical main & red-loot hug artworks)
- * - `tactical` / `ink_cloud` / `crimson_horn`: user's original reference outfits
+ * - `ai_unified`: Maskless soft-cute Mai Xiaoshu chibi sprites + real-time talking mouth frames
+ * - `tactical` / `ink_cloud` / `crimson_horn`: user's alternate reference outfits
  */
 export const OUTFIT_SCENE_SPRITES: Record<OutfitId, Record<ActionId, SceneSpriteSpec>> = {
   ai_unified: {
     wave: sprite('chibi_tactical_main.png', 'rgba(45, 212, 191, 0.36)', { scale: 1.06 }),
-    decode: sprite('ai_decode.png', 'rgba(45, 212, 191, 0.52)', {
+    decode: sprite('ms_decode.webp', 'rgba(45, 212, 191, 0.52)', {
       scale: 1.06,
       filter: 'drop-shadow(0 0 12px rgba(45, 212, 191, 0.44))',
     }),
-    headphones: sprite('ai_headphones.png', 'rgba(56, 189, 248, 0.46)', {
+    headphones: sprite('ms_headphones.webp', 'rgba(56, 189, 248, 0.46)', {
       scale: 1.08,
       filter: 'drop-shadow(0 0 12px rgba(56, 189, 248, 0.4))',
     }),
-    corner_hide: sprite('ai_corner_hide.png', 'rgba(45, 212, 191, 0.22)', {
-      scale: 0.96,
-      offsetY: 10,
-      filter: 'brightness(0.95)',
+    corner_hide: sprite('ms_corner_hide.webp', 'rgba(45, 212, 191, 0.24)', {
+      scale: 0.98,
+      offsetY: 8,
+      filter: 'brightness(0.96)',
     }),
-    cheer_coins: sprite('ai_cheer_coins.png', 'rgba(250, 204, 21, 0.48)', {
+    cheer_coins: sprite('anim/cheer_coins_0.webp', 'rgba(250, 204, 21, 0.48)', {
       scale: 1.08,
       filter: 'drop-shadow(0 0 14px rgba(250, 204, 21, 0.44))',
     }),
-    takeoff: sprite('chibi_red_loot_hug.png', 'rgba(248, 113, 113, 0.54)', {
+    takeoff: sprite('anim/red_loot_0.webp', 'rgba(248, 113, 113, 0.54)', {
       scale: 1.08,
       filter: 'drop-shadow(0 0 16px rgba(250, 204, 21, 0.48))',
     }),
-    hold_head: sprite('ai_hold_head.png', 'rgba(148, 163, 184, 0.3)', {
+    hold_head: sprite('anim/hold_head_0.webp', 'rgba(148, 163, 184, 0.3)', {
       scale: 1.04,
       offsetY: 4,
-      filter: 'saturate(0.92)',
+      filter: 'saturate(0.95)',
     }),
-    pass_water: sprite('ai_pass_water.png', 'rgba(251, 191, 36, 0.42)', {
+    pass_water: sprite('anim/pass_water_0.webp', 'rgba(251, 191, 36, 0.42)', {
       scale: 1.06,
       filter: 'drop-shadow(0 0 10px rgba(251, 191, 36, 0.32))',
     }),
-    empty_pockets: sprite('ai_empty_pockets.png', 'rgba(148, 163, 184, 0.3)', {
+    empty_pockets: sprite('ms_empty_pockets.webp', 'rgba(148, 163, 184, 0.3)', {
       scale: 1.04,
       offsetY: 4,
     }),
-    stretch: sprite('ai_stretch.png', 'rgba(52, 211, 153, 0.44)', {
-      scale: 1.08,
+    stretch: sprite('anim/pass_water_2.webp', 'rgba(52, 211, 153, 0.44)', {
+      scale: 1.06,
       filter: 'drop-shadow(0 0 10px rgba(52, 211, 153, 0.34))',
     }),
-    yawn: sprite('ai_yawn.png', 'rgba(129, 140, 248, 0.4)', {
+    yawn: sprite('ms_yawn.webp', 'rgba(129, 140, 248, 0.4)', {
       scale: 1.04,
       offsetY: 4,
       filter: 'drop-shadow(0 0 10px rgba(129, 140, 248, 0.32))',
     }),
-    spin_dagger_sleep: sprite('ai_spin_dagger_sleep.png', 'rgba(148, 163, 184, 0.28)', {
+    spin_dagger_sleep: sprite('ms_sleep.webp', 'rgba(148, 163, 184, 0.28)', {
       scale: 1.02,
       offsetY: 8,
     }),
-    dodge: sprite('ai_dodge.png', 'rgba(244, 114, 182, 0.48)', {
+    dodge: sprite('ms_dodge.webp', 'rgba(244, 114, 182, 0.48)', {
       scale: 1.06,
       filter: 'drop-shadow(0 0 12px rgba(244, 114, 182, 0.4))',
     }),
-    unbox: sprite('ai_unbox.png', 'rgba(52, 211, 153, 0.56)', {
-      scale: 1.1,
+    unbox: sprite('ms_unbox.webp', 'rgba(52, 211, 153, 0.56)', {
+      scale: 1.08,
       filter: 'drop-shadow(0 0 16px rgba(52, 211, 153, 0.48))',
     }),
   },

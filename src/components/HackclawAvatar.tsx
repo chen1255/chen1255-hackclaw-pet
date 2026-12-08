@@ -65,6 +65,21 @@ interface HackclawAvatarProps {
   onFallbackToChibi?: () => void;
 }
 
+export const LIP_SYNC_TALK_ACTIONS = new Set<ActionId>([
+  'wave',
+  'decode',
+  'headphones',
+  'stretch',
+  'unbox',
+]);
+
+export function resolveSpeakingMouthFrame(mouthOpen: number): 0 | 1 | 2 | 3 {
+  if (!Number.isFinite(mouthOpen) || mouthOpen < 0.11) return 0;
+  if (mouthOpen < 0.28) return 1;
+  if (mouthOpen < 0.52) return 2;
+  return 3;
+}
+
 /**
  * Scene-matched 2D comic & tactical SVG overlay rendered cleanly over the transparent
  * 2D chibi sprites for interactive hearts, sparkles, croc-trot dust, and live audio rings.
@@ -80,6 +95,7 @@ const PhotoSceneFxOverlay: React.FC<{
   combatQuietActive?: boolean;
   isNightSleepy?: boolean;
   isDropTarget?: boolean;
+  isCursorNear?: boolean;
 }> = ({
   actionId,
   emotion,
@@ -91,6 +107,7 @@ const PhotoSceneFxOverlay: React.FC<{
   combatQuietActive = false,
   isNightSleepy = false,
   isDropTarget = false,
+  isCursorNear = false,
 }) => {
   const accent =
     outfit === 'crimson_horn'
@@ -114,13 +131,25 @@ const PhotoSceneFxOverlay: React.FC<{
       aria-hidden="true"
       style={{ overflow: 'visible' }}
     >
+      {/* Subtle hover sparkle above right mouse ear when cursor approaches */}
+      {isCursorNear && !isSpeaking && !isDropTarget && interaction === 'none' && (
+        <g className="hc-float-particle">
+          <path
+            d="M174 44 L176.5 36.5 L179 44 L186.5 46.5 L179 49 L176.5 56.5 L174 49 L166.5 46.5 Z"
+            fill="#fde047"
+            fillOpacity="0.92"
+          />
+          <circle cx="187" cy="36" r="2" fill="#fda4af" fillOpacity="0.88" />
+        </g>
+      )}
+
       {/* Audio-reactive comms voice arc + headset mic pulse when speaking */}
       {isSpeaking && (
         <>
           {mouthOpen > 0.08 && !isDropTarget && (
             <circle
-              cx="162"
-              cy="116"
+              cx="168"
+              cy="108"
               r={5 + mouthOpen * 9}
               fill="none"
               stroke={accent}
@@ -789,8 +818,10 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
       return standaloneMeme ? interaction : null;
     }
     if (interaction === 'cheek_pinch') return 'headpat';
-    if (interaction === 'sleepy_doze') return 'idle';
+    if (interaction === 'sleepy_doze') return 'sleepy_doze';
     if (interaction !== 'none') return interaction;
+    if (isSpeaking && LIP_SYNC_TALK_ACTIONS.has(actionId)) return 'talk';
+    if (isNightSleepy && actionId === 'wave') return 'sleepy_doze';
     if (actionId === 'wave') return 'idle';
     if (actionId === 'takeoff') return 'feed_red';
     if (actionId === 'decode') return 'decode_scan';
@@ -807,7 +838,7 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
   }, [activeClipId]);
 
   useEffect(() => {
-    if (!activeClipId) return;
+    if (!activeClipId || activeClipId === 'talk') return;
     const clip = ANIMATION_SEQUENCES[activeClipId];
     if (!clip || clip.steps.length <= 1) return;
     const safeIdx = frameIdx % clip.steps.length;
@@ -826,7 +857,11 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
 
   const baseSpec = resolveSceneSprite(outfit, actionId);
   const activeClip = activeClipId ? ANIMATION_SEQUENCES[activeClipId] : null;
-  const clipStep = activeClip ? activeClip.steps[frameIdx % activeClip.steps.length] : null;
+  const clipStep = activeClip
+    ? activeClipId === 'talk'
+      ? activeClip.steps[resolveSpeakingMouthFrame(mouthOpen)] ?? activeClip.steps[0]
+      : activeClip.steps[frameIdx % activeClip.steps.length]
+    : null;
   const activeSrc =
     clipStep?.src ??
     (interaction === 'croc_ride'
@@ -999,6 +1034,7 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
           combatQuietActive={combatQuietActive}
           isNightSleepy={isNightSleepy}
           isDropTarget={isDropTarget}
+          isCursorNear={isCursorNear}
         />
         {floatingTag && (
           <div key={floatingTag.id} className="hc-floating-luck-tag">
@@ -1009,7 +1045,7 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
     );
   }
 
-  // ==================== MODE 2: Photo-Faithful 2D Vector Chibi Rig (3 Outfits x 14 Actions) ====================
+  // ==================== MODE 2: Maskless Mai Xiaoshu 2D Vector Chibi Rig ====================
   const isInkCloud = outfit === 'ink_cloud';
   const isCrimson = outfit === 'crimson_horn';
 
@@ -1040,7 +1076,6 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
     actionId === 'takeoff' ||
     actionId === 'cheer_coins' ||
     emotion === 'happy';
-  const showMask = !isStarryEyes; // Photo 7 (5162...) removes mask for ecstatic starry smile!
 
   const mouthRadiusY = isSpeaking ? Math.max(2.5, mouthOpen * 9.5) : 0;
 
@@ -1114,6 +1149,32 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
               strokeWidth="3.6"
               strokeLinejoin="round"
             />
+          </g>
+        )}
+
+        {/* Cute Mai Xiaoshu fluffy mouse ears & curving silver tail behind hair/legs */}
+        {!isCrimson && (
+          <g>
+            <path
+              d="M152 198 C178 196 190 182 182 168"
+              fill="none"
+              stroke={outlineColor}
+              strokeWidth="7"
+              strokeLinecap="round"
+            />
+            <path
+              d="M152 198 C178 196 190 182 182 168"
+              fill="none"
+              stroke="#d4d4dd"
+              strokeWidth="4"
+              strokeLinecap="round"
+            />
+            <g transform={`translate(0 ${isSpeaking ? (-mouthOpen * 3.5).toFixed(1) : '0'})`}>
+              <circle cx="64" cy="48" r="24" fill="url(#hc-hair-silver)" stroke={outlineColor} strokeWidth="3.8" />
+              <ellipse cx="66" cy="50" rx="14" ry="13" fill="#fbcfe8" />
+              <circle cx="176" cy="48" r="24" fill="url(#hc-hair-silver)" stroke={outlineColor} strokeWidth="3.8" />
+              <ellipse cx="174" cy="50" rx="14" ry="13" fill="#fbcfe8" />
+            </g>
           </g>
         )}
 
@@ -1322,43 +1383,58 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
             )}
           </g>
 
-          {/* Tactical Dark Half-Mask (Photos 1-6, 8) OR Open Happy Mouth (Photo 7) */}
-          {showMask ? (
+          {/* Signature Mai Xiaoshu tear beauty mark & soft rosy blush */}
+          <ellipse cx="83" cy="126" rx="9" ry="5" fill="#fb7185" opacity={isBlush ? 0.55 : 0.34} />
+          <ellipse cx="157" cy="126" rx="9" ry="5" fill="#fb7185" opacity={isBlush ? 0.55 : 0.34} />
+          <path d="M153 121 Q156.5 126 153 129 Q149.5 126 153 121 Z" fill="#1e1b18" />
+
+          {/* Completely Maskless Cute Expressive Anime Mouse Mouth (real-time audio lip-sync) */}
+          {isSpeaking ? (
             <g>
-              <path
-                d="M72 128 Q120 116 168 128 C164 150 144 160 120 160 C96 160 76 150 72 128 Z"
-                fill="url(#hc-mask-dark)"
+              <ellipse
+                cx="120"
+                cy={134 + mouthRadiusY * 0.25}
+                rx={5.5 + mouthOpen * 4.5}
+                ry={Math.max(2.6, mouthRadiusY * 0.85)}
+                fill="#be123c"
                 stroke={outlineColor}
-                strokeWidth="3.4"
+                strokeWidth="2.4"
               />
-              {/* Respirator vent details (Photo 2) or Gold Filigree (Photo 8) */}
-              {isInkCloud ? (
-                <path d="M84 138 Q94 146 102 138 M138 138 Q146 146 156 138" fill="none" stroke="#eab308" strokeWidth="2" strokeLinecap="round" />
-              ) : (
-                <g fill="none" stroke="#5a5659" strokeWidth="2">
-                  <circle cx="94" cy="142" r="7" />
-                  <circle cx="146" cy="142" r="7" />
-                  <path d="M114 154 L114 140 Q120 132 126 140 L126 154" />
-                </g>
-              )}
-              {/* Subtle speaking vibration line on mask */}
-              {isSpeaking && (
-                <ellipse
-                  cx="120"
-                  cy="144"
-                  rx={6 + mouthOpen * 7}
-                  ry={1.5 + mouthOpen * 2.5}
-                  fill={accentPrimary}
-                  opacity={0.45 + mouthOpen * 0.45}
-                />
-              )}
+              <ellipse
+                cx="120"
+                cy={136 + mouthRadiusY * 0.4}
+                rx={3.6 + mouthOpen * 2.8}
+                ry={Math.max(1.2, mouthRadiusY * 0.42)}
+                fill="#fda4af"
+              />
             </g>
-          ) : (
+          ) : isSad || actionId === 'dodge' ? (
             <path
-              d={`M110 130 Q120 ${136 + mouthRadiusY} 130 130 Q125 ${148 + mouthRadiusY} 120 ${148 + mouthRadiusY} Q115 ${148 + mouthRadiusY} 110 130 Z`}
-              fill="#f472b6"
+              d="M113 137 Q117 132 120 136 Q123 132 127 137"
+              fill="none"
               stroke={outlineColor}
               strokeWidth="2.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          ) : isSleepy ? (
+            <ellipse
+              cx="120"
+              cy="135"
+              rx="3.8"
+              ry="4.2"
+              fill="#fda4af"
+              stroke={outlineColor}
+              strokeWidth="2.4"
+            />
+          ) : (
+            <path
+              d="M111 133 Q115.5 139 120 133 Q124.5 139 129 133"
+              fill="none"
+              stroke={outlineColor}
+              strokeWidth="2.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
             />
           )}
 
