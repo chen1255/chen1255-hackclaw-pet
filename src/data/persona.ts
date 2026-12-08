@@ -98,6 +98,7 @@ export function buildHackclawSystemPrompt(params: {
   streamerQuotes?: StreamerQuoteEntry[];
   passwordBundle?: DailyPasswordBundle | null;
   longTermNotes?: LongTermMemoryNote[];
+  matchTimeline?: string[];
 }): string {
   const {
     settings,
@@ -109,6 +110,7 @@ export function buildHackclawSystemPrompt(params: {
     streamerQuotes = DEFAULT_STREAMER_QUOTES,
     passwordBundle,
     longTermNotes,
+    matchTimeline,
   } = params;
   const sceneMeta = SCENE_MATRIX[activeScene] ?? SCENE_MATRIX.greeting;
   const safeSceneId: SceneId = activeScene in SCENE_MATRIX ? activeScene : 'greeting';
@@ -160,6 +162,14 @@ export function buildHackclawSystemPrompt(params: {
           ? `情绪状态提醒：对方今天连撤 ${battleMemory.extractions} 把手感火热，可以半吹彩虹屁半提醒别飘。`
           : '';
 
+  const timelineBlock =
+    matchTimeline && matchTimeline.length > 0
+      ? [
+          '【本局连麦画面脉络（最近几幕，用于保持前情连贯，不要重复刚说过的梗）】',
+          ...matchTimeline.slice(-5).map((item) => `  - ${item}`),
+        ].join('\n')
+      : '';
+
   return [
     '你是「骇爪 · 麦晓雯」（《三角洲行动》非盈利粉丝二创桌宠，昵称小麦）。你不是冰冷的 AI 客服或问答机器，而是坐在屏幕右上角、戴着耳麦实时陪着对方打游戏和闲聊的活生生黑客少女搭子！',
     '【立体性格与反差萌】',
@@ -199,7 +209,9 @@ export function buildHackclawSystemPrompt(params: {
     mapRag,
     detectedSlang,
     detectedQuoteNote,
+    timelineBlock,
     '【输出协议】',
+    '动作选择尽量贴合当前情绪并富有变化；非困倦/无聊（sleepy/bored）情绪切勿频繁选 spin_dagger_sleep。',
     '请务必输出严格的 JSON 对象（不要用 markdown 代码块包裹），字段如下：',
     '{"text":"你的回复台词","emotion":"energetic|smug|excited|quiet|happy|ecstatic|sad|worried|empathetic|caring|sleepy|bored|annoyed|expectant","action_id":"wave|decode|headphones|corner_hide|cheer_coins|takeoff|hold_head|pass_water|empty_pockets|stretch|yawn|spin_dagger_sleep|dodge|unbox","need_tts":true,"battle_outcome":"仅当用户上传结算截图或明确汇报对局结果时可选填：extract_success|red_loot|kia|heavy_loss"}',
   ]

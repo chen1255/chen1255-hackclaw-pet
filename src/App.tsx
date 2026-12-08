@@ -812,12 +812,14 @@ export const App: React.FC = () => {
   );
 
   // Send chat message (Hy4 flash / DashScope SSE Streaming + Function Calling + Multimodal Screenshot/Live Screen + Offline Fallback)
+  const matchTimelineRef = useRef<Array<{ at: number; note: string }>>([]);
+
   const handleSendMessage = useCallback(
     async (
       userText: string,
       imageDataUrl?: string,
       options?: {
-        visionMode?: 'screenshot' | 'live_screen' | 'live_watch';
+        visionMode?: 'screenshot' | 'live_screen' | 'live_watch' | 'settlement';
         forceVoice?: boolean;
       },
     ) => {
@@ -837,7 +839,9 @@ export const App: React.FC = () => {
       }
 
       const isSyntheticLiveCapture =
-        options?.visionMode === 'live_screen' || options?.visionMode === 'live_watch';
+        options?.visionMode === 'live_screen' ||
+        options?.visionMode === 'live_watch' ||
+        options?.visionMode === 'settlement';
 
       // F-16: Auto-learn long-term user preferences from natural chat (skip synthetic capture prompts)
       let nextSettingsForTurn = settings;
@@ -893,6 +897,10 @@ export const App: React.FC = () => {
       setStreamingText(null);
       setDailyUsage({ date: today, count: currentCount + 1 });
 
+      const nowMs = Date.now();
+      matchTimelineRef.current = matchTimelineRef.current.filter((e) => nowMs - e.at <= 15 * 60 * 1000);
+      const currentMatchTimeline = matchTimelineRef.current.map((e) => e.note);
+
       try {
         const reply = await sendHackclawMessage({
           userText,
@@ -913,6 +921,7 @@ export const App: React.FC = () => {
             slangDictionary,
             streamerQuotes,
             recentMessages: messages,
+            matchTimeline: currentMatchTimeline,
             onCreateCraftTimer: handleAddCraftTimer,
           },
           onPartialText: (partial) => {
@@ -939,6 +948,22 @@ export const App: React.FC = () => {
             heavy_loss: '亏麻了',
           };
           showToast(`已自动将「${outcomeLabels[reply.battle_outcome]}」记入今日战况`);
+        }
+
+        if (
+          reply.battle_outcome === 'extract_success' ||
+          reply.battle_outcome === 'kia' ||
+          reply.battle_outcome === 'heavy_loss'
+        ) {
+          matchTimelineRef.current = [];
+        } else if (imageDataUrl && reply.text.trim()) {
+          const d = new Date();
+          const hhmm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+          const compact = reply.text.replace(/\s+/g, ' ').trim().slice(0, 42);
+          matchTimelineRef.current = [
+            ...matchTimelineRef.current.slice(-4),
+            { at: Date.now(), note: `${hhmm} ${compact}` },
+          ];
         }
 
         setActiveScene(nextScene);

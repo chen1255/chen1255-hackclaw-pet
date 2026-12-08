@@ -41,6 +41,7 @@ export interface OrchestratorContext {
   slangDictionary: SlangEntry[];
   streamerQuotes?: StreamerQuoteEntry[];
   recentMessages: ChatMessage[];
+  matchTimeline?: string[];
   onCreateCraftTimer?: (benchName: string, itemName: string, durationMinutes: number) => void;
 }
 
@@ -77,6 +78,48 @@ const VALID_ACTIONS = new Set<ActionId>([
   'dodge',
   'unbox',
 ]);
+
+const EMOTION_ACTION_POOLS: Record<EmotionId, ActionId[]> = {
+  ecstatic: ['takeoff', 'cheer_coins', 'unbox'],
+  excited: ['cheer_coins', 'wave', 'unbox', 'decode'],
+  happy: ['wave', 'cheer_coins', 'unbox'],
+  smug: ['decode', 'wave', 'cheer_coins'],
+  expectant: ['decode', 'corner_hide', 'wave', 'unbox'],
+  energetic: ['wave', 'decode', 'cheer_coins'],
+  worried: ['hold_head', 'dodge', 'corner_hide', 'pass_water'],
+  sad: ['pass_water', 'hold_head', 'empty_pockets'],
+  empathetic: ['pass_water', 'empty_pockets', 'wave'],
+  caring: ['pass_water', 'wave', 'stretch'],
+  annoyed: ['dodge', 'corner_hide', 'hold_head'],
+  quiet: ['corner_hide', 'headphones', 'decode'],
+  sleepy: ['yawn', 'spin_dagger_sleep', 'stretch'],
+  bored: ['spin_dagger_sleep', 'yawn', 'stretch'],
+};
+
+/**
+ * Prevents over-repetitive idle animations (e.g. awake spin_dagger_sleep loops or 3+ repeats in a row).
+ */
+export function diversifyActionId(
+  actionId: ActionId,
+  emotion: EmotionId,
+  recentActions: ActionId[],
+): ActionId {
+  const isAwakeSleepLoop =
+    actionId === 'spin_dagger_sleep' && emotion !== 'sleepy' && emotion !== 'bored';
+  const isThreeInARow =
+    recentActions.length >= 2 &&
+    recentActions[recentActions.length - 1] === actionId &&
+    recentActions[recentActions.length - 2] === actionId;
+
+  if (!isAwakeSleepLoop && !isThreeInARow) {
+    return actionId;
+  }
+
+  const pool = EMOTION_ACTION_POOLS[emotion] ?? ['wave', 'decode', 'dodge'];
+  const lastAction = recentActions[recentActions.length - 1];
+  const candidate = pool.find((a) => a !== actionId && a !== lastAction);
+  return candidate ?? pool[0];
+}
 
 const HY4_TOOLS = [
   {
@@ -890,7 +933,7 @@ async function runStreamingRound(
 export async function sendHackclawMessage(params: {
   userText: string;
   imageDataUrl?: string;
-  visionMode?: 'screenshot' | 'live_screen' | 'live_watch';
+  visionMode?: 'screenshot' | 'live_screen' | 'live_watch' | 'settlement';
   ctx: OrchestratorContext;
   onPartialText?: (partialText: string) => void;
 }): Promise<AssistantStructuredReply> {
@@ -908,7 +951,7 @@ export async function sendHackclawMessage(params: {
     };
   }
 
-  // Step 2: Build system prompt (including live verified password, map RAG, streamer quotes & memory)
+  // Step 2: Build system prompt (including live verified password, map RAG, streamer quotes, memory & match timeline)
   const systemPrompt = buildHackclawSystemPrompt({
     settings: ctx.settings,
     activeScene: ctx.activeScene,
@@ -919,16 +962,23 @@ export async function sendHackclawMessage(params: {
     streamerQuotes: ctx.streamerQuotes ?? DEFAULT_STREAMER_QUOTES,
     passwordBundle: ctx.passwordBundle,
     longTermNotes: ctx.longTermNotes,
+    matchTimeline: ctx.matchTimeline,
   });
 
   const history = sanitizeHistoryForLlm(ctx.recentMessages, 8);
+  const recentAssistantActions: ActionId[] = ctx.recentMessages
+    .filter((m): m is ChatMessage & { actionId: ActionId } => m.role === 'assistant' && Boolean(m.actionId))
+    .slice(-3)
+    .map((m) => m.actionId);
 
   const defaultVisionPrompt =
-    visionMode === 'live_watch'
-      ? '像真人在你旁边连麦看屏幕一样，针对刚截取的画面细节（点位、交火、大红藏品、撤离结果或搞笑翻车）脱口说 1~2 句有性格的实时吐槽（45 字以内，严禁“画面中可以看到…”这类播音/AI描述句式，严禁编造画面没出现的金额数字）。只要画面出现「撤离成功」「撤离失败」「淘汰者」击杀卡或背包明确出现大红藏品，就务必填 battle_outcome；普通跑图/交火/普通容器请省略 battle_outcome。'
-      : visionMode === 'live_screen'
-        ? '像真人开黑搭子凑过来看你屏幕一样，盯住画面里的关键亮点（大红藏品/收益数字/撤离成败/交火/失误）立刻脱口给出带情绪的鲜活反应与吐槽，严禁播音汇报口吻或编造画面里没有的收益数字！只要出现结算成败、「淘汰者」击杀卡或背包出大红，务必填 battle_outcome，普通实况画面请省略 battle_outcome。'
-        : '这是刚打完的《三角洲行动》结算截图或阵亡/出红截图，像真搭子凑过来帮我数战利品或复盘成败一样点评收益、淘汰者信息、战损或大红亮点，有情绪有性格地夸或安慰（不要编造画面里没写的金额）！并在 JSON 中准确填写 battle_outcome（extract_success/red_loot/kia/heavy_loss）以便自动记入今日战况。';
+    visionMode === 'settlement'
+      ? '端侧检测到疑似战局结束/结算深色界面：请优先判断画面是否为《三角洲行动》的绿色「撤离成功」横幅/结算收益卡、红色「撤离失败」/「行动失败」横幅、「淘汰者」击杀信息卡、阵亡部位伤害明细页，或明确大红藏品。只要确认是上述结果画面，**必须在 JSON 中准确填写 battle_outcome（extract_success/red_loot/kia/heavy_loss）**，并用 55 字以内真人口语庆祝或护短安慰（严禁编造画面未出现的金额数字）；若并非结算页则省略 battle_outcome 并简短吐槽。'
+      : visionMode === 'live_watch'
+        ? '像真人在你旁边连麦看屏幕一样，针对刚截取的画面细节（点位、交火、大红藏品、撤离结果或搞笑翻车）脱口说 1~2 句有性格的实时吐槽（45 字以内，严禁“画面中可以看到…”这类播音/AI描述句式，严禁编造画面没出现的金额数字）。只要画面出现「撤离成功」「撤离失败」「淘汰者」击杀卡或背包明确出现大红藏品，就务必填 battle_outcome；普通跑图/交火/普通容器请省略 battle_outcome。'
+        : visionMode === 'live_screen'
+          ? '像真人开黑搭子凑过来看你屏幕一样，盯住画面里的关键亮点（大红藏品/收益数字/撤离成败/交火/失误）立刻脱口给出带情绪的鲜活反应与吐槽，严禁播音汇报口吻或编造画面里没有的收益数字！只要出现结算成败、「淘汰者」击杀卡或背包出大红，务必填 battle_outcome，普通实况画面请省略 battle_outcome。'
+          : '这是刚打完的《三角洲行动》结算截图或阵亡/出红截图，像真搭子凑过来帮我数战利品或复盘成败一样点评收益、淘汰者信息、战损或大红亮点，有情绪有性格地夸或安慰（不要编造画面里没写的金额）！并在 JSON 中准确填写 battle_outcome（extract_success/red_loot/kia/heavy_loss）以便自动记入今日战况。';
 
   const userContent:
     | string
@@ -1049,6 +1099,7 @@ export async function sendHackclawMessage(params: {
         const parsed = parseStructuredReply(secondResp.message.content, 'smug', 'decode');
         return {
           ...parsed,
+          action_id: diversifyActionId(parsed.action_id, parsed.emotion, recentAssistantActions),
           scene_id: hintedScene,
           toolUsed: toolsUsed,
         };
@@ -1063,6 +1114,7 @@ export async function sendHackclawMessage(params: {
     );
     return {
       ...parsed,
+      action_id: diversifyActionId(parsed.action_id, parsed.emotion, recentAssistantActions),
       scene_id: hintedScene ?? (isPasswordQuery ? 'password_update' : undefined),
       toolUsed: toolsUsed.length > 0 ? toolsUsed : undefined,
     };

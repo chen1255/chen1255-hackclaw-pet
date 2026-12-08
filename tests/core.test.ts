@@ -8,8 +8,13 @@ import {
   detectSlangInText,
   recallSlangForScene,
 } from '../src/data/slang';
-import { filterInputSafety, filterOutputSafety } from '../src/data/persona';
 import {
+  buildHackclawSystemPrompt,
+  filterInputSafety,
+  filterOutputSafety,
+} from '../src/data/persona';
+import {
+  diversifyActionId,
   extractPartialJsonText,
   parseStructuredReply,
   runOfflinePersonaReply,
@@ -968,6 +973,31 @@ describe('Step 2: Relative Cursor Look-At, Silent Mini-Theater & Daily Fortune (
       expect(fortune.tag.length).toBeGreaterThan(0);
       expect(fortune.line.length).toBeGreaterThan(0);
     }
+  });
+
+  it('diversifies repetitive actions while allowing spin_dagger_sleep when sleepy or bored', () => {
+    // Awake emotion should remap spin_dagger_sleep away from sleeping idle loop
+    expect(diversifyActionId('spin_dagger_sleep', 'excited', [])).not.toBe('spin_dagger_sleep');
+    // Sleepy/bored keeps spin_dagger_sleep unless repeated 3+ times
+    expect(diversifyActionId('spin_dagger_sleep', 'sleepy', ['yawn'])).toBe('spin_dagger_sleep');
+    // Three identical actions in a row get diversified
+    expect(diversifyActionId('wave', 'happy', ['wave', 'wave'])).not.toBe('wave');
+    // Normal varied actions stay intact
+    expect(diversifyActionId('decode', 'smug', ['wave', 'cheer_coins'])).toBe('decode');
+  });
+
+  it('injects single-match rolling timeline context into system prompt when non-empty', () => {
+    const promptWithTimeline = buildHackclawSystemPrompt({
+      settings: DEFAULT_SETTINGS,
+      activeScene: 'greeting',
+      activeEmotion: 'energetic',
+      battleMemory: createEmptyDailyMemory('2026-12-08'),
+      userText: '直升机来了准备撤',
+      slangDictionary: DEFAULT_SLANG_DICTIONARY,
+      matchTimeline: ['12:04 航天基地摸出101万+红底稀有滑膛枪', '12:06 正往直升机撤离点冲刺'],
+    });
+    expect(promptWithTimeline).toContain('【本局连麦画面脉络');
+    expect(promptWithTimeline).toContain('101万+红底稀有滑膛枪');
   });
 });
 

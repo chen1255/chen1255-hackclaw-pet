@@ -18,7 +18,7 @@ interface UseLiveScreenWatchParams {
     userText: string,
     imageDataUrl?: string,
     options?: {
-      visionMode?: 'screenshot' | 'live_screen' | 'live_watch';
+      visionMode?: 'screenshot' | 'live_screen' | 'live_watch' | 'settlement';
       forceVoice?: boolean;
     },
   ) => Promise<void>;
@@ -61,7 +61,9 @@ export function useLiveScreenWatch({
   const prevEdgeMotionRef = useRef(0);
   const lastSettlementCaptureAtRef = useRef(0);
 
-  const captureScreenReactRef = useRef<(mode?: 'manual' | 'auto') => Promise<void>>(async () => {});
+  const captureScreenReactRef = useRef<(mode?: 'manual' | 'auto' | 'settlement') => Promise<void>>(
+    async () => {},
+  );
   const toggleLiveWatchRef = useRef<() => void>(() => {});
   const autoStartedWatchRef = useRef(false);
   const onFastReflexRef = useRef(onFastReflexEvent);
@@ -75,7 +77,8 @@ export function useLiveScreenWatch({
   );
 
   const handleCaptureScreenReact = useCallback(
-    async (mode: 'manual' | 'auto' = 'manual') => {
+    async (mode: 'manual' | 'auto' | 'settlement' = 'manual') => {
+      const isWatchLike = mode === 'auto' || mode === 'settlement';
       if (
         mode === 'auto' &&
         settings.enableCombatQuietMode !== false &&
@@ -94,7 +97,7 @@ export function useLiveScreenWatch({
       const today = getTodayDateStr();
       const currentCount = dailyUsage.date === today ? dailyUsage.count : 0;
 
-      if (mode === 'auto') {
+      if (isWatchLike) {
         if (!hasAnyLlmKey) {
           liveWatchEnabledRef.current = false;
           setLiveWatchEnabled(false);
@@ -126,12 +129,12 @@ export function useLiveScreenWatch({
           return;
         }
 
-        if (mode === 'auto' && !liveWatchEnabledRef.current) {
+        if (isWatchLike && !liveWatchEnabledRef.current) {
           return;
         }
 
         if (
-          mode === 'auto' &&
+          isWatchLike &&
           !isFrameSignificantlyChanged(lastWatchLumaRef.current, cap.lumaSamples, 7)
         ) {
           return;
@@ -143,16 +146,17 @@ export function useLiveScreenWatch({
           setBubbleText('正在瞄一眼当前画面……');
         }
 
-        await handleSendMessage(
-          mode === 'auto'
-            ? '（伴看抓帧）看看当前画面里正在发生什么？'
-            : '看看当前画面，帮我点评一下！',
-          cap.dataUrl,
-          {
-            visionMode: mode === 'auto' ? 'live_watch' : 'live_screen',
-            forceVoice: true,
-          },
-        );
+        const promptText =
+          mode === 'settlement'
+            ? '（检测到疑似对局结算画面）判断撤离成败、收益或淘汰结果并给出反应！'
+            : mode === 'auto'
+              ? '（伴看抓帧）看看当前画面里正在发生什么？'
+              : '看看当前画面，帮我点评一下！';
+
+        await handleSendMessage(promptText, cap.dataUrl, {
+          visionMode: mode === 'settlement' ? 'settlement' : mode === 'auto' ? 'live_watch' : 'live_screen',
+          forceVoice: true,
+        });
       } finally {
         isCapturingRef.current = false;
         if (mode === 'manual') {
@@ -339,7 +343,7 @@ export function useLiveScreenWatch({
               combatQuietRef.current = false;
               setCombatQuietActive(false);
             }
-            void captureScreenReactRef.current('auto');
+            void captureScreenReactRef.current('settlement');
           }
         }
       } finally {
