@@ -51,6 +51,12 @@ export const DEFAULT_SETTINGS: UserSettings = {
   enableStreamerQuotes: true,
   liveWatchIntervalSec: 12,
   autoStartLiveWatch: false,
+  showSpeechBubble: false,
+  minimalPetUi: true,
+  petOpacity: 0.9,
+  lockPetDrag: false,
+  enableAutoRoam: true,
+  ttsSpeechRate: 1.0,
 };
 
 export function createEmptyDailyMemory(date = getTodayDateStr()): DailyBattleMemory {

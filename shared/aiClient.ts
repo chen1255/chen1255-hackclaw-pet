@@ -55,21 +55,23 @@ const EMOTION_VOICE_INSTRUCTIONS: Record<EmotionId, string> = {
   expectant: '充满期待和播报感，清脆明亮。',
 };
 
+// Subtle natural prosody deltas so Qwen TTS does not sound artificially rushed or pitch-shifted
+// on top of natural-language `instruction` guidance.
 const EMOTION_PROSODY: Record<EmotionId, { rate: number; pitch: number }> = {
-  energetic: { rate: 1.05, pitch: 1.03 },
-  smug: { rate: 1.03, pitch: 1.02 },
-  excited: { rate: 1.08, pitch: 1.05 },
-  quiet: { rate: 0.94, pitch: 0.98 },
-  happy: { rate: 1.06, pitch: 1.04 },
-  ecstatic: { rate: 1.1, pitch: 1.07 },
-  sad: { rate: 0.93, pitch: 0.96 },
-  worried: { rate: 0.95, pitch: 0.98 },
-  empathetic: { rate: 0.96, pitch: 0.98 },
-  caring: { rate: 0.96, pitch: 1.0 },
-  sleepy: { rate: 0.89, pitch: 0.95 },
-  bored: { rate: 0.92, pitch: 0.97 },
-  annoyed: { rate: 1.08, pitch: 1.04 },
-  expectant: { rate: 1.04, pitch: 1.03 },
+  energetic: { rate: 1.01, pitch: 1.0 },
+  smug: { rate: 1.0, pitch: 1.0 },
+  excited: { rate: 1.02, pitch: 1.01 },
+  quiet: { rate: 0.96, pitch: 0.99 },
+  happy: { rate: 1.01, pitch: 1.01 },
+  ecstatic: { rate: 1.03, pitch: 1.01 },
+  sad: { rate: 0.96, pitch: 0.99 },
+  worried: { rate: 0.97, pitch: 0.99 },
+  empathetic: { rate: 0.98, pitch: 1.0 },
+  caring: { rate: 0.97, pitch: 1.0 },
+  sleepy: { rate: 0.93, pitch: 0.98 },
+  bored: { rate: 0.96, pitch: 0.99 },
+  annoyed: { rate: 1.02, pitch: 1.01 },
+  expectant: { rate: 1.01, pitch: 1.0 },
 };
 
 export function shouldUseQwenWsTts(model: string): boolean {
@@ -90,15 +92,21 @@ export function buildQwenWsRunTaskPayload(params: {
   emotion?: EmotionId;
   voiceStyle?: string;
   enableInstruction?: boolean;
+  speechRateMultiplier?: number;
 }) {
   const prosody = params.emotion ? EMOTION_PROSODY[params.emotion] : { rate: 1, pitch: 1 };
+  const userMul =
+    typeof params.speechRateMultiplier === 'number' && Number.isFinite(params.speechRateMultiplier)
+      ? Math.max(0.8, Math.min(1.2, params.speechRateMultiplier))
+      : 1;
+  const finalRate = Number(Math.max(0.75, Math.min(1.25, prosody.rate * userMul)).toFixed(2));
   const parameters: Record<string, unknown> = {
     text_type: 'PlainText',
     voice: params.voice,
     format: 'mp3',
     sample_rate: 22050,
     volume: 50,
-    rate: prosody.rate,
+    rate: finalRate,
     pitch: prosody.pitch,
     enable_ssml: false,
   };
@@ -668,6 +676,7 @@ export async function callQwenAudioWsTts(
         emotion: payload.emotion,
         voiceStyle: payload.voiceStyle,
         enableInstruction: payload.settings.ttsEnableEmotionInstruction,
+        speechRateMultiplier: payload.settings.ttsSpeechRate,
       });
       ws.send(JSON.stringify(runTask));
     } catch (err) {

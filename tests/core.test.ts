@@ -322,6 +322,13 @@ describe('2D Photo-Scene Sprite Manifest (4 Outfits x 14 Scenes)', () => {
     // Verify all 14 AI-unified scenes have distinct bespoke sprite files
     const aiFiles = new Set(SCENE_LIST.map((s) => resolveSceneSprite('ai_unified', s.actionId).fileName));
     expect(aiFiles.size).toBe(14);
+
+    // Verify all interactive chibi sprites (tactical main, red loot hug, crocodile ride) exist on disk
+    const { INTERACTION_SPRITES } = await import('../src/data/spriteManifest');
+    for (const relSrc of Object.values(INTERACTION_SPRITES)) {
+      const fileName = relSrc.replace(/^\.\/sprites\//, '');
+      expect(fs.existsSync(path.join(spritesDir, fileName)), `Missing interaction sprite: ${fileName}`).toBe(true);
+    }
   });
 });
 

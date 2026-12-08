@@ -7,13 +7,13 @@ import { runtimeBridge } from './bridge';
 type LipSyncCallback = (amplitude: number, isSpeaking: boolean) => void;
 
 /**
- * Split longer replies into natural Chinese sentence chunks for pipelined low-latency TTS.
- * Short utterances (<= 28 chars) stay single-shot for seamless intonation.
+ * Split only longer multi-sentence replies into natural Chinese sentence chunks.
+ * Replies <= 52 chars stay single-shot so intonation and pauses sound completely fluid.
  */
 export function splitIntoSpeakChunks(text: string): string[] {
   const clean = text.trim();
   if (!clean) return [];
-  if (clean.length <= 28) return [clean];
+  if (clean.length <= 52) return [clean];
 
   const rawParts = clean.match(/[^。！？!?\n;；]+[。！？!?\n;；]*/g) || [clean];
   const merged: string[] = [];
@@ -176,6 +176,7 @@ class VoiceEngine {
         ttsModel: settings.ttsModel,
         ttsVoiceId: settings.ttsVoiceId,
         ttsEnableEmotionInstruction: settings.ttsEnableEmotionInstruction,
+        ttsSpeechRate: settings.ttsSpeechRate ?? 1.0,
       },
     });
 
@@ -347,7 +348,7 @@ class VoiceEngine {
     const allowLocalFallback = settings.useBrowserSpeechFallback || Boolean(firstRes.circuitOpen);
 
     if (allowLocalFallback && typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      this.speakWithBrowserSynthesis(text, emotion, settings.ttsVolume);
+      this.speakWithBrowserSynthesis(text, emotion, settings.ttsVolume, settings.ttsSpeechRate ?? 1.0);
       return {
         mode: 'browser_tts',
         error: isUnconfigured ? undefined : firstRes.error,
@@ -455,7 +456,12 @@ class VoiceEngine {
     }
   }
 
-  private speakWithBrowserSynthesis(text: string, emotion: EmotionId | undefined, volume: number) {
+  private speakWithBrowserSynthesis(
+    text: string,
+    emotion: EmotionId | undefined,
+    volume: number,
+    speechRate = 1.0,
+  ) {
     try {
       const utter = new SpeechSynthesisUtterance(text);
       utter.lang = 'zh-CN';
@@ -474,18 +480,19 @@ class VoiceEngine {
       } catch {
         // ignore voice enumeration errors
       }
+      const mul = Math.max(0.8, Math.min(1.2, speechRate || 1.0));
       if (emotion === 'ecstatic' || emotion === 'excited') {
-        utter.rate = 1.14;
-        utter.pitch = 1.18;
+        utter.rate = Math.min(1.18, 1.03 * mul);
+        utter.pitch = 1.03;
       } else if (emotion === 'sad' || emotion === 'sleepy' || emotion === 'worried') {
-        utter.rate = 0.92;
-        utter.pitch = 0.96;
+        utter.rate = Math.max(0.82, 0.95 * mul);
+        utter.pitch = 0.98;
       } else if (emotion === 'annoyed') {
-        utter.rate = 1.12;
-        utter.pitch = 1.1;
+        utter.rate = Math.min(1.16, 1.02 * mul);
+        utter.pitch = 1.02;
       } else {
-        utter.rate = 1.04;
-        utter.pitch = 1.08;
+        utter.rate = Math.max(0.82, Math.min(1.16, 1.0 * mul));
+        utter.pitch = 1.0;
       }
 
       utter.onstart = () => this.runVisualLipSyncPulse(text.length, false);

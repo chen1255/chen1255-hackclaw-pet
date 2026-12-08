@@ -249,6 +249,12 @@ export interface UserSettings {
   enableStreamerQuotes: boolean;
   liveWatchIntervalSec: number;
   autoStartLiveWatch: boolean;
+  showSpeechBubble: boolean;
+  minimalPetUi: boolean;
+  petOpacity: number;
+  lockPetDrag: boolean;
+  enableAutoRoam: boolean;
+  ttsSpeechRate: number;
 }
 
 export type OutfitId = UserSettings['outfit'];
@@ -368,7 +374,7 @@ export interface TtsRequestPayload {
     | 'ttsModel'
     | 'ttsVoiceId'
     | 'ttsEnableEmotionInstruction'
-  >;
+  > & { ttsSpeechRate?: number };
 }
 
 export interface AsrRequestPayload {

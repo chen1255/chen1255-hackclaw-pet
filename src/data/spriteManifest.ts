@@ -65,34 +65,40 @@ function sprite(
   };
 }
 
+export const INTERACTION_SPRITES = {
+  tactical_main: './sprites/chibi_tactical_main.png',
+  red_loot_hug: './sprites/chibi_red_loot_hug.png',
+  croc_ride: './sprites/chibi_croc_ride.png',
+} as const;
+
 /**
  * Complete 4 Outfits x 14 Scene Actions sprite manifest:
- * - `ai_unified`: 14 bespoke unified-style 2D anime chibi sprites generated with locked character anchor
+ * - `ai_unified`: 14 bespoke unified-style 2D anime chibi sprites (featuring user's chibi tactical main & red-loot hug artworks)
  * - `tactical` / `ink_cloud` / `crimson_horn`: user's original reference outfits
  */
 export const OUTFIT_SCENE_SPRITES: Record<OutfitId, Record<ActionId, SceneSpriteSpec>> = {
   ai_unified: {
-    wave: sprite('ai_wave.png', 'rgba(45, 212, 191, 0.42)', { scale: 1.06 }),
-    decode: sprite('ai_decode.png', 'rgba(45, 212, 191, 0.56)', {
+    wave: sprite('chibi_tactical_main.png', 'rgba(45, 212, 191, 0.36)', { scale: 1.06 }),
+    decode: sprite('ai_decode.png', 'rgba(45, 212, 191, 0.52)', {
       scale: 1.06,
       filter: 'drop-shadow(0 0 12px rgba(45, 212, 191, 0.44))',
     }),
-    headphones: sprite('ai_headphones.png', 'rgba(56, 189, 248, 0.5)', {
+    headphones: sprite('ai_headphones.png', 'rgba(56, 189, 248, 0.46)', {
       scale: 1.08,
       filter: 'drop-shadow(0 0 12px rgba(56, 189, 248, 0.4))',
     }),
-    corner_hide: sprite('ai_corner_hide.png', 'rgba(45, 212, 191, 0.25)', {
+    corner_hide: sprite('ai_corner_hide.png', 'rgba(45, 212, 191, 0.22)', {
       scale: 0.96,
       offsetY: 10,
       filter: 'brightness(0.95)',
     }),
-    cheer_coins: sprite('ai_cheer_coins.png', 'rgba(250, 204, 21, 0.54)', {
+    cheer_coins: sprite('ai_cheer_coins.png', 'rgba(250, 204, 21, 0.48)', {
       scale: 1.08,
       filter: 'drop-shadow(0 0 14px rgba(250, 204, 21, 0.44))',
     }),
-    takeoff: sprite('ai_takeoff.png', 'rgba(248, 113, 113, 0.62)', {
-      scale: 1.1,
-      filter: 'drop-shadow(0 0 18px rgba(250, 204, 21, 0.52))',
+    takeoff: sprite('chibi_red_loot_hug.png', 'rgba(248, 113, 113, 0.54)', {
+      scale: 1.08,
+      filter: 'drop-shadow(0 0 16px rgba(250, 204, 21, 0.48))',
     }),
     hold_head: sprite('ai_hold_head.png', 'rgba(148, 163, 184, 0.3)', {
       scale: 1.04,

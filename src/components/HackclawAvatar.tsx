@@ -1,14 +1,20 @@
 import React, { useEffect, useState } from 'react';
 import type { ActionId, AvatarMode, EmotionId, OutfitId } from '@shared/types';
-import { OUTFIT_SCENE_SPRITES, resolveSceneSprite } from '../data/spriteManifest';
+import {
+  INTERACTION_SPRITES,
+  OUTFIT_SCENE_SPRITES,
+  resolveSceneSprite,
+} from '../data/spriteManifest';
 import { voiceEngine } from '../services/voiceEngine';
 import { Live2DCanvas } from './Live2DCanvas';
+
+export type PetInteractionAnim = 'none' | 'headpat' | 'feed_red' | 'croc_ride' | 'poke_bounce';
 
 let spritesPreloaded = false;
 function preloadAllSpritesOnce() {
   if (spritesPreloaded || typeof window === 'undefined') return;
   spritesPreloaded = true;
-  const uniqueSrcs = new Set<string>();
+  const uniqueSrcs = new Set<string>(Object.values(INTERACTION_SPRITES));
   for (const outfitMap of Object.values(OUTFIT_SCENE_SPRITES)) {
     for (const spec of Object.values(outfitMap)) {
       uniqueSrcs.add(spec.src);
@@ -26,12 +32,16 @@ interface HackclawAvatarProps {
   avatarMode: AvatarMode;
   outfit?: OutfitId;
   live2dModelPath: string;
+  interaction?: PetInteractionAnim;
+  facingDir?: 'left' | 'right';
+  dragTiltDeg?: number;
+  justLanded?: boolean;
   onFallbackToChibi?: () => void;
 }
 
 /**
  * Scene-matched 2D comic & tactical SVG overlay rendered cleanly over the transparent
- * user-photo chibi sprites so every one of the 14 scenes has distinct visual storytelling.
+ * 2D chibi sprites for interactive hearts, sparkles, croc-trot dust, and live audio rings.
  */
 const PhotoSceneFxOverlay: React.FC<{
   actionId: ActionId;
@@ -39,7 +49,8 @@ const PhotoSceneFxOverlay: React.FC<{
   isSpeaking: boolean;
   mouthOpen: number;
   outfit: OutfitId;
-}> = ({ actionId, emotion, isSpeaking, mouthOpen, outfit }) => {
+  interaction?: PetInteractionAnim;
+}> = ({ actionId, emotion, isSpeaking, mouthOpen, outfit, interaction = 'none' }) => {
   const accent =
     outfit === 'crimson_horn'
       ? '#f87171'
@@ -91,6 +102,92 @@ const PhotoSceneFxOverlay: React.FC<{
               />
             );
           })}
+        </g>
+      )}
+
+      {/* Interactive cartoon VFX (works cleanly even in bubble-free minimal mode) */}
+      {interaction === 'headpat' && (
+        <g>
+          <text x="58" y="64" fill="#fb7185" fontSize="20" className="hc-float-particle">
+            ♥
+          </text>
+          <text
+            x="176"
+            y="54"
+            fill="#f472b6"
+            fontSize="24"
+            className="hc-float-particle"
+            style={{ animationDelay: '0.22s' }}
+          >
+            ♥
+          </text>
+          <text
+            x="118"
+            y="34"
+            fill="#fda4af"
+            fontSize="18"
+            className="hc-float-particle"
+            style={{ animationDelay: '0.42s' }}
+          >
+            ♥
+          </text>
+        </g>
+      )}
+
+      {interaction === 'feed_red' && (
+        <g>
+          <g className="hc-float-particle" transform="translate(46 52)">
+            <polygon points="0,-13 11,-2 0,13 -11,-2" fill="#ef4444" stroke="#fecaca" strokeWidth="1.8" />
+          </g>
+          <path
+            className="hc-float-particle"
+            style={{ animationDelay: '0.18s' }}
+            d="M192 44 L196 34 L200 44 L210 48 L200 52 L196 62 L192 52 L182 48 Z"
+            fill="#facc15"
+            stroke="#78350f"
+            strokeWidth="1.2"
+          />
+          <path
+            className="hc-float-particle"
+            style={{ animationDelay: '0.36s' }}
+            d="M52 146 L55 138 L58 146 L66 149 L58 152 L55 160 L52 152 L44 149 Z"
+            fill="#fde047"
+          />
+        </g>
+      )}
+
+      {interaction === 'croc_ride' && (
+        <g>
+          <circle cx="196" cy="208" r="6" fill="rgba(226,232,240,0.65)" className="hc-dust-puff" />
+          <circle
+            cx="210"
+            cy="198"
+            r="4.5"
+            fill="rgba(134,239,172,0.72)"
+            className="hc-dust-puff"
+            style={{ animationDelay: '0.22s' }}
+          />
+          <path
+            className="hc-float-particle"
+            d="M44 56 L47 48 L50 56 L58 59 L50 62 L47 70 L44 62 L36 59 Z"
+            fill="#4ade80"
+          />
+        </g>
+      )}
+
+      {interaction === 'poke_bounce' && (
+        <g>
+          <path
+            className="hc-float-particle"
+            d="M188 58 L191 49 L194 58 L203 61 L194 64 L191 73 L188 64 L179 61 Z"
+            fill="#5eead4"
+          />
+          <path
+            className="hc-float-particle"
+            style={{ animationDelay: '0.12s' }}
+            d="M52 72 L54 65 L56 72 L63 74 L56 76 L54 83 L52 76 L45 74 Z"
+            fill="#fde047"
+          />
         </g>
       )}
 
@@ -405,8 +502,12 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
   emotion,
   actionId,
   avatarMode,
-  outfit = 'tactical',
+  outfit = 'ai_unified',
   live2dModelPath,
+  interaction = 'none',
+  facingDir = 'left',
+  dragTiltDeg = 0,
+  justLanded = false,
   onFallbackToChibi,
 }) => {
   const [mouthOpen, setMouthOpen] = useState(0);
@@ -482,54 +583,85 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
     );
   }
 
-  // ==================== MODE 1: Photo-Based 2D Scene Sprite Engine (Default) ====================
+  // ==================== MODE 1: Animated 2D Chibi Sprite Engine (Default) ====================
   if (avatarMode === 'photo_scene') {
-    const spec = resolveSceneSprite(outfit, actionId);
-    const speakLift = isSpeaking ? -Math.min(6, mouthOpen * 8) : 0;
-    const speakPulse = isSpeaking ? 1 + mouthOpen * 0.032 : 1;
+    const baseSpec = resolveSceneSprite(outfit, actionId);
+    const activeSrc =
+      interaction === 'croc_ride'
+        ? INTERACTION_SPRITES.croc_ride
+        : interaction === 'feed_red'
+          ? INTERACTION_SPRITES.red_loot_hug
+          : baseSpec.src;
+    const activeAura =
+      interaction === 'headpat'
+        ? 'rgba(244, 114, 182, 0.42)'
+        : interaction === 'croc_ride'
+          ? 'rgba(74, 222, 128, 0.36)'
+          : interaction === 'feed_red'
+            ? 'rgba(250, 204, 21, 0.52)'
+            : baseSpec.auraColor;
+
+    const speakLift = isSpeaking ? -Math.min(5, mouthOpen * 7) : 0;
+    const speakScaleX = isSpeaking ? 1 + mouthOpen * 0.025 : 1;
+    const speakScaleY = isSpeaking ? 1 - mouthOpen * 0.015 + mouthOpen * 0.045 : 1;
+    // Croc sprite naturally faces LEFT, so flip horizontally when walking RIGHT
+    const shouldFlipX =
+      interaction === 'croc_ride' ? facingDir === 'right' : Boolean(baseSpec.flipX);
+
     const spriteTransform = [
       `perspective(650px)`,
-      `rotateX(${tilt.rx.toFixed(1)}deg)`,
-      `rotateY(${tilt.ry.toFixed(1)}deg)`,
-      `translateY(${(spec.offsetY ?? 0) + speakLift}px)`,
-      `scale(${((spec.scale ?? 1) * speakPulse).toFixed(3)})`,
-      spec.flipX ? 'scaleX(-1)' : '',
+      `rotateX(${(tilt.rx * 0.7).toFixed(1)}deg)`,
+      `rotateY(${(tilt.ry * 0.7).toFixed(1)}deg)`,
+      `rotate(${dragTiltDeg.toFixed(1)}deg)`,
+      `translateY(${(baseSpec.offsetY ?? 0) + speakLift}px)`,
+      `scale(${((baseSpec.scale ?? 1) * speakScaleX).toFixed(3)}, ${((baseSpec.scale ?? 1) * speakScaleY).toFixed(3)})`,
+      shouldFlipX ? 'scaleX(-1)' : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+
+    const stageClasses = [
+      'hc-photo-stage',
+      `hc-action-${actionId}`,
+      interaction !== 'none' ? `hc-interact-${interaction}` : '',
+      justLanded ? 'hc-just-landed' : '',
+      isSpeaking ? 'hc-speaking' : '',
     ]
       .filter(Boolean)
       .join(' ');
 
     return (
       <div
-        className={`hc-photo-stage hc-action-${actionId}`}
+        className={stageClasses}
         role="img"
-        aria-label={`骇爪麦晓雯 2D 桌宠（${outfit} · 动作：${actionId}）`}
+        aria-label={`骇爪麦晓雯 2D 动画桌宠（${outfit} · 动作：${actionId}）`}
       >
         <div
           className="hc-photo-aura"
           style={{
-            background: `radial-gradient(circle, ${spec.auraColor} 0%, rgba(15, 23, 32, 0) 70%)`,
+            background: `radial-gradient(circle, ${activeAura} 0%, rgba(15, 23, 32, 0) 68%)`,
           }}
         />
         <div className="hc-body-rig hc-photo-rig">
           <img
-            key={`${outfit}-${spec.fileName}`}
-            src={spec.src}
-            alt="骇爪小麦 2D 立绘"
+            key={`${outfit}-${activeSrc}`}
+            src={activeSrc}
+            alt="骇爪小麦 2D 动画立绘"
             className="hc-photo-sprite"
             draggable={false}
             onError={(e) => {
               const img = e.currentTarget;
               if (!img.dataset.retried) {
                 img.dataset.retried = '1';
-                img.src = `${spec.src}?r=${Date.now()}`;
+                img.src = `${activeSrc}?r=${Date.now()}`;
               } else if (img.dataset.retried === '1') {
                 img.dataset.retried = '2';
-                img.src = './sprites/tactical_dagger.png';
+                img.src = './sprites/chibi_tactical_main.png';
               }
             }}
             style={{
               transform: spriteTransform,
-              filter: spec.filter,
+              filter: baseSpec.filter,
             }}
           />
         </div>
@@ -539,6 +671,7 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
           isSpeaking={isSpeaking}
           mouthOpen={mouthOpen}
           outfit={outfit}
+          interaction={interaction}
         />
       </div>
     );

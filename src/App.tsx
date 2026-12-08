@@ -395,7 +395,7 @@ export const App: React.FC = () => {
       }
       const el = document.elementFromPoint(x, y);
       const isOverInteractive = Boolean(
-        el?.closest('.pet-shell, .companion-drawer, .edge-peek-tab, .toast-banner'),
+        el?.closest('.pet-shell, .pet-context-menu, .companion-drawer, .edge-peek-tab, .toast-banner'),
       );
       syncIgnoreMouse(!isOverInteractive);
     },
@@ -417,7 +417,8 @@ export const App: React.FC = () => {
   useEffect(() => {
     if (!inElectron) return;
 
-    const INTERACTIVE_SELECTOR = '.pet-shell, .companion-drawer, .edge-peek-tab, .toast-banner';
+    const INTERACTIVE_SELECTOR =
+      '.pet-shell, .pet-context-menu, .companion-drawer, .edge-peek-tab, .toast-banner';
 
     const onPointerMove = (e: MouseEvent) => {
       lastPointerRef.current = { x: e.clientX, y: e.clientY };
@@ -1638,6 +1639,27 @@ export const App: React.FC = () => {
           addBondXp(3, { addInteraction: true });
           triggerScene('poked', { appendToChat: true });
         }}
+        onPetHeadpat={() => {
+          addBondXp(3, { addInteraction: true });
+          setActiveEmotion('happy');
+          setActiveAction('wave');
+        }}
+        onFeedRedLoot={() => {
+          addBondXp(6, { addInteraction: true });
+          triggerScene('red_loot', {
+            customText: `哇哇哇谢谢${settings.userTitle}投喂的大红！金条呼吸机非洲之心全抱怀里啦，金图纸一个宝贝！`,
+            appendToChat: true,
+          });
+        }}
+        onToggleClickThrough={() => {
+          const next = !settings.clickThrough;
+          handleUpdateSettings({ clickThrough: next });
+          showToast(
+            next
+              ? '已开启透明防误触穿透（按 Alt+Shift+X 或托盘菜单随时恢复）'
+              : '已恢复桌宠正常点击互动',
+          );
+        }}
         onOpenDrawer={(tab) => {
           setDrawerOpen(true);
           if (tab) setDrawerTab(tab);
@@ -1646,7 +1668,7 @@ export const App: React.FC = () => {
         onToggleMute={() => {
           const nextMuted = !settings.ttsMuted;
           handleUpdateSettings({ ttsMuted: nextMuted });
-          showToast(nextMuted ? '已一键静音（仅保留文字气泡）' : '已恢复语音播报');
+          showToast(nextMuted ? '已一键静音' : '已恢复语音播报');
         }}
         onReplayVoice={() => {
           if (bubbleText) {

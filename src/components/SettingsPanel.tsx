@@ -389,6 +389,21 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             />
           </div>
 
+          <div className="field-row">
+            <label className="field-label">
+              <span>语音语速微调（默认 1.00x 自然语速）</span>
+              <span className="mono">{(settings.ttsSpeechRate ?? 1.0).toFixed(2)}x</span>
+            </label>
+            <input
+              type="range"
+              min={0.85}
+              max={1.15}
+              step={0.05}
+              value={settings.ttsSpeechRate ?? 1.0}
+              onChange={(e) => onUpdateSettings({ ttsSpeechRate: Number(e.target.value) })}
+            />
+          </div>
+
           <label className="toggle-row">
             <span>对局全屏时默认静音（不干扰听脚步）</span>
             <input
@@ -433,14 +448,68 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         </div>
       </div>
 
-      {/* Windows Global Shortcuts & Security Note */}
+      {/* Minimalist Anti-Misclick, 2D Interactive Animations & Live Watch */}
       <div className="section-card">
         <div className="section-header">
           <div className="section-title">
-            <span>实时伴看、Windows 全局热键、自启与多屏说明</span>
+            <span>极简无气泡、透明防误触、动画互动与实时伴看</span>
           </div>
         </div>
         <div className="field-grid" style={{ marginBottom: 8 }}>
+          <label className="toggle-row">
+            <span>极简纯净桌宠（隐藏常驻底栏与按钮，右键小麦互动）</span>
+            <input
+              type="checkbox"
+              checked={settings.minimalPetUi !== false}
+              onChange={(e) => onUpdateSettings({ minimalPetUi: e.target.checked })}
+            />
+          </label>
+          <label className="toggle-row">
+            <span>显示桌宠悬浮文字气泡（关闭更简洁，记录可在终端查看）</span>
+            <input
+              type="checkbox"
+              checked={Boolean(settings.showSpeechBubble)}
+              onChange={(e) => onUpdateSettings({ showSpeechBubble: e.target.checked })}
+            />
+          </label>
+          <label className="toggle-row">
+            <span>透明防误触穿透（半透明且鼠标完全穿透，快捷键 Alt+Shift+X）</span>
+            <input
+              type="checkbox"
+              checked={Boolean(settings.clickThrough)}
+              onChange={(e) => onUpdateSettings({ clickThrough: e.target.checked })}
+            />
+          </label>
+          <label className="toggle-row">
+            <span>锁定位置防误拖（按住 Alt 键才拖动，左键直接摸头/互动）</span>
+            <input
+              type="checkbox"
+              checked={Boolean(settings.lockPetDrag)}
+              onChange={(e) => onUpdateSettings({ lockPetDrag: e.target.checked })}
+            />
+          </label>
+          <label className="toggle-row">
+            <span>允许小麦偶尔自主骑鳄鱼巡逻溜达</span>
+            <input
+              type="checkbox"
+              checked={settings.enableAutoRoam !== false}
+              onChange={(e) => onUpdateSettings({ enableAutoRoam: e.target.checked })}
+            />
+          </label>
+          <div className="field-row">
+            <label className="field-label">
+              <span>桌宠平时透明度（越低越不挡视线）</span>
+              <span className="mono">{Math.round((settings.petOpacity ?? 0.9) * 100)}%</span>
+            </label>
+            <input
+              type="range"
+              min={0.35}
+              max={1}
+              step={0.05}
+              value={settings.petOpacity ?? 0.9}
+              onChange={(e) => onUpdateSettings({ petOpacity: Number(e.target.value) })}
+            />
+          </div>
           <div className="field-row">
             <label className="field-label">实时伴看抓帧间隔（静止/暂停画面自动跳过，越长越省额度）</label>
             <select

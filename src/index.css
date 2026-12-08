@@ -258,8 +258,8 @@ body.electron-transparent {
 }
 
 .pet-shell.click-through-preview {
-  opacity: 0.58;
-  filter: saturate(0.8);
+  filter: saturate(0.85);
+  pointer-events: none !important;
 }
 
 .pet-avatar-stage {
@@ -1434,7 +1434,200 @@ body.electron-transparent .companion-drawer {
   display: flex;
   align-items: flex-end;
   justify-content: center;
+  transform-origin: 50% 96%;
+  animation: hc-jelly-breathe 3.1s ease-in-out infinite;
   will-change: transform;
+}
+
+@keyframes hc-jelly-breathe {
+  0%,
+  100% {
+    transform: translateY(0) scaleX(1) scaleY(1) rotate(0deg);
+  }
+  50% {
+    transform: translateY(-4px) scaleX(0.985) scaleY(1.022) rotate(0.9deg);
+  }
+}
+
+.hc-just-landed .hc-photo-rig {
+  animation: hc-land-bounce 0.38s cubic-bezier(0.22, 1.3, 0.36, 1) !important;
+}
+
+@keyframes hc-land-bounce {
+  0% {
+    transform: scaleX(1) scaleY(1) translateY(0);
+  }
+  35% {
+    transform: scaleX(1.12) scaleY(0.87) translateY(6px);
+  }
+  70% {
+    transform: scaleX(0.95) scaleY(1.06) translateY(-5px);
+  }
+  100% {
+    transform: scaleX(1) scaleY(1) translateY(0);
+  }
+}
+
+.hc-interact-headpat .hc-photo-rig {
+  animation: hc-headpat-squish 0.55s ease-in-out infinite !important;
+}
+
+@keyframes hc-headpat-squish {
+  0%,
+  100% {
+    transform: scaleX(1) scaleY(1) rotate(0deg);
+  }
+  45% {
+    transform: scaleX(1.09) scaleY(0.91) rotate(-3deg);
+  }
+  75% {
+    transform: scaleX(0.97) scaleY(1.04) rotate(2.5deg);
+  }
+}
+
+.hc-interact-feed_red .hc-photo-rig {
+  animation: hc-cheer-jump 0.56s ease-in-out infinite !important;
+}
+
+.hc-interact-poke_bounce .hc-photo-rig {
+  animation: hc-poke-jelly 0.48s cubic-bezier(0.22, 1.35, 0.36, 1) !important;
+}
+
+@keyframes hc-poke-jelly {
+  0% {
+    transform: scale(1, 1);
+  }
+  28% {
+    transform: scale(1.14, 0.85) translateY(5px);
+  }
+  58% {
+    transform: scale(0.93, 1.09) translateY(-9px);
+  }
+  100% {
+    transform: scale(1, 1) translateY(0);
+  }
+}
+
+.hc-interact-croc_ride .hc-photo-rig {
+  animation: hc-croc-trot 0.44s ease-in-out infinite !important;
+}
+
+@keyframes hc-croc-trot {
+  0%,
+  100% {
+    transform: translateY(0) rotate(-2.5deg) scaleX(1.02) scaleY(0.98);
+  }
+  50% {
+    transform: translateY(-9px) rotate(2.5deg) scaleX(0.98) scaleY(1.03);
+  }
+}
+
+.hc-dust-puff {
+  animation: hc-dust-drift 0.72s ease-out infinite;
+}
+
+@keyframes hc-dust-drift {
+  0% {
+    opacity: 0.75;
+    transform: translate(0, 0) scale(0.7);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(18px, -12px) scale(1.35);
+  }
+}
+
+/* Minimal Pet UI Controls & Right-Click Glass Interaction Menu */
+.pet-live-dot-badge {
+  position: absolute;
+  right: 8px;
+  bottom: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(12, 18, 26, 0.74);
+  border: 1px solid rgba(52, 211, 153, 0.45);
+  color: #6ee7b7;
+  font-size: 10px;
+  font-weight: 600;
+  backdrop-filter: blur(8px);
+  pointer-events: none;
+}
+
+.live-dot-pulse {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #34d399;
+  box-shadow: 0 0 8px #34d399;
+  animation: hc-pulse-glow 1.2s ease-in-out infinite;
+}
+
+.pet-mini-trigger {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 1px solid rgba(226, 232, 240, 0.22);
+  background: rgba(15, 22, 32, 0.72);
+  color: rgba(226, 232, 240, 0.85);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+  transition: transform 0.14s ease, background 0.14s ease;
+}
+
+.pet-mini-trigger:hover {
+  transform: scale(1.08);
+  background: rgba(30, 41, 59, 0.9);
+  color: #5eead4;
+}
+
+.pet-context-menu {
+  margin-top: 4px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+  padding: 7px;
+  width: 214px;
+  border-radius: 14px;
+  background: rgba(15, 21, 30, 0.88);
+  border: 1px solid rgba(226, 232, 240, 0.16);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.48);
+  backdrop-filter: blur(14px);
+  animation: hc-sprite-pop 0.16s ease-out;
+}
+
+.pet-ctx-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-primary);
+  font-size: 11.5px;
+  font-family: var(--font-sans);
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.pet-ctx-item:hover:not(:disabled) {
+  background: rgba(45, 212, 191, 0.14);
+  border-color: rgba(45, 212, 191, 0.35);
+}
+
+.pet-ctx-item.active {
+  background: rgba(74, 222, 128, 0.18);
+  border-color: rgba(74, 222, 128, 0.45);
+  color: #86efac;
 }
 
 .hc-photo-sprite {
@@ -1442,8 +1635,8 @@ body.electron-transparent .companion-drawer {
   height: 100%;
   object-fit: contain;
   pointer-events: none;
-  transition: transform 0.16s ease-out, filter 0.25s ease;
-  animation: hc-sprite-pop 0.26s cubic-bezier(0.22, 1.25, 0.36, 1);
+  transition: transform 0.14s ease-out, filter 0.25s ease;
+  animation: hc-sprite-pop 0.24s cubic-bezier(0.22, 1.25, 0.36, 1);
   will-change: transform;
 }
 
