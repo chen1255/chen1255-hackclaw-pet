@@ -691,6 +691,29 @@ describe('Qwen TTS Quota & Auth Circuit-Breaker Classifier (shared/ttsError)', (
     });
     expect(wsLlm?.provider).toBe('dashscope');
     expect(wsLlm?.baseUrl).toBe('https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1');
+
+    const wsVision = resolveEffectiveLlmConfig({
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: '看看结算图' },
+            { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,abc' } },
+          ],
+        },
+      ],
+      settings: {
+        llmBaseUrl: 'https://tokenhub.tencentmaas.com/v1',
+        llmApiKey: '',
+        llmModel: 'hy4-flash',
+        disableThinking: true,
+        dashscopeApiKey: 'sk-ws-test-key',
+        dashscopeRegion: 'beijing',
+        dashscopeCustomUrl: '',
+      },
+    });
+    expect(wsVision?.provider).toBe('dashscope');
+    expect(wsVision?.model).toBe('qwen3-vl-plus');
   });
 });
 
@@ -734,6 +757,38 @@ describe('Step 1: Edge Visual Trigger (PRD §Real-Time Step 1)', () => {
     expect(sig.confidence).toBeGreaterThan(0);
   });
 
+  it('rejects thin right-side container header bars and dark failure banners', () => {
+    const w = 160;
+    const h = 90;
+    // 1. Open slate UI with ONLY container header strip in top-right (x >= 58%, y < 16.5%)
+    const invOnlyHeader = makeBgra(w, h, 35, 34, 34);
+    for (let y = 10; y < 14; y += 1) {
+      for (let x = 100; x < 126; x += 1) {
+        const off = (y * w + x) * 4;
+        invOnlyHeader[off] = 40;
+        invOnlyHeader[off + 1] = 40;
+        invOnlyHeader[off + 2] = 125;
+      }
+    }
+    const sigHeader = analyzeDeltaForceFrameBgra(invOnlyHeader, w, h, 5);
+    expect(sigHeader.isInventoryOpen).toBe(true);
+    expect(sigHeader.event).toBe('none');
+
+    // 2. Pitch-black KIA/failure screen with red banner text (not uniform slate UI)
+    const deathScreen = makeBgra(w, h, 8, 8, 8);
+    for (let y = 35; y < 52; y += 1) {
+      for (let x = 60; x < 105; x += 1) {
+        const off = (y * w + x) * 4;
+        deathScreen[off] = 30;
+        deathScreen[off + 1] = 30;
+        deathScreen[off + 2] = 190;
+      }
+    }
+    const sigDeath = analyzeDeltaForceFrameBgra(deathScreen, w, h, 5);
+    expect(sigDeath.isInventoryOpen).toBe(false);
+    expect(sigDeath.event).toBe('none');
+  });
+
   it('detects low_hp_danger from red vignette border outside inventory', () => {
     const w = 160;
     const h = 90;
@@ -750,11 +805,27 @@ describe('Step 1: Edge Visual Trigger (PRD §Real-Time Step 1)', () => {
     }
     const sig = analyzeDeltaForceFrameBgra(bgra, w, h, 12);
     expect(sig.isInventoryOpen).toBe(false);
-    expect(sig.edgeDangerRatio).toBeGreaterThanOrEqual(0.065);
+    expect(sig.edgeDangerRatio).toBeGreaterThanOrEqual(0.075);
     expect(sig.event).toBe('low_hp_danger');
   });
 
-  it('detects high_action_combat when non-inventory motionScore >= 34', () => {
+  it('rejects single-sided red walls/containers without symmetric vignette', () => {
+    const w = 160;
+    const h = 90;
+    const bgra = makeBgra(w, h, 120, 128, 125);
+    for (let y = 0; y < h; y += 1) {
+      for (let x = 0; x < 16; x += 1) {
+        const off = (y * w + x) * 4;
+        bgra[off] = 25;
+        bgra[off + 1] = 25;
+        bgra[off + 2] = 190;
+      }
+    }
+    const sig = analyzeDeltaForceFrameBgra(bgra, w, h, 12);
+    expect(sig.event).toBe('none');
+  });
+
+  it('detects high_action_combat when non-inventory motionScore >= 36', () => {
     const bgra = makeBgra(160, 90, 110, 115, 112);
     const sig = analyzeDeltaForceFrameBgra(bgra, 160, 90, 40);
     expect(sig.isInventoryOpen).toBe(false);

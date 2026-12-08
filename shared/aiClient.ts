@@ -242,11 +242,12 @@ export function resolveEffectiveLlmConfig(payload: ChatRequestPayload): Resolved
       payload.settings.dashscopeCustomUrl,
       dsKey,
     );
+    const isQianwenPlatformKey = dsKey.startsWith('sk-ws-');
     return {
       provider: 'dashscope',
       apiKey: dsKey,
       baseUrl: hosts.compatibleChatUrl.replace(/\/chat\/completions$/, ''),
-      model: hasImage ? 'qwen-vl-plus' : 'qwen-plus',
+      model: hasImage ? (isQianwenPlatformKey ? 'qwen3-vl-plus' : 'qwen-vl-plus') : 'qwen-plus',
       hasImage,
     };
   }
@@ -264,6 +265,12 @@ function buildHy4RequestBody(payload: ChatRequestPayload, stream: boolean, confi
 
   if (config.provider === 'hy4' && payload.settings.disableThinking !== false) {
     body.thinking = { type: 'disabled' };
+  } else if (
+    config.provider === 'dashscope' &&
+    payload.settings.disableThinking !== false &&
+    /^qwen3/i.test(config.model)
+  ) {
+    body.enable_thinking = false;
   }
 
   if (payload.enableTools && Array.isArray(payload.tools) && payload.tools.length > 0) {
@@ -271,6 +278,10 @@ function buildHy4RequestBody(payload: ChatRequestPayload, stream: boolean, confi
     body.tool_choice = 'auto';
   }
   return body;
+}
+
+function isModelNotFoundError(status: number, errMsg: string): boolean {
+  return status === 404 || /model[_\s-]*not[_\s-]*(?:exist|found)/i.test(errMsg);
 }
 
 /**
@@ -290,13 +301,14 @@ export async function callHy4FlashChat(payload: ChatRequestPayload): Promise<{
   usage?: Record<string, unknown>;
   error?: string;
 }> {
-  const config = resolveEffectiveLlmConfig(payload);
-  if (!config) {
+  const initialConfig = resolveEffectiveLlmConfig(payload);
+  if (!initialConfig) {
     return { ok: false, error: 'NO_API_KEY' };
   }
 
-  const label = config.provider === 'dashscope' ? '千问对话' : 'Hy4 flash';
-  const body = buildHy4RequestBody(payload, false, config);
+  let activeConfig: ResolvedLlmConfig = initialConfig;
+  const label = activeConfig.provider === 'dashscope' ? '千问对话' : 'Hy4 flash';
+  let body = buildHy4RequestBody(payload, false, activeConfig);
 
   let lastError = '未知错误';
   for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -304,11 +316,11 @@ export async function callHy4FlashChat(payload: ChatRequestPayload): Promise<{
     const timeout = setTimeout(() => controller.abort(), 25000);
 
     try {
-      const resp = await fetch(`${config.baseUrl}/chat/completions`, {
+      const resp = await fetch(`${activeConfig.baseUrl}/chat/completions`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${config.apiKey}`,
+          Authorization: `Bearer ${activeConfig.apiKey}`,
         },
         body: JSON.stringify(body),
         signal: controller.signal,
@@ -318,6 +330,17 @@ export async function callHy4FlashChat(payload: ChatRequestPayload): Promise<{
       if (!resp.ok) {
         const errMsg = data?.error?.message || data?.message || `HTTP ${resp.status}`;
         lastError = `${label} 调用失败: ${errMsg}`;
+        if (
+          activeConfig.provider === 'dashscope' &&
+          activeConfig.hasImage &&
+          attempt === 0 &&
+          isModelNotFoundError(resp.status, errMsg)
+        ) {
+          const fallbackModel = activeConfig.model === 'qwen3-vl-plus' ? 'qwen3.5-flash' : 'qwen3-vl-plus';
+          activeConfig = { ...activeConfig, model: fallbackModel };
+          body = buildHy4RequestBody(payload, false, activeConfig);
+          continue;
+        }
         if ((resp.status === 429 || resp.status >= 500) && attempt === 0) {
           await new Promise((r) => setTimeout(r, 450));
           continue;
@@ -358,35 +381,48 @@ export async function callHy4FlashChatStream(
   payload: ChatRequestPayload,
   onEvent: (ev: StreamChatEvent) => void,
 ): Promise<void> {
-  const config = resolveEffectiveLlmConfig(payload);
-  if (!config) {
+  const initialConfig = resolveEffectiveLlmConfig(payload);
+  if (!initialConfig) {
     onEvent({ type: 'done', ok: false, error: 'NO_API_KEY' });
     return;
   }
 
-  const label = config.provider === 'dashscope' ? '千问对话' : 'Hy4 flash';
-  const body = buildHy4RequestBody(payload, true, config);
+  let activeConfig: ResolvedLlmConfig = initialConfig;
+  const label = activeConfig.provider === 'dashscope' ? '千问对话' : 'Hy4 flash';
+  let body = buildHy4RequestBody(payload, true, activeConfig);
 
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 30000);
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 30000);
 
-  try {
-    const resp = await fetch(`${config.baseUrl}/chat/completions`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${config.apiKey}`,
-      },
-      body: JSON.stringify(body),
-      signal: controller.signal,
-    });
+    try {
+      const resp = await fetch(`${activeConfig.baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${activeConfig.apiKey}`,
+        },
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      });
 
-    if (!resp.ok || !resp.body) {
-      const data = (await resp.json().catch(() => null)) as Record<string, any> | null;
-      const errMsg = data?.error?.message || data?.message || `HTTP ${resp.status}`;
-      onEvent({ type: 'done', ok: false, error: `${label} 流式调用失败: ${errMsg}` });
-      return;
-    }
+      if (!resp.ok || !resp.body) {
+        const data = (await resp.json().catch(() => null)) as Record<string, any> | null;
+        const errMsg = data?.error?.message || data?.message || `HTTP ${resp.status}`;
+        if (
+          activeConfig.provider === 'dashscope' &&
+          activeConfig.hasImage &&
+          attempt === 0 &&
+          isModelNotFoundError(resp.status, errMsg)
+        ) {
+          const fallbackModel = activeConfig.model === 'qwen3-vl-plus' ? 'qwen3.5-flash' : 'qwen3-vl-plus';
+          activeConfig = { ...activeConfig, model: fallbackModel };
+          body = buildHy4RequestBody(payload, true, activeConfig);
+          continue;
+        }
+        onEvent({ type: 'done', ok: false, error: `${label} 流式调用失败: ${errMsg}` });
+        return;
+      }
 
     const reader = resp.body.getReader();
     const decoder = new TextDecoder('utf-8');
@@ -466,11 +502,14 @@ export async function callHy4FlashChatStream(
         ...(assembledTools.length > 0 ? { tool_calls: assembledTools } : {}),
       },
     });
-  } catch (err) {
-    const reason = err instanceof Error ? err.message : String(err);
-    onEvent({ type: 'done', ok: false, error: `${label} 流式请求异常: ${reason}` });
-  } finally {
-    clearTimeout(timeout);
+    return;
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      onEvent({ type: 'done', ok: false, error: `${label} 流式请求异常: ${reason}` });
+      return;
+    } finally {
+      clearTimeout(timeout);
+    }
   }
 }
 

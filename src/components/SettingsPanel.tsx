@@ -266,7 +266,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             支持单 Key 通吃：不填混元 Key 时，只要下方填了阿里百炼 / 千问 AI 平台 Key（支持{' '}
             <span className="mono">sk-ws-...</span> 自动直连{' '}
             <span className="mono">cn-beijing.maas.qianwenaiapi.com</span>），也会自动用{' '}
-            <span className="mono">qwen-plus</span> / <span className="mono">qwen-vl-plus</span>{' '}
+            <span className="mono">qwen-plus</span> / <span className="mono">qwen3-vl-plus</span>{' '}
             完成对话 + 看画面 + 语音。
           </div>
         </div>

@@ -57,6 +57,9 @@ export function useLiveScreenWatch({
   const combatQuietRef = useRef(false);
   const lastRedReflexAtRef = useRef(0);
   const lastLowHpReflexAtRef = useRef(0);
+  const consecutiveCombatProbesRef = useRef(0);
+  const prevEdgeMotionRef = useRef(0);
+  const lastSettlementCaptureAtRef = useRef(0);
 
   const captureScreenReactRef = useRef<(mode?: 'manual' | 'auto') => Promise<void>>(async () => {});
   const toggleLiveWatchRef = useRef<() => void>(() => {});
@@ -177,6 +180,8 @@ export function useLiveScreenWatch({
       setCombatQuietActive(false);
       combatQuietRef.current = false;
       inCombatUntilRef.current = 0;
+      consecutiveCombatProbesRef.current = 0;
+      prevEdgeMotionRef.current = 0;
       lastWatchLumaRef.current = null;
       lastEdgeLumaRef.current = null;
       showToast('实时伴看已关闭');
@@ -198,6 +203,8 @@ export function useLiveScreenWatch({
     const intervalSec = Math.max(6, Math.min(60, settings.liveWatchIntervalSec || 12));
     lastWatchLumaRef.current = null;
     lastEdgeLumaRef.current = null;
+    consecutiveCombatProbesRef.current = 0;
+    prevEdgeMotionRef.current = 0;
     liveWatchEnabledRef.current = true;
     setLiveWatchEnabled(true);
     showToast(
@@ -234,7 +241,7 @@ export function useLiveScreenWatch({
     return () => window.clearInterval(timer);
   }, [liveWatchEnabled, settings.liveWatchIntervalSec]);
 
-  // High-frequency 2.5s zero-flicker edge ROI probe for <150ms red-loot reflex & combat quiet protection
+  // High-frequency 2.5s zero-flicker edge ROI probe for <150ms red-loot reflex, combat quiet & settlement fast-path
   useEffect(() => {
     if (!liveWatchEnabled || !inElectron || settings.enableEdgeFastTrigger === false) {
       if (combatQuietRef.current) {
@@ -262,15 +269,28 @@ export function useLiveScreenWatch({
         const now = Date.now();
         if (!sig) return;
 
+        const prevMotion = prevEdgeMotionRef.current;
+        prevEdgeMotionRef.current = sig.motionScore;
+
         if (sig.event === 'high_action_combat' && settings.enableCombatQuietMode !== false) {
-          inCombatUntilRef.current = now + 8000;
-          if (!combatQuietRef.current) {
-            combatQuietRef.current = true;
-            setCombatQuietActive(true);
+          consecutiveCombatProbesRef.current += 1;
+          if (
+            consecutiveCombatProbesRef.current >= 2 ||
+            (sig.motionScore >= 52 && sig.darkUiRatio < 0.45)
+          ) {
+            inCombatUntilRef.current = now + 6000;
+            if (!combatQuietRef.current) {
+              combatQuietRef.current = true;
+              setCombatQuietActive(true);
+            }
           }
-        } else if (combatQuietRef.current && now >= inCombatUntilRef.current) {
-          combatQuietRef.current = false;
-          setCombatQuietActive(false);
+        } else {
+          consecutiveCombatProbesRef.current = 0;
+          if (combatQuietRef.current && (sig.motionScore <= 14 || now >= inCombatUntilRef.current)) {
+            inCombatUntilRef.current = 0;
+            combatQuietRef.current = false;
+            setCombatQuietActive(false);
+          }
         }
 
         if (sig.event === 'red_loot_flash' && now - lastRedReflexAtRef.current >= 35000) {
@@ -300,6 +320,27 @@ export function useLiveScreenWatch({
         } else if (sig.event === 'low_hp_danger' && now - lastLowHpReflexAtRef.current >= 25000) {
           lastLowHpReflexAtRef.current = now;
           onFastReflexRef.current?.('low_hp_danger');
+        } else {
+          const settledOnDarkScreen =
+            prevMotion >= 26 &&
+            sig.motionScore <= 8 &&
+            sig.darkUiRatio >= 0.45 &&
+            !sig.isInventoryOpen;
+          if (
+            settledOnDarkScreen &&
+            hasAnyLlmKey &&
+            !isSendingRef.current &&
+            !isCapturingRef.current &&
+            now - lastSettlementCaptureAtRef.current >= 20000
+          ) {
+            lastSettlementCaptureAtRef.current = now;
+            inCombatUntilRef.current = 0;
+            if (combatQuietRef.current) {
+              combatQuietRef.current = false;
+              setCombatQuietActive(false);
+            }
+            void captureScreenReactRef.current('auto');
+          }
         }
       } finally {
         probing = false;

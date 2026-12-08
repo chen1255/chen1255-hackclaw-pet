@@ -486,7 +486,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
               : hasEnvLlmKey
                 ? `${settings.llmModel}（实时已就绪）`
                 : settings.dashscopeApiKey || hasEnvDashscopeKey
-                  ? '千问单 Key（qwen-plus / qwen-vl-plus）'
+                  ? '千问单 Key（qwen-plus / qwen3-vl-plus）'
                   : '离线演示（设置填任意 Key 启用对话与看图）'}
           </span>
           <span>
