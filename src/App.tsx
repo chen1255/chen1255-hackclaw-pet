@@ -45,7 +45,11 @@ import {
   STORAGE_KEYS,
   getTodayDateStr,
 } from './services/defaults';
-import { reflectLongTermMemory, sendHackclawMessage } from './services/orchestrator';
+import {
+  inferEmotionFromPartialText,
+  reflectLongTermMemory,
+  sendHackclawMessage,
+} from './services/orchestrator';
 import { extractNextStreamableSentence, voiceEngine } from './services/voiceEngine';
 import { PetShell } from './components/PetShell';
 import type { DrawerTab } from './components/CompanionDrawer';
@@ -924,6 +928,8 @@ export const App: React.FC = () => {
         hasEnvDashscopeKey: envKeyStatus.hasEnvDashscopeKey,
       });
       let streamConsumedLen = 0;
+      let streamedEmotion: EmotionId | undefined;
+      let streamedAction: ActionId | undefined;
 
       try {
         const reply = await sendHackclawMessage({
@@ -949,14 +955,26 @@ export const App: React.FC = () => {
             matchArchive,
             onCreateCraftTimer: handleAddCraftTimer,
           },
-          onPartialText: (partial) => {
-            setStreamingText(partial);
-            setBubbleText(partial);
-            while (true) {
-              const next = extractNextStreamableSentence(partial, streamConsumedLen);
-              if (!next) break;
-              streamConsumedLen = next.nextConsumed;
-              streamSpeaker.pushChunk(next.sentence);
+          onPartialText: (partial, meta) => {
+            if (meta?.emotion && meta.emotion !== streamedEmotion) {
+              streamedEmotion = meta.emotion;
+              setActiveEmotion(meta.emotion);
+            }
+            if (meta?.actionId && meta.actionId !== streamedAction) {
+              streamedAction = meta.actionId;
+              setActiveAction(meta.actionId);
+            }
+            if (partial) {
+              setStreamingText(partial);
+              setBubbleText(partial);
+              while (true) {
+                const next = extractNextStreamableSentence(partial, streamConsumedLen);
+                if (!next) break;
+                streamConsumedLen = next.nextConsumed;
+                const chunkEmotion =
+                  streamedEmotion ?? inferEmotionFromPartialText(next.sentence, activeEmotion);
+                streamSpeaker.pushChunk(next.sentence, chunkEmotion, undefined);
+              }
             }
           },
         });

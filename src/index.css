@@ -1720,24 +1720,39 @@ body.electron-transparent .companion-drawer {
   }
 }
 
+.hc-sprite-stack {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
 .hc-photo-sprite {
   width: 100%;
   height: 100%;
   object-fit: contain;
   pointer-events: none;
   transition: transform 0.14s ease-out, filter 0.25s ease;
-  animation: hc-sprite-pop 0.24s cubic-bezier(0.22, 1.25, 0.36, 1);
   will-change: transform;
 }
 
-@keyframes hc-sprite-pop {
+.hc-photo-sprite-ghost {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  animation: hc-sprite-fadeout 0.19s ease-out forwards;
+}
+
+@keyframes hc-sprite-fadeout {
   0% {
-    opacity: 0.45;
-    scale: 0.9;
+    opacity: 0.78;
+    transform: scale(1);
   }
   100% {
-    opacity: 1;
-    scale: 1;
+    opacity: 0;
+    transform: scale(0.975);
   }
 }
 

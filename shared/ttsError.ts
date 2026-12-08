@@ -16,3 +16,14 @@ export function isQuotaExhaustedTtsError(errorText?: string | null): boolean {
     errorText,
   );
 }
+
+export function shouldUseQwenWsTts(model: string): boolean {
+  const m = model.trim().toLowerCase();
+  if (m.startsWith('qwen3-tts')) return false;
+  return (
+    m.startsWith('qwen-audio-') ||
+    m.startsWith('cosyvoice') ||
+    m.includes('tts-plus') ||
+    m.includes('tts-realtime')
+  );
+}

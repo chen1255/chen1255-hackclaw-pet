@@ -216,6 +216,7 @@ export function useHandsFreeVoice({
       detectorRef.current = new AdaptiveVoiceDetector(
         sr,
         settingsRef.current.handsFreeSensitivity ?? 'normal',
+        settingsRef.current.handsFreeAllowBargeIn !== false,
       );
       enabledRef.current = true;
       setHandsFreeEnabled(true);
@@ -291,6 +292,10 @@ export function useHandsFreeVoice({
   useEffect(() => {
     detectorRef.current?.setSensitivity(settings.handsFreeSensitivity ?? 'normal');
   }, [settings.handsFreeSensitivity]);
+
+  useEffect(() => {
+    detectorRef.current?.setAllowBargeIn(settings.handsFreeAllowBargeIn !== false);
+  }, [settings.handsFreeAllowBargeIn]);
 
   useEffect(() => {
     toggleHandsFreeVoiceRef.current = handleToggleHandsFreeVoice;

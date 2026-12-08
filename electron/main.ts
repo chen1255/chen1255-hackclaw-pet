@@ -2,7 +2,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, screen, Tray } from 'electron';
 import { aggregateDailyPasswords, fetchCoolxiMarketPrices } from '../shared/dataAggregator';
-import { callHy4FlashChat, callHy4FlashChatStream, callQwenAsr, callQwenTts } from '../shared/aiClient';
+import {
+  callHy4FlashChat,
+  callHy4FlashChatStream,
+  callQwenAsr,
+  callQwenAudioWsTtsStream,
+  callQwenTts,
+} from '../shared/aiClient';
 import { checkDeltaForceProcess, disposeProcessMonitor } from './processMonitor';
 import { captureScreenFrame } from './screenCapture';
 import { LocalStorageManager } from './storage';
@@ -303,6 +309,15 @@ function registerIpcHandlers() {
 
   ipcMain.handle('ai:tts', async (_event, payload: TtsRequestPayload) => {
     return callQwenTts(payload);
+  });
+
+  ipcMain.handle('ai:tts-stream', async (event, streamId: string, payload: TtsRequestPayload) => {
+    await callQwenAudioWsTtsStream(payload, (chunk) => {
+      if (!event.sender.isDestroyed()) {
+        event.sender.send('ai:tts-stream-event', streamId, chunk);
+      }
+    });
+    return true;
   });
 
   ipcMain.handle('ai:asr', async (_event, payload: AsrRequestPayload) => {

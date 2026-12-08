@@ -16,11 +16,14 @@ import {
 import {
   diversifyActionId,
   extractPartialJsonText,
+  extractPartialStructuredReply,
+  inferEmotionFromPartialText,
   parseStructuredReply,
   runOfflinePersonaReply,
   sanitizeHistoryForLlm,
   type OrchestratorContext,
 } from '../src/services/orchestrator';
+import { ANIMATION_SEQUENCES } from '../src/data/animationManifest';
 import {
   extractNextStreamableSentence,
   splitIntoSpeakChunks,
@@ -1173,6 +1176,94 @@ describe('Structured Match Archive & Memory Reflection Helpers', () => {
     expect(capped.merged).toHaveLength(4);
   });
 });
+
+describe('Voice & 2D Avatar P0/P1 Optimizations', () => {
+  it('extracts emotion & action_id ahead of text cleanly and infers emotion from partial clauses', () => {
+    const earlyOnlyMeta = '{"emotion":"ecstatic","action_id":"takeoff","text":"哇靠';
+    expect(extractPartialStructuredReply(earlyOnlyMeta)).toEqual({
+      text: '哇靠',
+      emotion: 'ecstatic',
+      actionId: 'takeoff',
+    });
+
+    const plainText = '先喝口水稳住心态，下把再打！';
+    expect(extractPartialStructuredReply(plainText)).toEqual({ text: plainText });
+
+    expect(inferEmotionFromPartialText('哇靠！爆出非洲之心了！', 'energetic')).toBe('ecstatic');
+    expect(inferEmotionFromPartialText('连倒三把先喝口水深呼吸。', 'energetic')).toBe('worried');
+    expect(inferEmotionFromPartialText('被偷背身阵亡亏麻了。', 'energetic')).toBe('sad');
+    expect(inferEmotionFromPartialText('嘘小声点有老六！', 'energetic')).toBe('quiet');
+    expect(inferEmotionFromPartialText('别乱摸发型会乱！', 'energetic')).toBe('annoyed');
+    expect(inferEmotionFromPartialText('太晚了哈欠好困呀', 'energetic')).toBe('sleepy');
+    expect(inferEmotionFromPartialText('嘿嘿恭喜撤离成功！', 'energetic')).toBe('happy');
+    expect(inferEmotionFromPartialText('普通战术汇报内容', 'smug')).toBe('smug');
+  });
+
+  it('enforces 420ms post-TTS echo-tail guard and respects allowBargeIn: false in AdaptiveVoiceDetector', () => {
+    const sampleRate = 16000;
+    const frameSamples = 480; // 30ms
+    const makeTone = (amp: number) => {
+      const buf = new Float32Array(frameSamples);
+      for (let i = 0; i < buf.length; i += 1) {
+        buf[i] = amp * Math.sin((2 * Math.PI * 320 * i) / sampleRate);
+      }
+      return buf;
+    };
+
+    // Case 1: allowBargeIn = false suppresses barge_in while assistant is speaking
+    const noBargeDetector = new AdaptiveVoiceDetector(sampleRate, 'normal', false);
+    const loudSpeech = makeTone(0.16);
+    const whileSpeakingEvents: string[] = [];
+    for (let i = 0; i < 15; i += 1) {
+      for (const ev of noBargeDetector.push(loudSpeech, true)) {
+        whileSpeakingEvents.push(ev.type);
+      }
+    }
+    expect(whileSpeakingEvents).toEqual([]);
+
+    // Transitioning assistant speaking true -> false triggers 14-frame (420ms) post-speech guard
+    const duringGuardEvents: string[] = [];
+    for (let i = 0; i < 14; i += 1) {
+      for (const ev of noBargeDetector.push(loudSpeech, false)) {
+        duringGuardEvents.push(ev.type);
+      }
+    }
+    expect(duringGuardEvents).toEqual([]);
+
+    // After the 14-frame echo guard finishes, normal speech wakes within onset frames (6 frames)
+    const afterGuardEvents: string[] = [];
+    for (let i = 0; i < 7; i += 1) {
+      for (const ev of noBargeDetector.push(loudSpeech, false)) {
+        afterGuardEvents.push(ev.type);
+      }
+    }
+    expect(afterGuardEvents).toContain('speech_start');
+  });
+
+  it('builds valid PCM WebSocket payloads without bit_rate and keeps battle 4-frame clips complete', () => {
+    const pcmPayload = buildQwenWsRunTaskPayload({
+      taskId: 'tid-pcm',
+      model: 'qwen-audio-3.1-tts-flash',
+      voice: 'longanhuan_v3.1',
+      emotion: 'excited',
+      format: 'pcm',
+    });
+    expect(pcmPayload.payload.parameters.format).toBe('pcm');
+    expect(pcmPayload.payload.parameters.sample_rate).toBe(24000);
+    expect(pcmPayload.payload.parameters.bit_rate).toBeUndefined();
+
+    for (const clipId of ['cheer_coins', 'hold_head', 'pass_water'] as const) {
+      const clip = ANIMATION_SEQUENCES[clipId];
+      expect(clip).toBeDefined();
+      expect(clip.steps).toHaveLength(4);
+      for (const step of clip.steps) {
+        expect(step.src).toMatch(/^\.\/sprites\/anim\/.+\.webp$/);
+        expect(step.durationMs).toBeGreaterThan(0);
+      }
+    }
+  });
+});
+
 
 
 

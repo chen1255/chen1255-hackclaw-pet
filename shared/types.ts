@@ -287,6 +287,7 @@ export interface UserSettings {
   handsFreeVoiceEnabled: boolean;
   handsFreeRequireWakeWord: boolean;
   handsFreeSensitivity: VadSensitivity;
+  handsFreeAllowBargeIn: boolean;
 }
 
 export type OutfitId = UserSettings['outfit'];
@@ -372,6 +373,10 @@ export type StreamChatEvent =
       };
       error?: string;
     };
+
+export type StreamTtsEvent =
+  | { type: 'chunk'; pcmBase64: string; sampleRate: number }
+  | { type: 'done'; ok: boolean; reusedSocket?: boolean; error?: string };
 
 export interface ChatRequestPayload {
   messages: Array<{

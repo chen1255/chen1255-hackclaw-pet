@@ -5,6 +5,7 @@ import {
   callHy4FlashChat,
   callHy4FlashChatStream,
   callQwenAsr,
+  callQwenAudioWsTtsStream,
   callQwenTts,
 } from '../shared/aiClient';
 
@@ -95,6 +96,30 @@ export function hackclawDevApiPlugin(): Plugin {
               console.error('[hackclaw-api] /api/tts failed:', result.error);
             }
             return sendJson(res, 200, result);
+          }
+
+          if (req.url === '/api/tts-stream' && req.method === 'POST') {
+            const body = await readJsonBody(req);
+            res.statusCode = 200;
+            res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+            res.setHeader('Cache-Control', 'no-cache, no-transform');
+            res.setHeader('Connection', 'keep-alive');
+            res.setHeader('X-Accel-Buffering', 'no');
+            res.flushHeaders();
+
+            await callQwenAudioWsTtsStream(body, (ev) => {
+              if (ev.type === 'done' && !ev.ok) {
+                console.error('[hackclaw-api] /api/tts-stream failed:', ev.error);
+              }
+              if (!res.writableEnded) {
+                res.write(`data: ${JSON.stringify(ev)}\n\n`);
+              }
+            });
+
+            if (!res.writableEnded) {
+              res.end();
+            }
+            return;
           }
 
           if (req.url === '/api/asr' && req.method === 'POST') {

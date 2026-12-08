@@ -28,6 +28,7 @@ const PRE_ROLL_FRAMES = 10; // 300ms
 const ONSET_FRAMES = 6; // 180ms (rejects <100ms keyboard clicks)
 const BARGE_IN_FRAMES = 8; // 240ms
 const HANGOVER_FRAMES = 26; // 780ms
+const POST_SPEECH_GUARD_FRAMES = 14; // 420ms echo tail guard after TTS finishes
 const MIN_UTTERANCE_MS = 420;
 const MAX_UTTERANCE_MS = 12000;
 
@@ -35,6 +36,7 @@ export class AdaptiveVoiceDetector {
   private readonly sampleRate: number;
   private readonly frameSamples: number;
   private sensitivity: VadSensitivity;
+  private allowBargeIn: boolean;
 
   private pending = new Float32Array(0);
   private noiseFloor = 0.008;
@@ -46,15 +48,22 @@ export class AdaptiveVoiceDetector {
   private speechStreak = 0;
   private bargeInStreak = 0;
   private silenceStreak = 0;
+  private postSpeechGuardFrames = 0;
+  private wasAssistantSpeaking = false;
 
-  constructor(sampleRate = 16000, sensitivity: VadSensitivity = 'normal') {
+  constructor(sampleRate = 16000, sensitivity: VadSensitivity = 'normal', allowBargeIn = true) {
     this.sampleRate = Math.max(8000, Math.round(sampleRate));
     this.frameSamples = Math.round((this.sampleRate * FRAME_MS) / 1000);
     this.sensitivity = sensitivity;
+    this.allowBargeIn = allowBargeIn;
   }
 
   setSensitivity(s: VadSensitivity) {
     this.sensitivity = s;
+  }
+
+  setAllowBargeIn(enabled: boolean) {
+    this.allowBargeIn = enabled;
   }
 
   reset() {
@@ -67,6 +76,8 @@ export class AdaptiveVoiceDetector {
     this.speechStreak = 0;
     this.bargeInStreak = 0;
     this.silenceStreak = 0;
+    this.postSpeechGuardFrames = 0;
+    this.wasAssistantSpeaking = false;
   }
 
   push(pcm: Float32Array, isAssistantSpeaking: boolean): VadEvent[] {
@@ -110,6 +121,15 @@ export class AdaptiveVoiceDetector {
   }
 
   private processFrame(frame: Float32Array, isAssistantSpeaking: boolean, events: VadEvent[]) {
+    if (this.wasAssistantSpeaking && !isAssistantSpeaking) {
+      this.postSpeechGuardFrames = POST_SPEECH_GUARD_FRAMES;
+      this.speechStreak = 0;
+      this.bargeInStreak = 0;
+      this.candidateFrames = [];
+      this.preRoll = [];
+    }
+    this.wasAssistantSpeaking = isAssistantSpeaking;
+
     const profile = SENSITIVITY_PROFILES[this.sensitivity];
     const { rms, zcr } = this.computeFrameStats(frame);
     const zcrValid = zcr >= 0.012 && zcr <= 0.36;
@@ -121,6 +141,12 @@ export class AdaptiveVoiceDetector {
       }
 
       if (isAssistantSpeaking) {
+        if (!this.allowBargeIn) {
+          this.bargeInStreak = 0;
+          this.candidateFrames = [];
+          this.preRoll = [];
+          return;
+        }
         const isBargeFrame =
           rms >= Math.max(profile.bargeInMinRms, this.noiseFloor * 4.2) && zcrValid;
         if (isBargeFrame) {
@@ -142,6 +168,15 @@ export class AdaptiveVoiceDetector {
           this.candidateFrames = [];
           this.pushPreRoll(frame);
         }
+        return;
+      }
+
+      if (this.postSpeechGuardFrames > 0) {
+        this.postSpeechGuardFrames -= 1;
+        this.speechStreak = 0;
+        this.bargeInStreak = 0;
+        this.candidateFrames = [];
+        this.preRoll = [];
         return;
       }
 

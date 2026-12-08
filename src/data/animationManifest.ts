@@ -15,7 +15,10 @@ export type AnimationClipId =
   | 'wooden_fish'
   | 'dagger_trick'
   | 'bush_peek'
-  | 'safebox_stuff';
+  | 'safebox_stuff'
+  | 'cheer_coins'
+  | 'hold_head'
+  | 'pass_water';
 
 export interface AnimationFrameStep {
   src: string;
@@ -157,10 +160,49 @@ export const ANIMATION_SEQUENCES: Record<AnimationClipId, AnimationClipSpec> = {
     label: '递热茶回血打气',
     loop: true,
     steps: [
-      { src: './sprites/anim/idle_0.webp', durationMs: 260 },
-      { src: './sprites/ai_pass_water.png', durationMs: 620 },
-      { src: './sprites/ai_stretch.png', durationMs: 520 },
-      { src: './sprites/anim/idle_2.webp', durationMs: 380 },
+      { src: './sprites/anim/pass_water_0.webp', durationMs: 280 },
+      { src: './sprites/anim/pass_water_1.webp', durationMs: 320 },
+      { src: './sprites/anim/pass_water_2.webp', durationMs: 300 },
+      { src: './sprites/anim/pass_water_3.webp', durationMs: 320 },
+    ],
+  },
+
+  // 4-frame winning extraction gold coins & ingot celebration
+  cheer_coins: {
+    id: 'cheer_coins',
+    label: '肥肥撤离撒币欢呼',
+    loop: true,
+    steps: [
+      { src: './sprites/anim/cheer_coins_0.webp', durationMs: 210 },
+      { src: './sprites/anim/cheer_coins_1.webp', durationMs: 180 },
+      { src: './sprites/anim/cheer_coins_2.webp', durationMs: 210 },
+      { src: './sprites/anim/cheer_coins_3.webp', durationMs: 260 },
+    ],
+  },
+
+  // 4-frame KIA sulk & cheer-back-up sequence
+  hold_head: {
+    id: 'hold_head',
+    label: '阵亡抱头抓狂回血',
+    loop: true,
+    steps: [
+      { src: './sprites/anim/hold_head_0.webp', durationMs: 260 },
+      { src: './sprites/anim/hold_head_1.webp', durationMs: 320 },
+      { src: './sprites/anim/hold_head_2.webp', durationMs: 340 },
+      { src: './sprites/anim/hold_head_3.webp', durationMs: 380 },
+    ],
+  },
+
+  // 4-frame warm tea caring sequence
+  pass_water: {
+    id: 'pass_water',
+    label: '递热茶安慰打气',
+    loop: true,
+    steps: [
+      { src: './sprites/anim/pass_water_0.webp', durationMs: 280 },
+      { src: './sprites/anim/pass_water_1.webp', durationMs: 320 },
+      { src: './sprites/anim/pass_water_2.webp', durationMs: 300 },
+      { src: './sprites/anim/pass_water_3.webp', durationMs: 320 },
     ],
   },
 

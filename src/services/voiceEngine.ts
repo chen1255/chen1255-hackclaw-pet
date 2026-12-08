@@ -1,10 +1,23 @@
-import type { EmotionId, SceneId, UserSettings } from '@shared/types';
-import { isNonRetryableTtsError } from '@shared/ttsError';
+import type { EmotionId, SceneId, StreamTtsEvent, UserSettings } from '@shared/types';
+import { isNonRetryableTtsError, shouldUseQwenWsTts } from '@shared/ttsError';
 import { DELTA_FORCE_ASR_HOTWORDS } from '../data/gameKnowledge';
 import { SCENE_MATRIX, pickSceneLine } from '../data/scenes';
 import { runtimeBridge } from './bridge';
 
 type LipSyncCallback = (amplitude: number, isSpeaking: boolean) => void;
+
+function pcm16Base64ToFloat32(base64: string): Float32Array {
+  const binary = atob(base64);
+  const sampleCount = Math.floor(binary.length / 2);
+  const out = new Float32Array(sampleCount);
+  for (let i = 0; i < sampleCount; i += 1) {
+    const lo = binary.charCodeAt(i * 2);
+    const hi = binary.charCodeAt(i * 2 + 1);
+    const signed = ((hi << 8) | lo) << 16 >> 16;
+    out[i] = signed / 32768;
+  }
+  return out;
+}
 
 /**
  * Clean markdown formatting, repeated exclamation marks, and stiff em-dashes/ellipses
@@ -103,6 +116,8 @@ class VoiceEngine {
   private audioCtx: AudioContext | null = null;
   private currentSource: AudioBufferSourceNode | null = null;
   private currentAudioEl: HTMLAudioElement | null = null;
+  private scheduledPcmSources = new Set<AudioBufferSourceNode>();
+  private activePlaybackDepth = 0;
   private rafId: number | null = null;
   private simTimer: number | null = null;
   private lipSyncListeners = new Set<LipSyncCallback>();
@@ -140,7 +155,13 @@ class VoiceEngine {
   }
 
   isCurrentlySpeaking(): boolean {
-    return Boolean(this.currentLipSync.isSpeaking || this.currentSource || this.currentAudioEl);
+    return Boolean(
+      this.currentLipSync.isSpeaking ||
+        this.currentSource ||
+        this.currentAudioEl ||
+        this.scheduledPcmSources.size > 0 ||
+        this.activePlaybackDepth > 0,
+    );
   }
 
   /**
@@ -406,6 +427,7 @@ class VoiceEngine {
 
   stopSpeaking() {
     this.speakGeneration += 1;
+    this.activePlaybackDepth = 0;
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
@@ -414,6 +436,16 @@ class VoiceEngine {
       window.clearInterval(this.simTimer);
       this.simTimer = null;
     }
+    for (const src of this.scheduledPcmSources) {
+      try {
+        src.onended = null;
+        src.stop();
+        src.disconnect();
+      } catch {
+        // ignore
+      }
+    }
+    this.scheduledPcmSources.clear();
     if (this.currentSource) {
       try {
         this.currentSource.stop();
@@ -583,9 +615,143 @@ class VoiceEngine {
     return { warmed, skipped, failed, lastError };
   }
 
+  private async decodeAudioDataUrl(dataUrl: string): Promise<AudioBuffer | null> {
+    try {
+      const ctx = this.getOrResumeAudioCtx();
+      if (!ctx) return null;
+      const response = await fetch(dataUrl);
+      const arrayBuffer = await response.arrayBuffer();
+      return await ctx.decodeAudioData(arrayBuffer);
+    } catch {
+      return null;
+    }
+  }
+
+  private buildTtsSettingsPayload(settings: UserSettings) {
+    return {
+      dashscopeApiKey: settings.dashscopeApiKey,
+      dashscopeRegion: settings.dashscopeRegion,
+      dashscopeCustomUrl: settings.dashscopeCustomUrl,
+      ttsWsUrl: settings.ttsWsUrl,
+      ttsModel: settings.ttsModel,
+      ttsVoiceId: settings.ttsVoiceId,
+      ttsEnableEmotionInstruction: settings.ttsEnableEmotionInstruction,
+      ttsSpeechRate: settings.ttsSpeechRate ?? 1.0,
+      ttsPitch: settings.ttsPitch ?? 1.0,
+      ttsStylePreset: settings.ttsStylePreset ?? 'natural',
+    };
+  }
+
+  private createPcmStreamPlaybackSession(volume: number, generation: number) {
+    const ctx = this.getOrResumeAudioCtx();
+    if (!ctx) return null;
+
+    const gainNode = ctx.createGain();
+    gainNode.gain.value = Math.max(0, Math.min(1, volume));
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 256;
+    analyser.connect(gainNode);
+    gainNode.connect(ctx.destination);
+
+    let nextStartTime = 0;
+    let smoothedAmp = 0;
+    let rafActive = false;
+    let closed = false;
+    const drainWaiters: Array<() => void> = [];
+    const timeData = new Uint8Array(analyser.fftSize);
+
+    const resolveWaitersIfDrained = () => {
+      if (this.scheduledPcmSources.size === 0 || generation !== this.speakGeneration) {
+        if (this.rafId !== null && generation === this.speakGeneration) {
+          cancelAnimationFrame(this.rafId);
+          this.rafId = null;
+        }
+        rafActive = false;
+        if (generation === this.speakGeneration && this.scheduledPcmSources.size === 0) {
+          this.emitLipSync(0, false);
+        }
+        while (drainWaiters.length > 0) {
+          drainWaiters.shift()?.();
+        }
+      }
+    };
+
+    const startLipSyncLoop = () => {
+      if (rafActive || generation !== this.speakGeneration) return;
+      rafActive = true;
+      const tick = () => {
+        if (generation !== this.speakGeneration || this.scheduledPcmSources.size === 0) {
+          resolveWaitersIfDrained();
+          return;
+        }
+        analyser.getByteTimeDomainData(timeData);
+        let sumSq = 0;
+        for (let i = 0; i < timeData.length; i += 1) {
+          const norm = (timeData[i] - 128) / 128;
+          sumSq += norm * norm;
+        }
+        const rms = Math.sqrt(sumSq / timeData.length);
+        const rawAmp = Math.min(1, rms * 4.2);
+        smoothedAmp = smoothedAmp * 0.42 + rawAmp * 0.58;
+        this.emitLipSync(smoothedAmp, true);
+        this.rafId = requestAnimationFrame(tick);
+      };
+      this.rafId = requestAnimationFrame(tick);
+    };
+
+    const schedulePcm = (samples: Float32Array, sampleRate = 24000, minGapSec = 0) => {
+      if (closed || generation !== this.speakGeneration || samples.length === 0) return;
+      if (ctx.state === 'suspended') {
+        void ctx.resume();
+      }
+      const buffer = ctx.createBuffer(1, samples.length, sampleRate);
+      buffer.getChannelData(0).set(samples);
+
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+      source.connect(analyser);
+
+      const startAt = Math.max(ctx.currentTime + 0.02, nextStartTime + minGapSec);
+      nextStartTime = startAt + buffer.duration;
+
+      this.scheduledPcmSources.add(source);
+      source.onended = () => {
+        this.scheduledPcmSources.delete(source);
+        try {
+          source.disconnect();
+        } catch {
+          // ignore
+        }
+        resolveWaitersIfDrained();
+      };
+      source.start(startAt);
+      startLipSyncLoop();
+    };
+
+    const waitForDrain = async () => {
+      if (generation !== this.speakGeneration || this.scheduledPcmSources.size === 0) return;
+      await new Promise<void>((resolve) => {
+        drainWaiters.push(resolve);
+      });
+    };
+
+    const dispose = () => {
+      closed = true;
+      resolveWaitersIfDrained();
+      try {
+        analyser.disconnect();
+        gainNode.disconnect();
+      } catch {
+        // ignore
+      }
+    };
+
+    return { schedulePcm, waitForDrain, dispose };
+  }
+
   /**
-   * Create a turn-scoped streaming speaker that starts synthesizing sentence #1 while SSE
-   * continues generating the remainder of the JSON reply, cutting voice latency ~50%.
+   * Create a turn-scoped streaming speaker that starts synthesizing & playing sentence #1
+   * over WebSocket 24kHz PCM while LLM tokens are still streaming in.
    */
   createStreamSpeaker(params: {
     emotion?: EmotionId;
@@ -599,15 +765,25 @@ class VoiceEngine {
     const hasQwenKey = Boolean(settings.dashscopeApiKey.trim() || hasEnvDashscopeKey);
     const circuit = this.getQwenCircuitStatus(settings);
     const canStreamQwen = !muted && hasQwenKey && !circuit.broken;
+    const useWsPcm = canStreamQwen && shouldUseQwenWsTts(settings.ttsModel);
 
     let started = false;
     let cancelled = false;
     let failedStream = false;
+    let releasedDepth = false;
     let sessionGen = -1;
     let chunkCount = 0;
     let playbackChain: Promise<void> = Promise.resolve();
+    let pcmSession: ReturnType<VoiceEngine['createPcmStreamPlaybackSession']> = null;
     let trippedCircuit = false;
     let circuitError: string | undefined;
+
+    const releaseDepth = () => {
+      if (!releasedDepth && started) {
+        releasedDepth = true;
+        this.activePlaybackDepth = Math.max(0, this.activePlaybackDepth - 1);
+      }
+    };
 
     const pushChunk = (
       chunkText: string,
@@ -622,25 +798,115 @@ class VoiceEngine {
         this.stopSpeaking();
         sessionGen = this.speakGeneration;
         started = true;
+        releasedDepth = false;
+        this.activePlaybackDepth += 1;
+        if (useWsPcm) {
+          pcmSession = this.createPcmStreamPlaybackSession(settings.ttsVolume, sessionGen);
+        }
       }
 
       const currentIdx = chunkCount;
       chunkCount += 1;
 
-      const fetchPromise = this.fetchOrCacheChunk(
+      if (useWsPcm && pcmSession) {
+        const activePcmSession = pcmSession;
+        const bufferedPcm: Array<{ samples: Float32Array; sampleRate: number }> = [];
+        let turnToPlay = currentIdx === 0;
+        let firstSentenceGapApplied = currentIdx === 0;
+        let gotAnyPcm = false;
+        let streamDone = false;
+        let doneRes: { ok: boolean; error?: string } = { ok: false };
+        const waiters: Array<() => void> = [];
+
+        const notifyDone = () => {
+          streamDone = true;
+          while (waiters.length > 0) waiters.shift()?.();
+        };
+
+        void runtimeBridge
+          .synthesizeQwenTtsStream(
+            {
+              text: clean,
+              emotion: overrideEmotion ?? emotion,
+              voiceStyle: overrideVoiceStyle ?? voiceStyle,
+              settings: this.buildTtsSettingsPayload(settings),
+            },
+            (ev: StreamTtsEvent) => {
+              if (cancelled || failedStream || sessionGen !== this.speakGeneration) return;
+              if (ev.type === 'chunk') {
+                const samples = pcm16Base64ToFloat32(ev.pcmBase64);
+                if (samples.length === 0) return;
+                gotAnyPcm = true;
+                if (turnToPlay) {
+                  const gap = firstSentenceGapApplied ? 0 : 0.04;
+                  firstSentenceGapApplied = true;
+                  activePcmSession.schedulePcm(samples, ev.sampleRate || 24000, gap);
+                } else {
+                  bufferedPcm.push({ samples, sampleRate: ev.sampleRate || 24000 });
+                }
+              } else if (ev.type === 'done') {
+                doneRes = { ok: ev.ok || gotAnyPcm, error: ev.error };
+                if (!doneRes.ok && ev.error && isNonRetryableTtsError(ev.error)) {
+                  const sig = this.getQwenKeySig(settings);
+                  const wasOpen = this.qwenCircuitBrokenSig === sig;
+                  this.qwenCircuitBrokenSig = sig;
+                  this.qwenCircuitReason = ev.error;
+                  if (!wasOpen) trippedCircuit = true;
+                  circuitError = ev.error;
+                }
+                notifyDone();
+              }
+            },
+          )
+          .catch((err) => {
+            doneRes = { ok: gotAnyPcm, error: String(err) };
+            notifyDone();
+          });
+
+        playbackChain = playbackChain.then(async () => {
+          if (cancelled || failedStream || sessionGen !== this.speakGeneration) return;
+          turnToPlay = true;
+          if (bufferedPcm.length > 0) {
+            for (const item of bufferedPcm.splice(0, bufferedPcm.length)) {
+              const gap = firstSentenceGapApplied ? 0 : 0.04;
+              firstSentenceGapApplied = true;
+              activePcmSession.schedulePcm(item.samples, item.sampleRate, gap);
+            }
+          }
+          if (!streamDone) {
+            await new Promise<void>((resolve) => waiters.push(resolve));
+          }
+          if (cancelled || sessionGen !== this.speakGeneration) return;
+          if (!doneRes.ok && !gotAnyPcm && currentIdx === 0) {
+            failedStream = true;
+          }
+        });
+        return;
+      }
+
+      // HTTP TTS / non-WS models: fetch + pre-decode audio buffer concurrently
+      const fetchAndDecodePromise = this.fetchOrCacheChunk(
         clean,
         overrideEmotion ?? emotion,
         overrideVoiceStyle ?? voiceStyle,
         false,
         settings,
-      );
+      ).then(async (res) => {
+        if (!res.ok || !res.audioDataUrl) return { res, decoded: null as AudioBuffer | null };
+        const decoded = await this.decodeAudioDataUrl(res.audioDataUrl);
+        return { res, decoded };
+      });
 
       playbackChain = playbackChain.then(async () => {
         if (cancelled || failedStream || sessionGen !== this.speakGeneration) return;
-        const res = await fetchPromise;
+        const { res, decoded } = await fetchAndDecodePromise;
         if (cancelled || sessionGen !== this.speakGeneration) return;
         if (res.ok && res.audioDataUrl) {
-          await this.playAudioDataUrlWithLipSync(res.audioDataUrl, settings.ttsVolume, sessionGen);
+          if (decoded) {
+            await this.playAudioBufferWithLipSync(decoded, settings.ttsVolume, sessionGen);
+          } else {
+            await this.playAudioDataUrlWithLipSync(res.audioDataUrl, settings.ttsVolume, sessionGen);
+          }
         } else {
           if (res.trippedCircuit) {
             trippedCircuit = true;
@@ -655,6 +921,9 @@ class VoiceEngine {
 
     const cancel = () => {
       cancelled = true;
+      releaseDepth();
+      pcmSession?.dispose();
+      pcmSession = null;
       if (started && sessionGen === this.speakGeneration) {
         this.stopSpeaking();
       }
@@ -671,45 +940,58 @@ class VoiceEngine {
       trippedCircuit?: boolean;
       circuitOpen?: boolean;
     }> => {
-      if (muted || cancelled) {
-        return { mode: 'muted' };
+      try {
+        if (muted || cancelled) {
+          return { mode: 'muted' };
+        }
+
+        if (!started || failedStream) {
+          releaseDepth();
+          pcmSession?.dispose();
+          pcmSession = null;
+          return this.speak({
+            text: finalFullText,
+            emotion: finalEmotion ?? emotion,
+            voiceStyle: finalVoiceStyle ?? voiceStyle,
+            cacheable: false,
+            settings,
+            isGameFullscreen,
+          });
+        }
+
+        const safeConsumed = Math.max(0, Math.min(consumedLength, finalFullText.length));
+        const tail = finalFullText.slice(safeConsumed).trim();
+        if (sanitizeTextForNaturalTts(tail).length >= 2) {
+          pushChunk(tail, finalEmotion, finalVoiceStyle);
+        }
+
+        await playbackChain;
+        if (pcmSession) {
+          await pcmSession.waitForDrain();
+          pcmSession.dispose();
+          pcmSession = null;
+        }
+
+        if (failedStream) {
+          releaseDepth();
+          return this.speak({
+            text: finalFullText,
+            emotion: finalEmotion ?? emotion,
+            voiceStyle: finalVoiceStyle ?? voiceStyle,
+            cacheable: false,
+            settings,
+            isGameFullscreen,
+          });
+        }
+
+        return {
+          mode: 'qwen_live',
+          trippedCircuit,
+          error: circuitError,
+        };
+      } finally {
+        releaseDepth();
       }
-
-      if (!started || failedStream) {
-        return this.speak({
-          text: finalFullText,
-          emotion: finalEmotion ?? emotion,
-          voiceStyle: finalVoiceStyle ?? voiceStyle,
-          cacheable: false,
-          settings,
-          isGameFullscreen,
-        });
-      }
-
-      const safeConsumed = Math.max(0, Math.min(consumedLength, finalFullText.length));
-      const tail = finalFullText.slice(safeConsumed).trim();
-      if (sanitizeTextForNaturalTts(tail).length >= 2) {
-        pushChunk(tail, finalEmotion, finalVoiceStyle);
-      }
-
-      await playbackChain;
-
-      if (failedStream) {
-        return this.speak({
-          text: finalFullText,
-          emotion: finalEmotion ?? emotion,
-          voiceStyle: finalVoiceStyle ?? voiceStyle,
-          cacheable: false,
-          settings,
-          isGameFullscreen,
-        });
-      }
-
-      return {
-        mode: 'qwen_live',
-        trippedCircuit,
-        error: circuitError,
-      };
     };
 
     return { pushChunk, cancel, finish };
@@ -719,7 +1001,7 @@ class VoiceEngine {
    * Play speech using Qwen TTS with:
    * - Local preset audio cache (0ms playback for cached scenes)
    * - Automatic quota/auth circuit-breaker falling back to free local Windows/browser neural voice
-   * - Sentence-chunked 1-ahead prefetch pipeline
+   * - Sentence-chunked 1-ahead fetch + AudioBuffer pre-decode pipeline
    * - Real-time Web Audio AnalyserNode lip-sync
    */
   async speak(params: {
@@ -753,41 +1035,69 @@ class VoiceEngine {
         this.makeCacheKey(cleanWhole, emotion, settings),
       );
       if (wholeHit) {
-        await this.playAudioDataUrlWithLipSync(wholeHit, settings.ttsVolume, myGen);
-        return { mode: 'qwen_cached' };
+        this.activePlaybackDepth += 1;
+        try {
+          await this.playAudioDataUrlWithLipSync(wholeHit, settings.ttsVolume, myGen);
+          return { mode: 'qwen_cached' };
+        } finally {
+          this.activePlaybackDepth = Math.max(0, this.activePlaybackDepth - 1);
+        }
       }
     }
 
     const chunks = cacheable ? [cleanWhole] : splitIntoSpeakChunks(cleanWhole);
     if (chunks.length === 0) return { mode: 'visual_only' };
 
-    // Kick off first chunk immediately; prefetch next chunk 1-ahead once first succeeds
+    // Kick off first chunk immediately; prefetch & pre-decode next chunk 1-ahead once first succeeds
     const firstRes = await this.fetchOrCacheChunk(chunks[0], emotion, voiceStyle, cacheable, settings);
     if (myGen !== this.speakGeneration) {
       return { mode: 'muted' };
     }
 
     if (firstRes.ok && firstRes.audioDataUrl) {
-      // Pipeline 1-ahead sequential prefetch so consecutive chunks reuse the warm WS pool slot
-      let currentAudioUrl: string | undefined = firstRes.audioDataUrl;
-      for (let i = 0; i < chunks.length; i += 1) {
-        if (myGen !== this.speakGeneration) break;
-        const nextPrefetch =
-          i + 1 < chunks.length
-            ? this.fetchOrCacheChunk(chunks[i + 1], emotion, voiceStyle, false, settings)
-            : null;
+      this.activePlaybackDepth += 1;
+      try {
+        let currentAudioUrl: string | undefined = firstRes.audioDataUrl;
+        let currentDecodedPromise: Promise<AudioBuffer | null> | null = this.decodeAudioDataUrl(
+          firstRes.audioDataUrl,
+        );
 
-        if (currentAudioUrl) {
-          await this.playAudioDataUrlWithLipSync(currentAudioUrl, settings.ttsVolume, myGen);
+        for (let i = 0; i < chunks.length; i += 1) {
+          if (myGen !== this.speakGeneration) break;
+          const nextPrefetch =
+            i + 1 < chunks.length
+              ? this.fetchOrCacheChunk(chunks[i + 1], emotion, voiceStyle, false, settings).then(
+                  async (res) => ({
+                    res,
+                    decoded:
+                      res.ok && res.audioDataUrl
+                        ? await this.decodeAudioDataUrl(res.audioDataUrl)
+                        : null,
+                  }),
+                )
+              : null;
+
+          if (currentAudioUrl) {
+            const decoded = currentDecodedPromise ? await currentDecodedPromise : null;
+            if (myGen !== this.speakGeneration) break;
+            if (decoded) {
+              await this.playAudioBufferWithLipSync(decoded, settings.ttsVolume, myGen);
+            } else {
+              await this.playAudioDataUrlWithLipSync(currentAudioUrl, settings.ttsVolume, myGen);
+            }
+          }
+
+          if (!nextPrefetch || myGen !== this.speakGeneration) break;
+          const nextChunk = await nextPrefetch;
+          if (myGen !== this.speakGeneration) break;
+          currentAudioUrl = nextChunk.res.ok ? nextChunk.res.audioDataUrl : undefined;
+          currentDecodedPromise = nextChunk.decoded ? Promise.resolve(nextChunk.decoded) : null;
         }
 
-        if (!nextPrefetch || myGen !== this.speakGeneration) break;
-        const nextChunk = await nextPrefetch;
-        if (myGen !== this.speakGeneration) break;
-        currentAudioUrl = nextChunk.ok ? nextChunk.audioDataUrl : undefined;
+        return { mode: firstRes.cached ? 'qwen_cached' : 'qwen_live' };
+      } finally {
+        this.activePlaybackDepth = Math.max(0, this.activePlaybackDepth - 1);
       }
-
-      return { mode: firstRes.cached ? 'qwen_cached' : 'qwen_live' };
     }
 
     const isUnconfigured = firstRes.error === 'NO_API_KEY';
@@ -819,6 +1129,69 @@ class VoiceEngine {
     };
   }
 
+  private async playAudioBufferWithLipSync(
+    audioBuffer: AudioBuffer,
+    volume: number,
+    generation: number,
+  ): Promise<void> {
+    if (generation !== this.speakGeneration) return;
+    const ctx = this.getOrResumeAudioCtx();
+    if (!ctx) return;
+
+    await new Promise<void>((resolve) => {
+      if (generation !== this.speakGeneration) {
+        resolve();
+        return;
+      }
+      const source = ctx.createBufferSource();
+      source.buffer = audioBuffer;
+
+      const gainNode = ctx.createGain();
+      gainNode.gain.value = Math.max(0, Math.min(1, volume));
+
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+
+      source.connect(analyser);
+      analyser.connect(gainNode);
+      gainNode.connect(ctx.destination);
+
+      this.currentSource = source;
+      const timeData = new Uint8Array(analyser.fftSize);
+      let smoothedAmp = 0;
+
+      const updateMouth = () => {
+        if (this.currentSource !== source || generation !== this.speakGeneration) return;
+        analyser.getByteTimeDomainData(timeData);
+        let sumSq = 0;
+        for (let i = 0; i < timeData.length; i++) {
+          const norm = (timeData[i] - 128) / 128;
+          sumSq += norm * norm;
+        }
+        const rms = Math.sqrt(sumSq / timeData.length);
+        const rawAmp = Math.min(1, rms * 4.2);
+        smoothedAmp = smoothedAmp * 0.42 + rawAmp * 0.58;
+        this.emitLipSync(smoothedAmp, true);
+        this.rafId = requestAnimationFrame(updateMouth);
+      };
+
+      source.onended = () => {
+        if (this.currentSource === source) {
+          this.currentSource = null;
+          if (this.rafId !== null) {
+            cancelAnimationFrame(this.rafId);
+            this.rafId = null;
+          }
+          this.emitLipSync(0, false);
+        }
+        resolve();
+      };
+
+      source.start(0);
+      this.rafId = requestAnimationFrame(updateMouth);
+    });
+  }
+
   private async playAudioDataUrlWithLipSync(
     dataUrl: string,
     volume: number,
@@ -826,71 +1199,9 @@ class VoiceEngine {
   ): Promise<void> {
     if (generation !== this.speakGeneration) return;
     try {
-      const AudioContextCtor = window.AudioContext || (window as any).webkitAudioContext;
-      if (!this.audioCtx) {
-        this.audioCtx = new AudioContextCtor();
-      }
-      if (this.audioCtx.state === 'suspended') {
-        await this.audioCtx.resume();
-      }
-
-      const response = await fetch(dataUrl);
-      const arrayBuffer = await response.arrayBuffer();
-      const audioBuffer = await this.audioCtx.decodeAudioData(arrayBuffer);
-      if (generation !== this.speakGeneration) return;
-
-      await new Promise<void>((resolve) => {
-        if (!this.audioCtx || generation !== this.speakGeneration) {
-          resolve();
-          return;
-        }
-        const source = this.audioCtx.createBufferSource();
-        source.buffer = audioBuffer;
-
-        const gainNode = this.audioCtx.createGain();
-        gainNode.gain.value = Math.max(0, Math.min(1, volume));
-
-        const analyser = this.audioCtx.createAnalyser();
-        analyser.fftSize = 256;
-
-        source.connect(analyser);
-        analyser.connect(gainNode);
-        gainNode.connect(this.audioCtx.destination);
-
-        this.currentSource = source;
-        const timeData = new Uint8Array(analyser.fftSize);
-        let smoothedAmp = 0;
-
-        const updateMouth = () => {
-          if (this.currentSource !== source || generation !== this.speakGeneration) return;
-          analyser.getByteTimeDomainData(timeData);
-          let sumSq = 0;
-          for (let i = 0; i < timeData.length; i++) {
-            const norm = (timeData[i] - 128) / 128;
-            sumSq += norm * norm;
-          }
-          const rms = Math.sqrt(sumSq / timeData.length);
-          const rawAmp = Math.min(1, rms * 4.2);
-          smoothedAmp = smoothedAmp * 0.42 + rawAmp * 0.58;
-          this.emitLipSync(smoothedAmp, true);
-          this.rafId = requestAnimationFrame(updateMouth);
-        };
-
-        source.onended = () => {
-          if (this.currentSource === source) {
-            this.currentSource = null;
-            if (this.rafId !== null) {
-              cancelAnimationFrame(this.rafId);
-              this.rafId = null;
-            }
-            this.emitLipSync(0, false);
-          }
-          resolve();
-        };
-
-        source.start(0);
-        this.rafId = requestAnimationFrame(updateMouth);
-      });
+      const audioBuffer = await this.decodeAudioDataUrl(dataUrl);
+      if (!audioBuffer || generation !== this.speakGeneration) return;
+      await this.playAudioBufferWithLipSync(audioBuffer, volume, generation);
     } catch {
       if (generation !== this.speakGeneration) return;
       await new Promise<void>((resolve) => {

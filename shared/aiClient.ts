@@ -5,9 +5,11 @@ import type {
   ChatRequestPayload,
   EmotionId,
   StreamChatEvent,
+  StreamTtsEvent,
   TtsRequestPayload,
 } from './types';
-import { isNonRetryableTtsError } from './ttsError';
+import { isNonRetryableTtsError, shouldUseQwenWsTts } from './ttsError';
+export { shouldUseQwenWsTts };
 
 export const DEFAULT_QWEN_AUDIO_WS_URL = 'wss://cn-beijing.maas.qianwenaiapi.com/api-ws/v1/inference';
 
@@ -87,17 +89,6 @@ const EMOTION_PROSODY: Record<EmotionId, { rate: number; pitch: number }> = {
   expectant: { rate: 1.01, pitch: 1.0 },
 };
 
-export function shouldUseQwenWsTts(model: string): boolean {
-  const m = model.trim().toLowerCase();
-  if (m.startsWith('qwen3-tts')) return false;
-  return (
-    m.startsWith('qwen-audio-') ||
-    m.startsWith('cosyvoice') ||
-    m.includes('tts-plus') ||
-    m.includes('tts-realtime')
-  );
-}
-
 const VOICE_STYLE_PRESET_HINTS: Record<'natural' | 'lively' | 'cool' | 'sweet', string> = {
   natural: '请用自然流畅的中文表达，像真人朋友在语音频道日常聊天一样自然松弛，不要播音腔，停顿呼吸自然。',
   lively: '请用自然流畅的中文表达，灵动活泼、语调轻快有少女感，像爱接梗开玩笑的元气开黑搭子。',
@@ -147,6 +138,7 @@ export function buildQwenWsRunTaskPayload(params: {
   speechRateMultiplier?: number;
   pitchMultiplier?: number;
   stylePreset?: 'natural' | 'lively' | 'cool' | 'sweet';
+  format?: 'mp3' | 'pcm';
 }) {
   const prosody = params.emotion ? EMOTION_PROSODY[params.emotion] : { rate: 1, pitch: 1 };
   const userRateMul =
@@ -163,11 +155,12 @@ export function buildQwenWsRunTaskPayload(params: {
   const finalPitch = Number(
     Math.max(0.8, Math.min(1.2, prosody.pitch * userPitchMul * presetPitchBias)).toFixed(2),
   );
+  const format = params.format ?? 'mp3';
   const isQwenAudioModel = params.model.trim().toLowerCase().startsWith('qwen-audio-');
   const parameters: Record<string, unknown> = {
     text_type: 'PlainText',
     voice: params.voice,
-    format: 'mp3',
+    format,
     sample_rate: 24000,
     volume: 50,
     rate: finalRate,
@@ -176,7 +169,9 @@ export function buildQwenWsRunTaskPayload(params: {
   };
 
   if (isQwenAudioModel) {
-    parameters.bit_rate = 128;
+    if (format === 'mp3') {
+      parameters.bit_rate = 128;
+    }
     parameters.language_hints = ['zh'];
     parameters.enable_markdown_filter = true;
   }
@@ -850,6 +845,235 @@ export async function callQwenAudioWsTts(
     return callQwenAudioWsTts(payload, apiKey, true);
   }
   return attemptResult;
+}
+
+/**
+ * Streaming DashScope WebSocket tts_v2 client yielding raw 24kHz signed 16-bit LE PCM chunks
+ * as binary WebSocket frames arrive, cutting time-to-first-audio in half over waiting for task-finished.
+ */
+export async function callQwenAudioWsTtsStream(
+  payload: TtsRequestPayload,
+  onEvent: (ev: StreamTtsEvent) => void,
+  forceFresh = false,
+): Promise<void> {
+  const apiKey = payload.settings.dashscopeApiKey?.trim() || process.env.DASHSCOPE_API_KEY?.trim();
+  if (!apiKey) {
+    onEvent({ type: 'done', ok: false, error: 'NO_API_KEY' });
+    return;
+  }
+
+  const { defaultWsUrl } = resolveDashScopeHosts(
+    payload.settings.dashscopeRegion || 'beijing',
+    payload.settings.dashscopeCustomUrl,
+    apiKey,
+  );
+  const wsUrl = (payload.settings.ttsWsUrl || defaultWsUrl).trim();
+  const model = (payload.settings.ttsModel || 'qwen-audio-3.1-tts-flash').trim();
+  const voice = (payload.settings.ttsVoiceId || 'longanhuan_v3.1').trim();
+  const cleanText = payload.text.trim().slice(0, 600);
+  const taskId = crypto.randomUUID();
+
+  let handle: Awaited<ReturnType<QwenWsTtsPool['acquire']>>;
+  try {
+    handle = await qwenWsPool.acquire(wsUrl, apiKey, forceFresh);
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    onEvent({ type: 'done', ok: false, error: `千问 WebSocket TTS 连接失败: ${reason}` });
+    return;
+  }
+
+  const ws = handle.ws;
+  let gotAudio = false;
+  let carry: Buffer | null = null;
+
+  const outcome = await new Promise<{
+    doneSent: boolean;
+    shouldRetryFresh?: boolean;
+    error?: string;
+  }>((resolve) => {
+    let settled = false;
+
+    const cleanupListeners = () => {
+      ws.off('message', onMessage);
+      ws.off('error', onError);
+      ws.off('close', onClose);
+    };
+
+    const finish = (
+      res: { ok: boolean; error?: string; shouldRetryFresh?: boolean },
+      healthy: boolean,
+    ) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      cleanupListeners();
+      qwenWsPool.release(handle, healthy);
+      if (res.shouldRetryFresh) {
+        resolve({ doneSent: false, shouldRetryFresh: true, error: res.error });
+        return;
+      }
+      onEvent({
+        type: 'done',
+        ok: res.ok,
+        reusedSocket: handle.reused,
+        error: res.error,
+      });
+      resolve({ doneSent: true });
+    };
+
+    const timer = setTimeout(() => {
+      finish(
+        { ok: gotAudio, error: gotAudio ? undefined : '千问 WebSocket 流式 TTS 超时（> 20s）' },
+        false,
+      );
+    }, 20000);
+
+    const onMessage = (data: WebSocket.RawData, isBinary: boolean) => {
+      if (isBinary) {
+        let buf = Buffer.isBuffer(data)
+          ? data
+          : Array.isArray(data)
+            ? Buffer.concat(data)
+            : Buffer.from(data);
+        if (carry && carry.length > 0) {
+          buf = Buffer.concat([carry, buf]);
+          carry = null;
+        }
+        if (buf.length % 2 !== 0) {
+          carry = buf.subarray(buf.length - 1);
+          buf = buf.subarray(0, buf.length - 1);
+        }
+        if (buf.length > 0) {
+          gotAudio = true;
+          onEvent({
+            type: 'chunk',
+            pcmBase64: buf.toString('base64'),
+            sampleRate: 24000,
+          });
+        }
+        return;
+      }
+
+      try {
+        const textMsg = typeof data === 'string' ? data : data.toString('utf-8');
+        const msg = JSON.parse(textMsg) as {
+          header?: { event?: string; task_id?: string; error_code?: string; error_message?: string };
+          payload?: { message?: string };
+        };
+        if (msg?.header?.task_id && msg.header.task_id !== taskId) return;
+        const event = msg?.header?.event;
+
+        if (event === 'task-started') {
+          const expressiveText = decorateTextWithQwenAudioTags(
+            cleanText,
+            model,
+            payload.emotion,
+            payload.settings.ttsEnableEmotionInstruction !== false,
+          );
+          ws.send(
+            JSON.stringify({
+              header: { action: 'continue-task', task_id: taskId, streaming: 'duplex' },
+              payload: { input: { text: expressiveText } },
+            }),
+          );
+          ws.send(
+            JSON.stringify({
+              header: { action: 'finish-task', task_id: taskId, streaming: 'duplex' },
+              payload: { input: {} },
+            }),
+          );
+        } else if (event === 'task-finished') {
+          finish(
+            {
+              ok: gotAudio,
+              error: gotAudio ? undefined : '千问 WebSocket TTS 完成但未收到音频帧',
+            },
+            true,
+          );
+        } else if (event === 'task-failed' || event === 'error') {
+          const code = msg?.header?.error_code ? `[${msg.header.error_code}] ` : '';
+          const errText =
+            msg?.header?.error_message || msg?.payload?.message || '未知 WebSocket 合成错误';
+          const fullErr = `千问 TTS 失败: ${code}${errText}`;
+          finish(
+            {
+              ok: false,
+              shouldRetryFresh:
+                handle.reused && !gotAudio && !forceFresh && !isNonRetryableTtsError(fullErr),
+              error: fullErr,
+            },
+            false,
+          );
+        }
+      } catch {
+        // Ignore malformed non-binary frame
+      }
+    };
+
+    const onError = (err: Error) => {
+      const fullErr = `千问 WebSocket TTS 连接错误: ${err.message}`;
+      finish(
+        {
+          ok: false,
+          shouldRetryFresh:
+            handle.reused && !gotAudio && !forceFresh && !isNonRetryableTtsError(fullErr),
+          error: fullErr,
+        },
+        false,
+      );
+    };
+
+    const onClose = (code: number, reasonBuf: Buffer) => {
+      if (settled) return;
+      if (gotAudio) {
+        finish({ ok: true }, false);
+      } else {
+        const reason = reasonBuf?.toString('utf-8') || '';
+        finish(
+          {
+            ok: false,
+            shouldRetryFresh: handle.reused && !forceFresh,
+            error: `千问 WebSocket TTS 连接关闭 (${code}) ${reason}`.trim(),
+          },
+          false,
+        );
+      }
+    };
+
+    ws.on('message', onMessage);
+    ws.on('error', onError);
+    ws.on('close', onClose);
+
+    try {
+      const runTask = buildQwenWsRunTaskPayload({
+        taskId,
+        model,
+        voice,
+        emotion: payload.emotion,
+        voiceStyle: payload.voiceStyle,
+        enableInstruction: payload.settings.ttsEnableEmotionInstruction,
+        speechRateMultiplier: payload.settings.ttsSpeechRate,
+        pitchMultiplier: payload.settings.ttsPitch,
+        stylePreset: payload.settings.ttsStylePreset,
+        format: 'pcm',
+      });
+      ws.send(JSON.stringify(runTask));
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      finish(
+        {
+          ok: false,
+          shouldRetryFresh: handle.reused && !forceFresh,
+          error: `发送 run-task 失败: ${reason}`,
+        },
+        false,
+      );
+    }
+  });
+
+  if (!outcome.doneSent && outcome.shouldRetryFresh && !forceFresh) {
+    await callQwenAudioWsTtsStream(payload, onEvent, true);
+  }
 }
 
 /**

@@ -632,6 +632,14 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               onChange={(e) => onUpdateSettings({ handsFreeRequireWakeWord: e.target.checked })}
             />
           </label>
+          <label className="toggle-row">
+            <span>允许在小麦说话时随时开口打断（戴耳机建议开启；外放音箱防自激建议关闭）</span>
+            <input
+              type="checkbox"
+              checked={settings.handsFreeAllowBargeIn !== false}
+              onChange={(e) => onUpdateSettings({ handsFreeAllowBargeIn: e.target.checked })}
+            />
+          </label>
           <div className="field-row">
             <label className="field-label">免按键连麦语音唤醒灵敏度（抗机械键盘杂音）</label>
             <select

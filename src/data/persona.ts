@@ -218,9 +218,10 @@ export function buildHackclawSystemPrompt(params: {
     timelineBlock,
     '【输出协议】',
     '动作选择尽量贴合当前情绪并富有变化；非困倦/无聊（sleepy/bored）情绪切勿频繁选 spin_dagger_sleep。',
+    '为让流式首句语音立刻匹配本轮语气，请务必先输出 "emotion" 和 "action_id"，再输出 "text"。',
     'match_detail 仅在结算/淘汰/出大红画面**清晰可见对应信息**时选填，看不清的字段直接省略，绝不编造。',
     '请务必输出严格的 JSON 对象（不要用 markdown 代码块包裹），字段如下：',
-    '{"text":"你的回复台词","emotion":"energetic|smug|excited|quiet|happy|ecstatic|sad|worried|empathetic|caring|sleepy|bored|annoyed|expectant","action_id":"wave|decode|headphones|corner_hide|cheer_coins|takeoff|hold_head|pass_water|empty_pockets|stretch|yawn|spin_dagger_sleep|dodge|unbox","need_tts":true,"battle_outcome":"仅当用户上传结算截图或明确汇报对局结果时可选填：extract_success|red_loot|kia|heavy_loss","match_detail":{"map_name":"可选地图名","loot_value":1590000,"kills":7,"cause_of_death":"可选死因或淘汰枪械","red_loot_item":"可选大红名"}}',
+    '{"emotion":"energetic|smug|excited|quiet|happy|ecstatic|sad|worried|empathetic|caring|sleepy|bored|annoyed|expectant","action_id":"wave|decode|headphones|corner_hide|cheer_coins|takeoff|hold_head|pass_water|empty_pockets|stretch|yawn|spin_dagger_sleep|dodge|unbox","text":"你的回复台词","need_tts":true,"battle_outcome":"仅当用户上传结算截图或明确汇报对局结果时可选填：extract_success|red_loot|kia|heavy_loss","match_detail":{"map_name":"可选地图名","loot_value":1590000,"kills":7,"cause_of_death":"可选死因或淘汰枪械","red_loot_item":"可选大红名"}}',
   ]
     .filter(Boolean)
     .join('\n');

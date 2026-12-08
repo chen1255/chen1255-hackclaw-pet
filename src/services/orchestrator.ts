@@ -454,6 +454,57 @@ export function extractPartialJsonText(rawStream: string): string {
   return out;
 }
 
+export interface PartialStructuredReply {
+  text: string;
+  emotion?: EmotionId;
+  actionId?: ActionId;
+}
+
+export function extractPartialStructuredReply(rawStream: string): PartialStructuredReply {
+  const trimmed = rawStream.trimStart().replace(/^```(?:json)?\s*/i, '');
+  const text = extractPartialJsonText(rawStream);
+  if (!trimmed.startsWith('{')) {
+    return { text };
+  }
+  const emoMatch = trimmed.match(/"emotion"\s*:\s*"([a-z_]+)"/i);
+  const actMatch = trimmed.match(/"action_id"\s*:\s*"([a-z_]+)"/i);
+  const rawEmo = emoMatch?.[1]?.toLowerCase() as EmotionId | undefined;
+  const rawAct = actMatch?.[1]?.toLowerCase() as ActionId | undefined;
+  const emotion = rawEmo && VALID_EMOTIONS.has(rawEmo) ? rawEmo : undefined;
+  const actionId = rawAct && VALID_ACTIONS.has(rawAct) ? rawAct : undefined;
+  return {
+    text,
+    ...(emotion ? { emotion } : {}),
+    ...(actionId ? { actionId } : {}),
+  };
+}
+
+export function inferEmotionFromPartialText(text: string, fallback: EmotionId): EmotionId {
+  if (!text) return fallback;
+  if (/(?:出大红|大红|非洲之心|海洋之泪|呼吸机|金条|起飞|发财|暴富|百万|千万|肥肥得吃)/.test(text)) {
+    return 'ecstatic';
+  }
+  if (/(?:连倒|连败|别上头|喝口水|深呼吸|稳住心态|先歇|别急|抱抱|缓缓)/.test(text)) {
+    return 'worried';
+  }
+  if (/(?:丢包|撤离失败|行动失败|被淘汰|阵亡|寄了|盒了|亏麻|没撤出来|太惨)/.test(text)) {
+    return 'sad';
+  }
+  if (/(?:嘘|小声|别出声|静步|听脚步|老六|小心身后)/.test(text)) {
+    return 'quiet';
+  }
+  if (/(?:别戳|烦死|哼|切|别乱摸|发型会乱)/.test(text)) {
+    return 'annoyed';
+  }
+  if (/(?:哈欠|太晚了|早点睡|困了|熬夜|修仙)/.test(text)) {
+    return 'sleepy';
+  }
+  if (/(?:恭喜|撤离成功|太秀了|漂亮|稳稳撤|嘿嘿|哈哈|不错嘛|满载而归)/.test(text)) {
+    return 'happy';
+  }
+  return fallback;
+}
+
 function extractReadableTextFromObject(obj: Record<string, any>): string | null {
   for (const key of ['text', 'reply', 'content', 'message', 'answer']) {
     if (typeof obj[key] === 'string' && obj[key].trim()) {
@@ -939,7 +990,7 @@ export function sanitizeHistoryForLlm(
 
 async function runStreamingRound(
   payload: Parameters<typeof runtimeBridge.chatWithHy4Flash>[0],
-  onPartialText?: (text: string) => void,
+  onPartialText?: (text: string, meta?: { emotion?: EmotionId; actionId?: ActionId }) => void,
 ) {
   let rawBuffer = '';
   let result: {
@@ -959,9 +1010,12 @@ async function runStreamingRound(
   await runtimeBridge.chatStreamWithHy4Flash(payload, (ev) => {
     if (ev.type === 'delta') {
       rawBuffer += ev.content;
-      const partial = extractPartialJsonText(rawBuffer);
-      if (partial && onPartialText) {
-        onPartialText(partial);
+      const partial = extractPartialStructuredReply(rawBuffer);
+      if ((partial.text || partial.emotion || partial.actionId) && onPartialText) {
+        onPartialText(partial.text, {
+          emotion: partial.emotion,
+          actionId: partial.actionId,
+        });
       }
     } else if (ev.type === 'done') {
       result = { ok: ev.ok, message: ev.message, error: ev.error };
@@ -976,7 +1030,10 @@ export async function sendHackclawMessage(params: {
   imageDataUrl?: string;
   visionMode?: 'screenshot' | 'live_screen' | 'live_watch' | 'settlement';
   ctx: OrchestratorContext;
-  onPartialText?: (partialText: string) => void;
+  onPartialText?: (
+    partialText: string,
+    meta?: { emotion?: EmotionId; actionId?: ActionId },
+  ) => void;
 }): Promise<AssistantStructuredReply> {
   const { userText, imageDataUrl, visionMode = 'screenshot', ctx, onPartialText } = params;
 

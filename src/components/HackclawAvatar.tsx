@@ -114,36 +114,49 @@ const PhotoSceneFxOverlay: React.FC<{
       aria-hidden="true"
       style={{ overflow: 'visible' }}
     >
-      {/* Audio-reactive comms voice arc at base when speaking */}
+      {/* Audio-reactive comms voice arc + headset mic pulse when speaking */}
       {isSpeaking && (
-        <g transform="translate(120 226)">
-          <ellipse
-            cx="0"
-            cy="0"
-            rx={44 + mouthOpen * 18}
-            ry={9 + mouthOpen * 4}
-            fill="none"
-            stroke={accent}
-            strokeWidth="2.2"
-            strokeOpacity={0.35 + mouthOpen * 0.55}
-            strokeDasharray="6 4"
-          />
-          {[-20, -10, 0, 10, 20].map((bx, i) => {
-            const barH = 4 + Math.max(0.15, mouthOpen) * (i === 2 ? 14 : i === 1 || i === 3 ? 10 : 7);
-            return (
-              <rect
-                key={bx}
-                x={bx - 2}
-                y={-barH / 2}
-                width="4"
-                height={barH}
-                rx="2"
-                fill={accent}
-                opacity="0.88"
-              />
-            );
-          })}
-        </g>
+        <>
+          {mouthOpen > 0.08 && !isDropTarget && (
+            <circle
+              cx="162"
+              cy="116"
+              r={5 + mouthOpen * 9}
+              fill="none"
+              stroke={accent}
+              strokeWidth="1.8"
+              strokeOpacity={Math.min(0.85, 0.25 + mouthOpen * 0.55)}
+            />
+          )}
+          <g transform="translate(120 226)">
+            <ellipse
+              cx="0"
+              cy="0"
+              rx={44 + mouthOpen * 18}
+              ry={9 + mouthOpen * 4}
+              fill="none"
+              stroke={accent}
+              strokeWidth="2.2"
+              strokeOpacity={0.35 + mouthOpen * 0.55}
+              strokeDasharray="6 4"
+            />
+            {[-20, -10, 0, 10, 20].map((bx, i) => {
+              const barH = 4 + Math.max(0.15, mouthOpen) * (i === 2 ? 14 : i === 1 || i === 3 ? 10 : 7);
+              return (
+                <rect
+                  key={bx}
+                  x={bx - 2}
+                  y={-barH / 2}
+                  width="4"
+                  height={barH}
+                  rx="2"
+                  fill={accent}
+                  opacity="0.88"
+                />
+              );
+            })}
+          </g>
+        </>
       )}
 
       {/* Interactive cartoon VFX (works cleanly even in bubble-free minimal mode) */}
@@ -762,17 +775,28 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
     preloadAllSpritesOnce();
   }, []);
 
-  // Resolve multi-frame 2D animation clip for current interaction / scene
+  // Resolve multi-frame 2D animation clip for current interaction / scene while preserving alternate outfits
+  const isAnimeMode = avatarMode !== 'chibi_svg';
   const activeClipId: AnimationClipId | null = (() => {
-    if (avatarMode === 'chibi_svg') return null;
+    if (!isAnimeMode) return null;
+    if (outfit !== 'ai_unified') {
+      const standaloneMeme =
+        interaction === 'croc_ride' ||
+        interaction === 'wooden_fish' ||
+        interaction === 'dagger_trick' ||
+        interaction === 'bush_peek' ||
+        interaction === 'safebox_stuff';
+      return standaloneMeme ? interaction : null;
+    }
     if (interaction === 'cheek_pinch') return 'headpat';
     if (interaction === 'sleepy_doze') return 'idle';
     if (interaction !== 'none') return interaction;
-    if (outfit === 'ai_unified') {
-      if (actionId === 'wave') return 'idle';
-      if (actionId === 'takeoff') return 'feed_red';
-      if (actionId === 'decode') return 'decode_scan';
-    }
+    if (actionId === 'wave') return 'idle';
+    if (actionId === 'takeoff') return 'feed_red';
+    if (actionId === 'decode') return 'decode_scan';
+    if (actionId === 'cheer_coins') return 'cheer_coins';
+    if (actionId === 'hold_head') return 'hold_head';
+    if (actionId === 'pass_water') return 'pass_water';
     return null;
   })();
 
@@ -800,19 +824,44 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
     return () => window.clearTimeout(timer);
   }, [activeClipId, frameIdx]);
 
-  // ==================== MODE 1: Multi-Frame Animated 2D Chibi Sprite Engine (Default) ====================
-  if (avatarMode !== 'chibi_svg') {
-    const baseSpec = resolveSceneSprite(outfit, actionId);
-    const activeClip = activeClipId ? ANIMATION_SEQUENCES[activeClipId] : null;
-    const clipStep = activeClip ? activeClip.steps[frameIdx % activeClip.steps.length] : null;
-    const activeSrc =
-      clipStep?.src ??
-      (interaction === 'croc_ride'
-        ? INTERACTION_SPRITES.croc_ride
-        : interaction === 'feed_red'
-          ? INTERACTION_SPRITES.red_loot_hug
-          : baseSpec.src);
+  const baseSpec = resolveSceneSprite(outfit, actionId);
+  const activeClip = activeClipId ? ANIMATION_SEQUENCES[activeClipId] : null;
+  const clipStep = activeClip ? activeClip.steps[frameIdx % activeClip.steps.length] : null;
+  const activeSrc =
+    clipStep?.src ??
+    (interaction === 'croc_ride'
+      ? INTERACTION_SPRITES.croc_ride
+      : interaction === 'feed_red' && outfit === 'ai_unified'
+        ? INTERACTION_SPRITES.red_loot_hug
+        : baseSpec.src);
 
+  const clipGroupKey = `${outfit}-${activeClipId ?? baseSpec.fileName}`;
+  const lastClipGroupRef = useRef(clipGroupKey);
+  const lastSrcRef = useRef(activeSrc);
+  const [ghostLayer, setGhostLayer] = useState<{ id: number; src: string } | null>(null);
+
+  useEffect(() => {
+    if (!isAnimeMode) {
+      lastClipGroupRef.current = clipGroupKey;
+      lastSrcRef.current = activeSrc;
+      return;
+    }
+    if (clipGroupKey !== lastClipGroupRef.current && lastSrcRef.current !== activeSrc) {
+      const gid = Date.now() + Math.random();
+      setGhostLayer({ id: gid, src: lastSrcRef.current });
+      const timer = window.setTimeout(() => {
+        setGhostLayer((cur) => (cur?.id === gid ? null : cur));
+      }, 195);
+      lastClipGroupRef.current = clipGroupKey;
+      lastSrcRef.current = activeSrc;
+      return () => window.clearTimeout(timer);
+    }
+    lastClipGroupRef.current = clipGroupKey;
+    lastSrcRef.current = activeSrc;
+  }, [isAnimeMode, clipGroupKey, activeSrc]);
+
+  // ==================== MODE 1: Multi-Frame Animated 2D Chibi Sprite Engine (Default) ====================
+  if (isAnimeMode) {
     const activeAura = isDropTarget
       ? 'rgba(251, 113, 133, 0.48)'
       : interaction === 'sleepy_doze' || (isNightSleepy && interaction === 'none')
@@ -846,11 +895,22 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
     const shouldFlipX =
       interaction === 'croc_ride' ? facingDir === 'right' : Boolean(baseSpec.flipX);
 
+    const speakGlowRgb =
+      emotion === 'ecstatic'
+        ? '250, 204, 21'
+        : emotion === 'happy'
+          ? '251, 113, 133'
+          : emotion === 'sad' || emotion === 'worried'
+            ? '96, 165, 250'
+            : emotion === 'annoyed'
+              ? '248, 113, 113'
+              : '45, 212, 191';
+
     const speakGlowAlpha = isSpeaking ? Math.min(0.68, 0.24 + mouthOpen * 0.48) : 0;
     const stickerShadow = isDropTarget
       ? 'drop-shadow(0 0 10px rgba(251, 113, 133, 0.85)) drop-shadow(0 6px 14px rgba(0, 0, 0, 0.45))'
       : isSpeaking && mouthOpen > 0.08
-        ? `drop-shadow(0 0 1.6px rgba(255, 255, 255, 0.92)) drop-shadow(0 0 ${Math.round(8 + mouthOpen * 7)}px rgba(45, 212, 191, ${speakGlowAlpha.toFixed(2)})) drop-shadow(0 7px 14px rgba(0, 0, 0, 0.42))`
+        ? `drop-shadow(0 0 1.6px rgba(255, 255, 255, 0.92)) drop-shadow(0 0 ${Math.round(8 + mouthOpen * 7)}px rgba(${speakGlowRgb}, ${speakGlowAlpha.toFixed(2)})) drop-shadow(0 7px 14px rgba(0, 0, 0, 0.42))`
         : isCursorNear
           ? 'drop-shadow(0 0 1.5px rgba(255, 255, 255, 0.85)) drop-shadow(0 0 8px rgba(45, 212, 191, 0.35)) drop-shadow(0 7px 14px rgba(0, 0, 0, 0.42))'
           : 'drop-shadow(0 0 1.2px rgba(255, 255, 255, 0.62)) drop-shadow(0 7px 13px rgba(0, 0, 0, 0.4))';
@@ -892,9 +952,8 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
           }}
         />
         <div className="hc-body-rig hc-photo-rig">
-          <div className={isSquishing ? 'hc-jelly-tap' : ''}>
+          <div className={`hc-sprite-stack ${isSquishing ? 'hc-jelly-tap' : ''}`}>
             <img
-              key={`${outfit}-${activeClipId ?? baseSpec.fileName}`}
               src={activeSrc}
               alt="骇爪小麦 2D 动画立绘"
               className="hc-photo-sprite"
@@ -914,6 +973,19 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
                 filter: effectiveFilter,
               }}
             />
+            {ghostLayer && (
+              <img
+                key={ghostLayer.id}
+                src={ghostLayer.src}
+                alt=""
+                aria-hidden="true"
+                className="hc-photo-sprite hc-photo-sprite-ghost"
+                draggable={false}
+                style={{
+                  transform: spriteTransform,
+                }}
+              />
+            )}
           </div>
         </div>
         <PhotoSceneFxOverlay

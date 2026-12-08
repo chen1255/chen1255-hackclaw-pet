@@ -8,6 +8,7 @@ import type {
   ScreenCaptureOptions,
   ScreenCaptureResult,
   StreamChatEvent,
+  StreamTtsEvent,
   TtsRequestPayload,
 } from '@shared/types';
 import type { DataSourceConfig } from '@shared/dataAggregator';
@@ -30,6 +31,10 @@ interface ElectronBridgeApi {
     onEvent: (ev: StreamChatEvent) => void,
   ) => Promise<void>;
   synthesizeQwenTts: (payload: TtsRequestPayload) => Promise<any>;
+  synthesizeQwenTtsStream?: (
+    payload: TtsRequestPayload,
+    onEvent: (ev: StreamTtsEvent) => void,
+  ) => Promise<void>;
   transcribeQwenAsr: (payload: AsrRequestPayload) => Promise<any>;
   storageRead: <T>(key: string, fallback: T) => Promise<T>;
   storageWrite: <T>(key: string, value: T) => Promise<boolean>;
@@ -336,6 +341,69 @@ export const runtimeBridge = {
         ok: false,
         error: `HTTP ${resp.status} 非 JSON 响应: ${text.slice(0, 80)}`,
       };
+    }
+  },
+
+  async synthesizeQwenTtsStream(
+    payload: TtsRequestPayload,
+    onEvent: (ev: StreamTtsEvent) => void,
+  ): Promise<void> {
+    const eb = getElectronBridge();
+    if (eb?.synthesizeQwenTtsStream) {
+      await eb.synthesizeQwenTtsStream(payload, onEvent);
+      return;
+    }
+
+    const resp = await fetch('/api/tts-stream', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+
+    if (!resp.ok || !resp.body) {
+      onEvent({ type: 'done', ok: false, error: `HTTP ${resp.status} 流式语音不可用` });
+      return;
+    }
+
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+    let gotDone = false;
+
+    const processBlock = (block: string) => {
+      for (const line of block.split(/\r?\n/)) {
+        const trimmed = line.trim();
+        if (!trimmed.startsWith('data:')) continue;
+        const jsonStr = trimmed.slice(5).trim();
+        if (!jsonStr) continue;
+        try {
+          const ev = JSON.parse(jsonStr) as StreamTtsEvent;
+          if (ev.type === 'done') gotDone = true;
+          onEvent(ev);
+        } catch {
+          // ignore partial frame
+        }
+      }
+    };
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const parts = buffer.split(/\r?\n\r?\n/);
+      buffer = parts.pop() ?? '';
+      for (const block of parts) {
+        processBlock(block);
+      }
+    }
+
+    buffer += decoder.decode();
+    if (buffer.trim()) {
+      processBlock(buffer);
+    }
+
+    if (!gotDone) {
+      onEvent({ type: 'done', ok: false, error: '流式语音连接提前结束' });
     }
   },
 

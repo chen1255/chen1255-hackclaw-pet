@@ -64,6 +64,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
   handsFreeVoiceEnabled: false,
   handsFreeRequireWakeWord: false,
   handsFreeSensitivity: 'normal',
+  handsFreeAllowBargeIn: true,
 };
 
 export function createEmptyDailyMemory(date = getTodayDateStr()): DailyBattleMemory {
