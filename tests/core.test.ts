@@ -25,6 +25,7 @@ import {
 } from '../src/data/gameKnowledge';
 import {
   buildQwenWsRunTaskPayload,
+  decorateTextWithQwenAudioTags,
   resolveDashScopeHosts,
   shouldUseQwenWsTts,
 } from '../shared/aiClient';
@@ -812,7 +813,43 @@ describe('Step 1: Adaptive VAD Voice Wake & Intent Heuristics', () => {
     expect(shouldAttachScreenForUtterance('安全箱里这个金条值多少钱')).toBe(true);
     expect(shouldAttachScreenForUtterance('辛苦了喝口水休息一下')).toBe(false);
   });
+
+  it('decorates Qwen-Audio-3.1 text with native nonverbal emotion tags only when enabled and untagged', () => {
+    expect(
+      decorateTextWithQwenAudioTags('出大红啦！！', 'qwen-audio-3.1-tts-flash', 'ecstatic', true),
+    ).toBe('[gasp][excited]出大红啦！！');
+    expect(
+      decorateTextWithQwenAudioTags('摸摸头呀', 'qwen-audio-3.1-tts-flash', 'happy', true),
+    ).toBe('[giggles]摸摸头呀');
+    expect(
+      decorateTextWithQwenAudioTags('前方有脚步声', 'qwen-audio-3.1-tts-plus', 'quiet', true),
+    ).toBe('[whispers]前方有脚步声');
+    expect(
+      decorateTextWithQwenAudioTags('下把赢回来', 'qwen-audio-3.1-tts-flash', 'sad', true),
+    ).toBe('[sighing][empathetic]下把赢回来');
+    expect(
+      decorateTextWithQwenAudioTags('别老戳我啦', 'qwen-audio-3.1-tts-flash', 'annoyed', true),
+    ).toBe('[snorts]别老戳我啦');
+    expect(
+      decorateTextWithQwenAudioTags('早上好', 'qwen-audio-3.1-tts-flash', 'energetic', true),
+    ).toBe('早上好');
+
+    // Do not double-tag already annotated lines, disabled instruction toggle, or non-3.x models
+    expect(
+      decorateTextWithQwenAudioTags('[laughing]哈哈太肥了', 'qwen-audio-3.1-tts-flash', 'happy', true),
+    ).toBe('[laughing]哈哈太肥了');
+    expect(
+      decorateTextWithQwenAudioTags('摸摸头', 'qwen-audio-3.1-tts-flash', 'happy', false),
+    ).toBe('摸摸头');
+    expect(
+      decorateTextWithQwenAudioTags('摸摸头', 'cosyvoice-v3-plus', 'happy', true),
+    ).toBe('摸摸头');
+    expect(
+      decorateTextWithQwenAudioTags('摸摸头', 'qwen3-tts-flash', 'happy', true),
+    ).toBe('摸摸头');
+  });
 });
+
 
 
 

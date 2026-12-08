@@ -78,7 +78,7 @@ interface CompanionDrawerProps {
   onDeleteLongTermNote: (id: string) => void;
   onResetBattleMemory: () => void;
   onUpdateSettings: (patch: Partial<UserSettings>) => void;
-  onTestVoice: () => void;
+  onTestVoice: (override?: Partial<UserSettings>) => void;
   onPrewarmVoices: () => void;
   onClearAudioCache: () => void;
   onClearAllLocalData: () => void;

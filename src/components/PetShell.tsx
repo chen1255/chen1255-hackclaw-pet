@@ -52,6 +52,7 @@ interface PetShellProps {
   onPositionChange?: (pos: PetPositionState) => void;
   onPokeSpam: () => void;
   onPetHeadpat?: () => void;
+  onCheekPinch?: () => void;
   onFeedRedLoot?: () => void;
   onTeaHeal?: () => void;
   onToggleHandsFreeVoice?: () => void;
@@ -90,6 +91,7 @@ export const PetShell: React.FC<PetShellProps> = ({
   onPositionChange,
   onPokeSpam,
   onPetHeadpat,
+  onCheekPinch,
   onFeedRedLoot,
   onTeaHeal,
   onToggleHandsFreeVoice,
@@ -115,10 +117,11 @@ export const PetShell: React.FC<PetShellProps> = ({
   const [dockVisible, setDockVisible] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
 
-  // Frame-by-frame interactive animation state
+  // Frame-by-frame interactive animation & jelly squish state
   const [interaction, setInteraction] = useState<PetInteractionAnim>('none');
   const [facingDir, setFacingDir] = useState<'left' | 'right'>('left');
   const [floatingTag, setFloatingTag] = useState<{ id: number; text: string } | null>(null);
+  const [squishPulseId, setSquishPulseId] = useState(0);
   const luckCountRef = useRef(0);
   const floatingTimerRef = useRef<number | null>(null);
 
@@ -131,8 +134,23 @@ export const PetShell: React.FC<PetShellProps> = ({
   const landTimerRef = useRef<number | null>(null);
   const lastDragXRef = useRef<number>(0);
 
+  // Multi-zone touch & head-rubbing gesture tracking refs
+  const isTsundereMadRef = useRef(false);
+  const headRubLastXRef = useRef<number | null>(null);
+  const headRubDirRef = useRef<number>(0);
+  const headRubCountRef = useRef(0);
+  const headRubWindowStartRef = useRef(0);
+  const headRubLastTriggerRef = useRef(0);
+  const patIndexRef = useRef(0);
+  const cheekIndexRef = useRef(0);
+  const gearToggleRef = useRef(false);
+
   const dragOffset = useRef({ x: 0, y: 0, moved: false, canDrag: true });
   const clickTimestamps = useRef<number[]>([]);
+
+  const triggerSquishPulse = useCallback(() => {
+    setSquishPulseId((n) => n + 1);
+  }, []);
 
   const showFloatingTag = useCallback((text: string) => {
     const id = Date.now() + Math.random();
@@ -304,7 +322,61 @@ export const PetShell: React.FC<PetShellProps> = ({
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!isDragging || !dragOffset.current.canDrag) return;
+    if (!isDragging || !dragOffset.current.canDrag) {
+      // Detect gentle horizontal rubbing across the head crown even without holding mouse button
+      if (!isDragging && !settings.clickThrough) {
+        const rect = e.currentTarget.getBoundingClientRect();
+        const relY = (e.clientY - rect.top) / Math.max(1, rect.height);
+        if (relY <= 0.38) {
+          const now = Date.now();
+          const prevX = headRubLastXRef.current;
+          headRubLastXRef.current = e.clientX;
+          if (prevX !== null) {
+            const dx = e.clientX - prevX;
+            if (Math.abs(dx) >= 9) {
+              const dir = dx > 0 ? 1 : -1;
+              if (now - headRubWindowStartRef.current > 1100) {
+                headRubWindowStartRef.current = now;
+                headRubCountRef.current = 0;
+                headRubDirRef.current = dir;
+              } else if (headRubDirRef.current !== 0 && dir !== headRubDirRef.current) {
+                headRubDirRef.current = dir;
+                headRubCountRef.current += 1;
+                if (
+                  headRubCountRef.current >= 3 &&
+                  now - headRubLastTriggerRef.current >= 2400
+                ) {
+                  headRubLastTriggerRef.current = now;
+                  headRubCountRef.current = 0;
+                  triggerSquishPulse();
+                  if (!settings.ttsMuted) {
+                    voiceEngine.playHeadpatPurr(settings.ttsVolume);
+                  }
+                  if (isTsundereMadRef.current) {
+                    isTsundereMadRef.current = false;
+                    showFloatingTag('好吧…原谅你了 ♥');
+                  } else {
+                    const rubTags = ['呼噜呼噜 ♥', '好舒服呀～', '再多摸两下嘛 ♥', '耳尖红啦!'];
+                    patIndexRef.current += 1;
+                    showFloatingTag(rubTags[patIndexRef.current % rubTags.length]);
+                  }
+                  triggerTimedInteraction('headpat', 2800);
+                  onPetHeadpat?.();
+                }
+              } else if (headRubDirRef.current === 0) {
+                headRubDirRef.current = dir;
+              }
+            }
+          }
+        } else {
+          headRubLastXRef.current = null;
+          headRubDirRef.current = 0;
+          headRubCountRef.current = 0;
+        }
+      }
+      return;
+    }
+
     const dx = e.clientX - lastDragXRef.current;
     lastDragXRef.current = e.clientX;
     const tiltTarget = Math.max(-14, Math.min(14, dx * 0.9));
@@ -355,12 +427,15 @@ export const PetShell: React.FC<PetShellProps> = ({
 
     // Rapid-tap wooden fish while knocking to keep stacking luck!
     if (interaction === 'wooden_fish') {
+      triggerSquishPulse();
       triggerWoodenFishKnock();
       return;
     }
 
     // Clicking while hiding in bush scares her out into a cute dodge!
     if (interaction === 'bush_peek') {
+      triggerSquishPulse();
+      if (!settings.ttsMuted) voiceEngine.playCheekSquish(settings.ttsVolume);
       showFloatingTag('被发现了!');
       triggerTimedInteraction('poke_bounce', 1050);
       return;
@@ -368,6 +443,7 @@ export const PetShell: React.FC<PetShellProps> = ({
 
     // Clicking stops ongoing crocodile ride cleanly
     if (interaction === 'croc_ride') {
+      triggerSquishPulse();
       if (interactionTimerRef.current) {
         window.clearTimeout(interactionTimerRef.current);
         interactionTimerRef.current = null;
@@ -376,27 +452,64 @@ export const PetShell: React.FC<PetShellProps> = ({
       return;
     }
 
-    // Rapid 3-click poke easter egg
+    // Rapid 4-click poke easter egg -> tsundere anger (forgiven on next headpat!)
     const now = Date.now();
-    clickTimestamps.current = clickTimestamps.current.filter((t) => now - t <= 1000);
+    clickTimestamps.current = clickTimestamps.current.filter((t) => now - t <= 1200);
     clickTimestamps.current.push(now);
 
-    if (clickTimestamps.current.length >= 3) {
+    if (clickTimestamps.current.length >= 4) {
       clickTimestamps.current = [];
+      isTsundereMadRef.current = true;
+      triggerSquishPulse();
+      if (!settings.ttsMuted) {
+        voiceEngine.playTsundereBoop(settings.ttsVolume);
+      }
+      showFloatingTag('哼! 别老戳我 💢');
       setInteraction('none');
       onPokeSpam();
       return;
     }
 
-    // Upper 45% = 4-frame hand-drawn headpat animation; lower body = playful 4-frame dodge poke!
+    // 4-zone vertical touch map: Head crown / Cheeks / Hands & gear / Lower feet
     const rect = e.currentTarget.getBoundingClientRect();
     const relY = (e.clientY - rect.top) / Math.max(1, rect.height);
-    if (relY <= 0.45) {
-      triggerTimedInteraction('headpat', 2400);
+    triggerSquishPulse();
+
+    if (relY <= 0.34) {
+      if (!settings.ttsMuted) voiceEngine.playHeadpatPurr(settings.ttsVolume);
+      if (isTsundereMadRef.current) {
+        isTsundereMadRef.current = false;
+        showFloatingTag('好吧…原谅你了 ♥');
+      } else {
+        const patTags = ['摸摸头 ♥', '嘿嘿～', '欧气充电 ♥'];
+        patIndexRef.current += 1;
+        showFloatingTag(patTags[patIndexRef.current % patTags.length]);
+      }
+      triggerTimedInteraction('headpat', 2600);
       onPetHeadpat?.();
+    } else if (relY <= 0.56) {
+      if (!settings.ttsMuted) voiceEngine.playCheekSquish(settings.ttsVolume);
+      const cheekTags = ['脸要圆啦! >_<', '呀、别捏脸！', '软乎乎的吧～', '干嘛偷捏我!'];
+      cheekIndexRef.current += 1;
+      showFloatingTag(cheekTags[cheekIndexRef.current % cheekTags.length]);
+      triggerTimedInteraction('cheek_pinch', 2200);
+      onCheekPinch?.();
+    } else if (relY <= 0.8) {
+      if (!settings.ttsMuted) voiceEngine.playSafeboxLatch(settings.ttsVolume);
+      gearToggleRef.current = !gearToggleRef.current;
+      if (gearToggleRef.current) {
+        showFloatingTag('数据飞刀·转!');
+        triggerTimedInteraction('dagger_trick', 3000);
+      } else {
+        showFloatingTag('藏进 3×3!');
+        triggerTimedInteraction('safebox_stuff', 3200);
+      }
     } else {
-      triggerTimedInteraction('poke_bounce', 1050);
+      if (!settings.ttsMuted) voiceEngine.playCheekSquish(settings.ttsVolume);
+      showFloatingTag('痒痒的别戳脚!');
+      triggerTimedInteraction('poke_bounce', 1100);
     }
+
     if (!settings.minimalPetUi) {
       setDockVisible(true);
     }
@@ -452,7 +565,12 @@ export const PetShell: React.FC<PetShellProps> = ({
         opacity: effectiveOpacity,
       }}
       onMouseEnter={() => setDockVisible(true)}
-      onMouseLeave={() => setDockVisible(false)}
+      onMouseLeave={() => {
+        setDockVisible(false);
+        headRubLastXRef.current = null;
+        headRubDirRef.current = 0;
+        headRubCountRef.current = 0;
+      }}
     >
       {/* Draggable / Interactive Compact Animated 2D Avatar Stage (Pinned Top-Right) */}
       <div
@@ -467,8 +585,8 @@ export const PetShell: React.FC<PetShellProps> = ({
         }}
         title={
           settings.lockPetDrag
-            ? '固定在右上角不挡视野 · 点头顶摸摸头 · 右键玩敲木鱼/甩飞刀/蹲草丛/塞安全箱 · 按住 Alt 可拖动'
-            : '点头顶摸摸头 · 右键打开互动菜单 · 拖拽移动 · 双击打开终端'
+            ? '头顶蹭一蹭摸摸头 · 捏脸颊会害羞 · 点腰间甩飞刀/安全箱 · 右键更多小互动 · 按住 Alt 可拖动'
+            : '点头顶/来回摩擦摸头 · 捏脸颊害羞 · 右键更多互动 · 拖拽移动 · 双击打开终端'
         }
       >
         <HackclawAvatar
@@ -479,6 +597,7 @@ export const PetShell: React.FC<PetShellProps> = ({
           live2dModelPath={settings.live2dModelPath}
           interaction={interaction}
           floatingTag={floatingTag}
+          squishPulseId={squishPulseId}
           facingDir={facingDir}
           dragTiltDeg={dragTiltDeg}
           justLanded={justLanded}
@@ -563,6 +682,9 @@ export const PetShell: React.FC<PetShellProps> = ({
             className="pet-ctx-item"
             onClick={() => {
               setMenuOpen(false);
+              triggerSquishPulse();
+              if (!settings.ttsMuted) voiceEngine.playHeadpatPurr(settings.ttsVolume);
+              showFloatingTag('摸摸头 ♥');
               triggerTimedInteraction('headpat', 2600);
               onPetHeadpat?.();
             }}
@@ -575,6 +697,7 @@ export const PetShell: React.FC<PetShellProps> = ({
             className={`pet-ctx-item ${interaction === 'wooden_fish' ? 'active' : ''}`}
             onClick={() => {
               setMenuOpen(false);
+              triggerSquishPulse();
               triggerWoodenFishKnock();
             }}
           >
@@ -586,6 +709,8 @@ export const PetShell: React.FC<PetShellProps> = ({
             className="pet-ctx-item"
             onClick={() => {
               setMenuOpen(false);
+              triggerSquishPulse();
+              if (!settings.ttsMuted) voiceEngine.playSafeboxLatch(settings.ttsVolume);
               showFloatingTag('数据飞刀·转!');
               triggerTimedInteraction('dagger_trick', 3400);
             }}
@@ -598,6 +723,7 @@ export const PetShell: React.FC<PetShellProps> = ({
             className={`pet-ctx-item ${interaction === 'bush_peek' ? 'active' : ''}`}
             onClick={() => {
               setMenuOpen(false);
+              triggerSquishPulse();
               showFloatingTag('暗中观察…');
               triggerTimedInteraction('bush_peek', 4800);
             }}
@@ -610,6 +736,8 @@ export const PetShell: React.FC<PetShellProps> = ({
             className="pet-ctx-item"
             onClick={() => {
               setMenuOpen(false);
+              triggerSquishPulse();
+              if (!settings.ttsMuted) voiceEngine.playSafeboxLatch(settings.ttsVolume);
               showFloatingTag('3×3 锁死!');
               triggerTimedInteraction('safebox_stuff', 3800);
             }}
@@ -622,6 +750,8 @@ export const PetShell: React.FC<PetShellProps> = ({
             className="pet-ctx-item"
             onClick={() => {
               setMenuOpen(false);
+              triggerSquishPulse();
+              if (!settings.ttsMuted) voiceEngine.playRedLootChime(settings.ttsVolume);
               triggerTimedInteraction('feed_red', 4200);
               onFeedRedLoot?.();
             }}
@@ -634,6 +764,7 @@ export const PetShell: React.FC<PetShellProps> = ({
             className={`pet-ctx-item ${interaction === 'croc_ride' ? 'active' : ''}`}
             onClick={() => {
               setMenuOpen(false);
+              triggerSquishPulse();
               if (interaction === 'croc_ride') {
                 if (interactionTimerRef.current) window.clearTimeout(interactionTimerRef.current);
                 setInteraction('none');
@@ -650,6 +781,8 @@ export const PetShell: React.FC<PetShellProps> = ({
             className="pet-ctx-item"
             onClick={() => {
               setMenuOpen(false);
+              triggerSquishPulse();
+              if (!settings.ttsMuted) voiceEngine.playTeaSip(settings.ttsVolume);
               triggerTimedInteraction('tea_heal', 3800);
               onTeaHeal?.();
             }}

@@ -174,6 +174,181 @@ class VoiceEngine {
     }
   }
 
+  private getOrResumeAudioCtx(): AudioContext | null {
+    try {
+      const AudioContextCtor = window.AudioContext || (window as any).webkitAudioContext;
+      if (!AudioContextCtor) return null;
+      if (!this.audioCtx) {
+        this.audioCtx = new AudioContextCtor();
+      }
+      if (this.audioCtx.state === 'suspended') {
+        void this.audioCtx.resume();
+      }
+      return this.audioCtx;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Soft warm ascending chime (~160ms, 0 API cost) for headpat / rubbing.
+   */
+  playHeadpatPurr(volume = 0.65) {
+    const ctx = this.getOrResumeAudioCtx();
+    if (!ctx) return;
+    try {
+      const now = ctx.currentTime;
+      const peak = Math.max(0.03, Math.min(0.3, volume * 0.28));
+      const notes = [
+        { freq: 523.25, start: now, dur: 0.085 },
+        { freq: 659.25, start: now + 0.065, dur: 0.11 },
+      ];
+      for (const n of notes) {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(n.freq, n.start);
+        gain.gain.setValueAtTime(0.001, n.start);
+        gain.gain.linearRampToValueAtTime(peak, n.start + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.0008, n.start + n.dur);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(n.start);
+        osc.stop(n.start + n.dur + 0.015);
+      }
+    } catch {
+      // ignore audio restrictions
+    }
+  }
+
+  /**
+   * Bouncy Q-jelly squish pitch bend (~140ms, 0 API cost) for cheek pinching & foot taps.
+   */
+  playCheekSquish(volume = 0.65) {
+    const ctx = this.getOrResumeAudioCtx();
+    if (!ctx) return;
+    try {
+      const now = ctx.currentTime;
+      const peak = Math.max(0.03, Math.min(0.28, volume * 0.26));
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(320, now);
+      osc.frequency.exponentialRampToValueAtTime(580, now + 0.065);
+      osc.frequency.exponentialRampToValueAtTime(410, now + 0.14);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(peak, now + 0.014);
+      gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.145);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.16);
+    } catch {
+      // ignore audio restrictions
+    }
+  }
+
+  /**
+   * Playful descending double pip (~150ms, 0 API cost) for tsundere spam-poke anger.
+   */
+  playTsundereBoop(volume = 0.65) {
+    const ctx = this.getOrResumeAudioCtx();
+    if (!ctx) return;
+    try {
+      const now = ctx.currentTime;
+      const peak = Math.max(0.03, Math.min(0.28, volume * 0.26));
+      const pips = [
+        { freq: 640, start: now, dur: 0.07 },
+        { freq: 460, start: now + 0.078, dur: 0.075 },
+      ];
+      for (const p of pips) {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(p.freq, p.start);
+        gain.gain.setValueAtTime(0.001, p.start);
+        gain.gain.linearRampToValueAtTime(peak, p.start + 0.008);
+        gain.gain.exponentialRampToValueAtTime(0.0008, p.start + p.dur);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(p.start);
+        osc.stop(p.start + p.dur + 0.012);
+      }
+    } catch {
+      // ignore audio restrictions
+    }
+  }
+
+  /**
+   * Crisp tactical metallic tick + coin chime (~160ms, 0 API cost) for gear / safebox.
+   */
+  playSafeboxLatch(volume = 0.65) {
+    const ctx = this.getOrResumeAudioCtx();
+    if (!ctx) return;
+    try {
+      const now = ctx.currentTime;
+      const peak = Math.max(0.03, Math.min(0.25, volume * 0.24));
+
+      const latchOsc = ctx.createOscillator();
+      const latchGain = ctx.createGain();
+      latchOsc.type = 'square';
+      latchOsc.frequency.setValueAtTime(1180, now);
+      latchGain.gain.setValueAtTime(0.001, now);
+      latchGain.gain.linearRampToValueAtTime(peak * 0.55, now + 0.004);
+      latchGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.036);
+      latchOsc.connect(latchGain);
+      latchGain.connect(ctx.destination);
+      latchOsc.start(now);
+      latchOsc.stop(now + 0.045);
+
+      const coinOsc = ctx.createOscillator();
+      const coinGain = ctx.createGain();
+      coinOsc.type = 'sine';
+      coinOsc.frequency.setValueAtTime(1568, now + 0.04);
+      coinGain.gain.setValueAtTime(0.001, now + 0.04);
+      coinGain.gain.linearRampToValueAtTime(peak, now + 0.048);
+      coinGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.155);
+      coinOsc.connect(coinGain);
+      coinGain.connect(ctx.destination);
+      coinOsc.start(now + 0.04);
+      coinOsc.stop(now + 0.17);
+    } catch {
+      // ignore audio restrictions
+    }
+  }
+
+  /**
+   * Soothing double water-drop sine (~170ms, 0 API cost) for tea heal.
+   */
+  playTeaSip(volume = 0.65) {
+    const ctx = this.getOrResumeAudioCtx();
+    if (!ctx) return;
+    try {
+      const now = ctx.currentTime;
+      const peak = Math.max(0.03, Math.min(0.25, volume * 0.24));
+      const drops = [
+        { freq: 440, start: now, dur: 0.075 },
+        { freq: 587.33, start: now + 0.085, dur: 0.095 },
+      ];
+      for (const d of drops) {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(d.freq, d.start);
+        osc.frequency.exponentialRampToValueAtTime(d.freq * 1.12, d.start + d.dur);
+        gain.gain.setValueAtTime(0.001, d.start);
+        gain.gain.linearRampToValueAtTime(peak, d.start + 0.01);
+        gain.gain.exponentialRampToValueAtTime(0.0008, d.start + d.dur);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(d.start);
+        osc.stop(d.start + d.dur + 0.015);
+      }
+    } catch {
+      // ignore audio restrictions
+    }
+  }
+
   subscribeLipSync(cb: LipSyncCallback): () => void {
     this.lipSyncListeners.add(cb);
     cb(this.currentLipSync.amplitude, this.currentLipSync.isSpeaking);

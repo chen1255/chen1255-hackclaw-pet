@@ -1783,3 +1783,93 @@ body.electron-transparent .companion-drawer {
   box-shadow: var(--shadow-bubble);
   animation: bubble-in 0.18s ease;
 }
+
+/* Tactile jelly squash-and-stretch impulse on pet touch */
+.hc-jelly-tap {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  transform-origin: 50% 92%;
+  animation: hc-jelly-tap-squish 0.34s cubic-bezier(0.22, 1.4, 0.36, 1);
+}
+
+@keyframes hc-jelly-tap-squish {
+  0% {
+    transform: scale(1, 1);
+  }
+  26% {
+    transform: scale(1.13, 0.86) translateY(4px);
+  }
+  58% {
+    transform: scale(0.94, 1.07) translateY(-4px);
+  }
+  82% {
+    transform: scale(1.03, 0.98);
+  }
+  100% {
+    transform: scale(1, 1);
+  }
+}
+
+.hc-interact-cheek_pinch .hc-photo-rig {
+  animation: hc-cheek-shy-wobble 0.62s ease-in-out infinite !important;
+}
+
+@keyframes hc-cheek-shy-wobble {
+  0%,
+  100% {
+    transform: scale(1, 1) rotate(0deg);
+  }
+  30% {
+    transform: scale(1.06, 0.94) rotate(-5.5deg) translateX(-3px);
+  }
+  65% {
+    transform: scale(1.04, 0.96) rotate(4.5deg) translateX(3px);
+  }
+}
+
+/* Cute voice preset switcher grid */
+.voice-preset-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.voice-preset-pill {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 7px 9px;
+  border-radius: 9px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  background: rgba(15, 23, 32, 0.6);
+  color: var(--text-primary);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.16s ease, background 0.16s ease, transform 0.12s ease;
+}
+
+.voice-preset-pill:hover {
+  border-color: rgba(45, 212, 191, 0.55);
+  background: rgba(45, 212, 191, 0.08);
+  transform: translateY(-1px);
+}
+
+.voice-preset-pill.active {
+  border-color: #fb7185;
+  background: linear-gradient(135deg, rgba(251, 113, 133, 0.18), rgba(45, 212, 191, 0.14));
+  box-shadow: 0 0 0 1px rgba(251, 113, 133, 0.25);
+}
+
+.voice-preset-name {
+  font-size: 12px;
+  font-weight: 700;
+  color: #f8fafc;
+}
+
+.voice-preset-tag {
+  font-size: 10.5px;
+  color: var(--text-secondary);
+}
+

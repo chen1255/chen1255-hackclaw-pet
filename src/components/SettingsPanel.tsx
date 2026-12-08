@@ -9,12 +9,21 @@ import {
 } from 'lucide-react';
 import type { ToxicLevel, UserSettings } from '@shared/types';
 
+const CUTE_QWEN_VOICE_PRESETS: Array<{ id: string; name: string; tag: string }> = [
+  { id: 'longanlingxi_v3.1', name: '龙安灵希', tag: '可爱甜美 · 陪伴推荐' },
+  { id: 'qiaoxiaojiao_v3.1', name: '乔小娇', tag: '俏丽可爱 · 撒娇灵动' },
+  { id: 'anyuqing_v3.1', name: '安语晴', tag: '元气甜妹 · 少女感' },
+  { id: 'xuxiaoqiao_v3.1', name: '徐小俏', tag: '自然俏皮 · 开黑搭子' },
+  { id: 'longhua_v3.1', name: '龙华', tag: '元气甜美 · 陪伴感' },
+  { id: 'longanhuan_v3.1', name: '龙安欢', tag: '默认多语种 · 开朗' },
+];
+
 interface SettingsPanelProps {
   settings: UserSettings;
   envKeyStatus?: { hasEnvLlmKey: boolean; hasEnvDashscopeKey: boolean };
   prewarmState?: { running: boolean; done: number; total: number; summary?: string };
   onUpdateSettings: (patch: Partial<UserSettings>) => void;
-  onTestVoice: () => void;
+  onTestVoice: (override?: Partial<UserSettings>) => void;
   onPrewarmVoices: () => void;
   onClearAudioCache: () => void;
   onClearAllLocalData: () => void;
@@ -273,7 +282,12 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               <span className="status-badge verified">环境变量已就绪</span>
             )}
           </div>
-          <button type="button" className="btn btn-primary" style={{ padding: '4px 9px', fontSize: 11.5 }} onClick={onTestVoice}>
+          <button
+            type="button"
+            className="btn btn-primary"
+            style={{ padding: '4px 9px', fontSize: 11.5 }}
+            onClick={() => onTestVoice()}
+          >
             试听音色
           </button>
         </div>
@@ -348,14 +362,39 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             </div>
           )}
 
+          <div className="field-row">
+            <label className="field-label">精选可爱女声音色快捷切换（千问 3.1 官方支持 · 点击即切并试听）</label>
+            <div className="voice-preset-grid">
+              {CUTE_QWEN_VOICE_PRESETS.map((preset) => {
+                const isActive = settings.ttsVoiceId === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    className={`voice-preset-pill ${isActive ? 'active' : ''}`}
+                    onClick={() => {
+                      onUpdateSettings({ ttsVoiceId: preset.id });
+                      onTestVoice({ ttsVoiceId: preset.id });
+                    }}
+                  >
+                    <span className="voice-preset-name">
+                      {preset.name} {isActive ? '✓' : ''}
+                    </span>
+                    <span className="voice-preset-tag">{preset.tag}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           <div className="field-inline">
             <div className="field-row">
-              <label className="field-label">音色 ID（专属音色 / 系统音色）</label>
+              <label className="field-label">音色 ID（专属音色 / 自定义 ID）</label>
               <input
                 className="input mono"
                 value={settings.ttsVoiceId}
                 onChange={(e) => onUpdateSettings({ ttsVoiceId: e.target.value })}
-                placeholder="longanhuan_v3.1 或专属音色 ID"
+                placeholder="longanlingxi_v3.1 或专属音色 ID"
               />
             </div>
             <div className="field-row">
@@ -369,7 +408,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
           </div>
 
           <label className="toggle-row">
-            <span>随场景下发自然语言情绪指令 instruction（仅支持指令的音色开启）</span>
+            <span>随场景启用情绪指令与千问 3.1 拟声表达（[giggles] 轻笑 / 惊喜 / 悄悄话 / 傲娇哼声）</span>
             <input
               type="checkbox"
               checked={settings.ttsEnableEmotionInstruction}

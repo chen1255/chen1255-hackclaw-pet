@@ -105,6 +105,38 @@ const VOICE_STYLE_PRESET_HINTS: Record<'natural' | 'lively' | 'cool' | 'sweet', 
   sweet: '请用自然流畅的中文表达，软萌温柔、尾音略带笑意与撒娇感，亲切粘人。',
 };
 
+const QWEN_AUDIO_EMOTION_TAGS: Record<EmotionId, string> = {
+  ecstatic: '[gasp][excited]',
+  happy: '[giggles]',
+  excited: '[excited]',
+  smug: '[mischievously]',
+  quiet: '[whispers]',
+  sad: '[sighing][empathetic]',
+  worried: '[empathetic]',
+  empathetic: '[empathetic]',
+  caring: '[empathetic]',
+  annoyed: '[snorts]',
+  sleepy: '[tired]',
+  bored: '[bored]',
+  expectant: '[amazed]',
+  energetic: '',
+};
+
+export function decorateTextWithQwenAudioTags(
+  text: string,
+  model: string,
+  emotion?: EmotionId,
+  enableEmotionTags = true,
+): string {
+  const trimmed = text.trim();
+  if (!enableEmotionTags || !emotion || !trimmed) return text;
+  if (!model.trim().toLowerCase().startsWith('qwen-audio-3.')) return text;
+  if (/^\[[a-z\s]+\]/i.test(trimmed)) return text;
+
+  const tag = QWEN_AUDIO_EMOTION_TAGS[emotion];
+  return tag ? `${tag}${text}` : text;
+}
+
 export function buildQwenWsRunTaskPayload(params: {
   taskId: string;
   model: string;
@@ -653,10 +685,16 @@ export async function callQwenAudioWsTts(
         const event = msg?.header?.event;
 
         if (event === 'task-started') {
+          const expressiveText = decorateTextWithQwenAudioTags(
+            cleanText,
+            model,
+            payload.emotion,
+            payload.settings.ttsEnableEmotionInstruction !== false,
+          );
           ws.send(
             JSON.stringify({
               header: { action: 'continue-task', task_id: taskId, streaming: 'duplex' },
-              payload: { input: { text: cleanText } },
+              payload: { input: { text: expressiveText } },
             }),
           );
           ws.send(

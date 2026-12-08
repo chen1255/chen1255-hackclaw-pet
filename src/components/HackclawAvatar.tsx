@@ -15,6 +15,7 @@ import { voiceEngine } from '../services/voiceEngine';
 export type PetInteractionAnim =
   | 'none'
   | 'headpat'
+  | 'cheek_pinch'
   | 'feed_red'
   | 'croc_ride'
   | 'poke_bounce'
@@ -51,6 +52,7 @@ interface HackclawAvatarProps {
   live2dModelPath: string;
   interaction?: PetInteractionAnim;
   floatingTag?: { id: number; text: string } | null;
+  squishPulseId?: number;
   facingDir?: 'left' | 'right';
   dragTiltDeg?: number;
   justLanded?: boolean;
@@ -206,6 +208,60 @@ const PhotoSceneFxOverlay: React.FC<{
             d="M52 72 L54 65 L56 72 L63 74 L56 76 L54 83 L52 76 L45 74 Z"
             fill="#fde047"
           />
+        </g>
+      )}
+
+      {interaction === 'cheek_pinch' && (
+        <g>
+          <ellipse cx="94" cy="108" rx="11" ry="6" fill="#fb7185" opacity="0.45" />
+          <ellipse cx="146" cy="108" rx="11" ry="6" fill="#fb7185" opacity="0.45" />
+          <text
+            x="87"
+            y="110"
+            fill="#ffe4e6"
+            fontSize="8.5"
+            fontWeight="700"
+            opacity="0.85"
+          >
+            〃
+          </text>
+          <text
+            x="140"
+            y="110"
+            fill="#ffe4e6"
+            fontSize="8.5"
+            fontWeight="700"
+            opacity="0.85"
+          >
+            〃
+          </text>
+          <text x="52" y="64" fill="#fb7185" fontSize="15" fontWeight="800" className="hc-float-particle">
+            ＞＜
+          </text>
+          <path
+            className="hc-float-particle"
+            style={{ animationDelay: '0.2s' }}
+            d="M186 56 L189 49 L192 56 L199 59 L192 62 L189 69 L186 62 L179 59 Z"
+            fill="#f472b6"
+          />
+        </g>
+      )}
+
+      {/* Always-visible tsundere comic anger mark when spam-poked */}
+      {actionId === 'dodge' && interaction === 'none' && (
+        <g>
+          <g transform="translate(182 48)" stroke="#ef4444" strokeWidth="3" strokeLinecap="round" fill="none">
+            <path d="M-8 -8 L-2 -2 L-8 4" />
+            <path d="M8 -8 L2 -2 L8 4" />
+            <path d="M-8 10 L-2 4 L4 10" />
+            <path d="M8 10 L2 4" />
+          </g>
+          <g transform="translate(48 64)" className="hc-float-particle">
+            <rect x="-24" y="-11" width="48" height="22" rx="11" fill="#4c0519" stroke="#fb7185" strokeWidth="2" />
+            <text x="0" y="3" textAnchor="middle" fill="#fecdd3" fontSize="10" fontWeight="800">
+              别戳啦!
+            </text>
+          </g>
         </g>
       )}
 
@@ -453,24 +509,6 @@ const PhotoSceneFxOverlay: React.FC<{
         </g>
       )}
 
-      {/* 13. Poked Dodge: Tsundere Anger Mark + Blush Sparks */}
-      {actionId === 'dodge' && (
-        <g>
-          <g transform="translate(184 48)" stroke="#ef4444" strokeWidth="3" strokeLinecap="round" fill="none">
-            <path d="M-8 -8 L-2 -2 L-8 4" />
-            <path d="M8 -8 L2 -2 L8 4" />
-            <path d="M-8 10 L-2 4 L4 10" />
-            <path d="M8 10 L2 4" />
-          </g>
-          <g transform="translate(46 66)" className="hc-float-particle">
-            <rect x="-24" y="-11" width="48" height="22" rx="11" fill="#4c0519" stroke="#fb7185" strokeWidth="2" />
-            <text x="0" y="3" textAnchor="middle" fill="#fecdd3" fontSize="10" fontWeight="800">
-              别戳啦!
-            </text>
-          </g>
-        </g>
-      )}
-
       {/* 14. Season Event: Glowing Supply Crate + Festive Sparkles */}
       {actionId === 'unbox' && (
         <g>
@@ -524,6 +562,7 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
   live2dModelPath,
   interaction = 'none',
   floatingTag = null,
+  squishPulseId = 0,
   facingDir = 'left',
   dragTiltDeg = 0,
   justLanded = false,
@@ -532,8 +571,23 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
   const [mouthOpen, setMouthOpen] = useState(0);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [isBlinking, setIsBlinking] = useState(false);
+  const [isSquishing, setIsSquishing] = useState(false);
   const [gaze, setGaze] = useState({ x: 0, y: 0 });
   const [tilt, setTilt] = useState({ rx: 0, ry: 0 });
+
+  useEffect(() => {
+    if (!squishPulseId) return;
+    setIsSquishing(false);
+    let timer = 0;
+    const raf = window.requestAnimationFrame(() => {
+      setIsSquishing(true);
+      timer = window.setTimeout(() => setIsSquishing(false), 340);
+    });
+    return () => {
+      window.cancelAnimationFrame(raf);
+      if (timer) window.clearTimeout(timer);
+    };
+  }, [squishPulseId]);
 
   // Subscribe to real-time 60fps lip-sync locally so parent App tree stays 0-rerender during speech
   useEffect(() => {
@@ -591,6 +645,7 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
   // Resolve multi-frame 2D animation clip for current interaction / scene
   const activeClipId: AnimationClipId | null = (() => {
     if (avatarMode === 'chibi_svg') return null;
+    if (interaction === 'cheek_pinch') return 'headpat';
     if (interaction !== 'none') return interaction;
     if (outfit === 'ai_unified') {
       if (actionId === 'wave') return 'idle';
@@ -640,21 +695,23 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
     const activeAura =
       interaction === 'headpat'
         ? 'rgba(244, 114, 182, 0.36)'
-        : interaction === 'croc_ride'
-          ? 'rgba(74, 222, 128, 0.32)'
-          : interaction === 'feed_red'
-            ? 'rgba(250, 204, 21, 0.44)'
-            : interaction === 'tea_heal'
-              ? 'rgba(52, 211, 153, 0.36)'
-              : interaction === 'wooden_fish'
-                ? 'rgba(250, 204, 21, 0.38)'
-                : interaction === 'dagger_trick'
-                  ? 'rgba(45, 212, 191, 0.4)'
-                  : interaction === 'bush_peek'
-                    ? 'rgba(74, 222, 128, 0.3)'
-                    : interaction === 'safebox_stuff'
-                      ? 'rgba(52, 211, 153, 0.4)'
-                      : baseSpec.auraColor;
+        : interaction === 'cheek_pinch'
+          ? 'rgba(251, 113, 133, 0.42)'
+          : interaction === 'croc_ride'
+            ? 'rgba(74, 222, 128, 0.32)'
+            : interaction === 'feed_red'
+              ? 'rgba(250, 204, 21, 0.44)'
+              : interaction === 'tea_heal'
+                ? 'rgba(52, 211, 153, 0.36)'
+                : interaction === 'wooden_fish'
+                  ? 'rgba(250, 204, 21, 0.38)'
+                  : interaction === 'dagger_trick'
+                    ? 'rgba(45, 212, 191, 0.4)'
+                    : interaction === 'bush_peek'
+                      ? 'rgba(74, 222, 128, 0.3)'
+                      : interaction === 'safebox_stuff'
+                        ? 'rgba(52, 211, 153, 0.4)'
+                        : baseSpec.auraColor;
 
     const speakLift = isSpeaking ? -Math.min(4, mouthOpen * 6) : 0;
     const speakScaleX = isSpeaking ? 1 + mouthOpen * 0.022 : 1;
@@ -698,27 +755,29 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
           }}
         />
         <div className="hc-body-rig hc-photo-rig">
-          <img
-            key={`${outfit}-${activeClipId ?? baseSpec.fileName}`}
-            src={activeSrc}
-            alt="骇爪小麦 2D 动画立绘"
-            className="hc-photo-sprite"
-            draggable={false}
-            onError={(e) => {
-              const img = e.currentTarget;
-              if (!img.dataset.retried) {
-                img.dataset.retried = '1';
-                img.src = `${activeSrc}?r=${Date.now()}`;
-              } else if (img.dataset.retried === '1') {
-                img.dataset.retried = '2';
-                img.src = './sprites/chibi_tactical_main.png';
-              }
-            }}
-            style={{
-              transform: spriteTransform,
-              filter: baseSpec.filter,
-            }}
-          />
+          <div className={isSquishing ? 'hc-jelly-tap' : ''}>
+            <img
+              key={`${outfit}-${activeClipId ?? baseSpec.fileName}`}
+              src={activeSrc}
+              alt="骇爪小麦 2D 动画立绘"
+              className="hc-photo-sprite"
+              draggable={false}
+              onError={(e) => {
+                const img = e.currentTarget;
+                if (!img.dataset.retried) {
+                  img.dataset.retried = '1';
+                  img.src = `${activeSrc}?r=${Date.now()}`;
+                } else if (img.dataset.retried === '1') {
+                  img.dataset.retried = '2';
+                  img.src = './sprites/chibi_tactical_main.png';
+                }
+              }}
+              style={{
+                transform: spriteTransform,
+                filter: baseSpec.filter,
+              }}
+            />
+          </div>
         </div>
         <PhotoSceneFxOverlay
           actionId={actionId}

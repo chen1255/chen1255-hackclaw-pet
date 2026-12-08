@@ -1025,6 +1025,18 @@ export const App: React.FC = () => {
     setExternalFloatingTag({ id: Date.now(), text: '🎙️ 听你说…' });
   }, []);
 
+  const lastCheekSpeakAtRef = useRef(0);
+  const handleCheekPinch = useCallback(() => {
+    const line = `呀、别老捏人家脸啦${settings.userTitle}，再捏真的要变圆了！`;
+    setActiveEmotion('happy');
+    setBubbleText(line);
+    const now = Date.now();
+    if (now - lastCheekSpeakAtRef.current >= 8000) {
+      lastCheekSpeakAtRef.current = now;
+      void speakLine(line, 'happy', '娇俏羞怯', true, false);
+    }
+  }, [settings.userTitle, speakLine]);
+
   const {
     isCapturingScreen,
     liveWatchEnabled,
@@ -1381,21 +1393,24 @@ export const App: React.FC = () => {
               showToast('今日战况记忆已重置');
             }}
             onUpdateSettings={handleUpdateSettings}
-            onTestVoice={async () => {
+            onTestVoice={async (override) => {
+              const effectiveSettings = override ? { ...settings, ...override } : settings;
               voiceEngine.resetQwenCircuit();
-              const sample = `通讯频道测试正常！${settings.userTitle}，我是骇爪小麦，今天的密码我已经准备帮你破译啦～`;
+              const sample = `嘿嘿，通讯频道连接成功啦！${effectiveSettings.userTitle}，我是你的战术搭子骇爪小麦，今天也要把把出大红哦～`;
               setBubbleText(sample);
               const res = await voiceEngine.speak({
                 text: sample,
-                emotion: 'energetic',
-                voiceStyle: '轻快',
+                emotion: 'happy',
+                voiceStyle: '轻快甜美',
                 cacheable: false,
-                settings,
+                settings: effectiveSettings,
               });
               if (res.error) {
                 showToast(`试听提示：${res.error}`);
               } else if (res.mode === 'qwen_live' || res.mode === 'qwen_cached') {
-                showToast(`千问真音色 (${settings.ttsModel} · ${settings.ttsVoiceId}) 试听播放中`);
+                showToast(
+                  `千问真音色 (${effectiveSettings.ttsModel} · ${effectiveSettings.ttsVoiceId}) 试听播放中`,
+                );
               } else if (res.mode === 'browser_tts') {
                 showToast('已使用本地免费语音（Windows/浏览器女声）播报');
               } else if (res.mode === 'muted') {
@@ -1470,6 +1485,7 @@ export const App: React.FC = () => {
           setActiveEmotion('happy');
           setActiveAction('wave');
         }}
+        onCheekPinch={handleCheekPinch}
         onFeedRedLoot={() => {
           triggerScene('red_loot', {
             customText: `哇哇哇谢谢${settings.userTitle}投喂的大红！金条呼吸机非洲之心全抱怀里啦，金图纸一个宝贝！`,
