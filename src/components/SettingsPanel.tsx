@@ -254,7 +254,9 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               lineHeight: 1.5,
             }}
           >
-            支持单 Key 通吃：不填混元 Key 时，只要下方填了阿里百炼千问 Key，也会自动用{' '}
+            支持单 Key 通吃：不填混元 Key 时，只要下方填了阿里百炼 / 千问 AI 平台 Key（支持{' '}
+            <span className="mono">sk-ws-...</span> 自动直连{' '}
+            <span className="mono">cn-beijing.maas.qianwenaiapi.com</span>），也会自动用{' '}
             <span className="mono">qwen-plus</span> / <span className="mono">qwen-vl-plus</span>{' '}
             完成对话 + 看画面 + 语音。
           </div>
@@ -312,8 +314,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 value={settings.ttsModel}
                 onChange={(e) => onUpdateSettings({ ttsModel: e.target.value })}
               >
-                <option value="qwen-audio-3.1-tts-plus">qwen-audio-3.1-tts-plus（WS 推荐）</option>
-                <option value="qwen-audio-3.1-tts-flash">qwen-audio-3.1-tts-flash（WS 极速）</option>
+                <option value="qwen-audio-3.1-tts-flash">qwen-audio-3.1-tts-flash（WS 极速推荐）</option>
+                <option value="qwen-audio-3.1-tts-plus">qwen-audio-3.1-tts-plus（WS 高质）</option>
                 <option value="qwen-audio-3.0-tts-plus">qwen-audio-3.0-tts-plus（WS）</option>
                 <option value="cosyvoice-v3-plus">cosyvoice-v3-plus（WS 复刻兼容）</option>
                 <option value="qwen3-tts-flash">qwen3-tts-flash（HTTP）</option>

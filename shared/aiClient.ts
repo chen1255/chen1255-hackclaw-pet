@@ -11,7 +11,11 @@ import { isNonRetryableTtsError } from './ttsError';
 
 export const DEFAULT_QWEN_AUDIO_WS_URL = 'wss://cn-beijing.maas.qianwenaiapi.com/api-ws/v1/inference';
 
-function resolveDashScopeHosts(region: 'beijing' | 'singapore' | 'custom', customUrl?: string): {
+export function resolveDashScopeHosts(
+  region: 'beijing' | 'singapore' | 'custom',
+  customUrl?: string,
+  apiKey?: string,
+): {
   nativeTtsUrl: string;
   compatibleChatUrl: string;
   defaultWsUrl: string;
@@ -25,10 +29,19 @@ function resolveDashScopeHosts(region: 'beijing' | 'singapore' | 'custom', custo
       defaultWsUrl: wsClean.includes('/api-ws/') ? wsClean : `${wsClean}/api-ws/v1/inference`,
     };
   }
-  const host =
-    region === 'singapore' ? 'https://dashscope-intl.aliyuncs.com' : 'https://dashscope.aliyuncs.com';
-  const wsHost =
-    region === 'singapore'
+  const isQianwenPlatformKey = Boolean(apiKey?.trim().startsWith('sk-ws-'));
+  const host = isQianwenPlatformKey
+    ? region === 'singapore'
+      ? 'https://maas.qwencloudapi.com'
+      : 'https://cn-beijing.maas.qianwenaiapi.com'
+    : region === 'singapore'
+      ? 'https://dashscope-intl.aliyuncs.com'
+      : 'https://dashscope.aliyuncs.com';
+  const wsHost = isQianwenPlatformKey
+    ? region === 'singapore'
+      ? 'wss://maas.qwencloudapi.com/api-ws/v1/inference'
+      : DEFAULT_QWEN_AUDIO_WS_URL
+    : region === 'singapore'
       ? 'wss://dashscope-intl.aliyuncs.com/api-ws/v1/inference'
       : DEFAULT_QWEN_AUDIO_WS_URL;
   return {
@@ -86,10 +99,10 @@ export function shouldUseQwenWsTts(model: string): boolean {
 }
 
 const VOICE_STYLE_PRESET_HINTS: Record<'natural' | 'lively' | 'cool' | 'sweet', string> = {
-  natural: '像真人朋友在语音频道日常聊天一样自然松弛，不要播音腔，停顿呼吸自然。',
-  lively: '灵动活泼、语调轻快有少女感，像爱接梗开玩笑的元气开黑搭子。',
-  cool: '微酷微哑、声线偏稳重冷静，像专业黑客干员在耳麦里淡定报点。',
-  sweet: '软萌温柔、尾音略带笑意与撒娇感，亲切粘人。',
+  natural: '请用自然流畅的中文表达，像真人朋友在语音频道日常聊天一样自然松弛，不要播音腔，停顿呼吸自然。',
+  lively: '请用自然流畅的中文表达，灵动活泼、语调轻快有少女感，像爱接梗开玩笑的元气开黑搭子。',
+  cool: '请用自然流畅的中文表达，微酷微哑、声线偏稳重冷静，像专业黑客干员在耳麦里淡定报点。',
+  sweet: '请用自然流畅的中文表达，软萌温柔、尾音略带笑意与撒娇感，亲切粘人。',
 };
 
 export function buildQwenWsRunTaskPayload(params: {
@@ -118,16 +131,23 @@ export function buildQwenWsRunTaskPayload(params: {
   const finalPitch = Number(
     Math.max(0.8, Math.min(1.2, prosody.pitch * userPitchMul * presetPitchBias)).toFixed(2),
   );
+  const isQwenAudioModel = params.model.trim().toLowerCase().startsWith('qwen-audio-');
   const parameters: Record<string, unknown> = {
     text_type: 'PlainText',
     voice: params.voice,
     format: 'mp3',
-    sample_rate: 22050,
+    sample_rate: 24000,
     volume: 50,
     rate: finalRate,
     pitch: finalPitch,
     enable_ssml: false,
   };
+
+  if (isQwenAudioModel) {
+    parameters.bit_rate = 128;
+    parameters.language_hints = ['zh'];
+    parameters.enable_markdown_filter = true;
+  }
 
   if (params.enableInstruction) {
     const presetHint = VOICE_STYLE_PRESET_HINTS[params.stylePreset ?? 'natural'];
@@ -188,6 +208,7 @@ export function resolveEffectiveLlmConfig(payload: ChatRequestPayload): Resolved
     const hosts = resolveDashScopeHosts(
       payload.settings.dashscopeRegion || 'beijing',
       payload.settings.dashscopeCustomUrl,
+      dsKey,
     );
     return {
       provider: 'dashscope',
@@ -552,9 +573,10 @@ export async function callQwenAudioWsTts(
   const { defaultWsUrl } = resolveDashScopeHosts(
     payload.settings.dashscopeRegion || 'beijing',
     payload.settings.dashscopeCustomUrl,
+    apiKey,
   );
   const wsUrl = (payload.settings.ttsWsUrl || defaultWsUrl).trim();
-  const model = (payload.settings.ttsModel || 'qwen-audio-3.1-tts-plus').trim();
+  const model = (payload.settings.ttsModel || 'qwen-audio-3.1-tts-flash').trim();
   const voice = (payload.settings.ttsVoiceId || 'longanhuan_v3.1').trim();
   const cleanText = payload.text.trim().slice(0, 600);
   const taskId = crypto.randomUUID();
@@ -768,7 +790,7 @@ export async function callQwenTts(payload: TtsRequestPayload): Promise<{
     return { ok: false, error: 'NO_API_KEY' };
   }
 
-  const model = (payload.settings.ttsModel || 'qwen-audio-3.1-tts-plus').trim();
+  const model = (payload.settings.ttsModel || 'qwen-audio-3.1-tts-flash').trim();
   if (shouldUseQwenWsTts(model)) {
     return callQwenAudioWsTts(payload, apiKey);
   }
@@ -776,6 +798,7 @@ export async function callQwenTts(payload: TtsRequestPayload): Promise<{
   const { nativeTtsUrl } = resolveDashScopeHosts(
     payload.settings.dashscopeRegion || 'beijing',
     payload.settings.dashscopeCustomUrl,
+    apiKey,
   );
   const voice = (payload.settings.ttsVoiceId || 'Cherry').trim();
   const cleanText = payload.text.trim().slice(0, 580);
@@ -868,6 +891,7 @@ export async function callQwenAsr(payload: AsrRequestPayload): Promise<{
   const { compatibleChatUrl } = resolveDashScopeHosts(
     payload.settings.dashscopeRegion || 'beijing',
     payload.settings.dashscopeCustomUrl,
+    apiKey,
   );
   const model = (payload.settings.asrModel || 'qwen3-asr-flash').trim();
   const mime = payload.mimeType || 'audio/wav';

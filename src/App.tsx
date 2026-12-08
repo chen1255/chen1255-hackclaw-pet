@@ -211,6 +211,13 @@ export const App: React.FC = () => {
         mergedSettings.ttsEnableEmotionInstruction = DEFAULT_SETTINGS.ttsEnableEmotionInstruction;
       }
       try {
+        if (
+          !localStorage.getItem('hackclaw_tts_31_flash_v1') &&
+          mergedSettings.ttsModel === 'qwen-audio-3.1-tts-plus'
+        ) {
+          mergedSettings.ttsModel = 'qwen-audio-3.1-tts-flash';
+          localStorage.setItem('hackclaw_tts_31_flash_v1', '1');
+        }
         if (!localStorage.getItem('hackclaw_photo_2d_v1') && savedSettings.avatarMode === 'chibi_svg') {
           mergedSettings.avatarMode = 'photo_scene';
           localStorage.setItem('hackclaw_photo_2d_v1', '1');
@@ -1107,6 +1114,9 @@ export const App: React.FC = () => {
         }
         if (
           patch.dashscopeApiKey !== undefined ||
+          patch.dashscopeRegion !== undefined ||
+          patch.dashscopeCustomUrl !== undefined ||
+          patch.ttsWsUrl !== undefined ||
           patch.ttsModel !== undefined ||
           patch.ttsVoiceId !== undefined
         ) {
@@ -1385,7 +1395,7 @@ export const App: React.FC = () => {
               if (res.error) {
                 showToast(`试听提示：${res.error}`);
               } else if (res.mode === 'qwen_live' || res.mode === 'qwen_cached') {
-                showToast(`千问专属音色 (${settings.ttsVoiceId}) 试听播放中`);
+                showToast(`千问真音色 (${settings.ttsModel} · ${settings.ttsVoiceId}) 试听播放中`);
               } else if (res.mode === 'browser_tts') {
                 showToast('已使用本地免费语音（Windows/浏览器女声）播报');
               } else if (res.mode === 'muted') {

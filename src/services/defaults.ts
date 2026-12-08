@@ -24,7 +24,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
   dashscopeRegion: 'beijing',
   dashscopeCustomUrl: '',
   ttsWsUrl: 'wss://cn-beijing.maas.qianwenaiapi.com/api-ws/v1/inference',
-  ttsModel: 'qwen-audio-3.1-tts-plus',
+  ttsModel: 'qwen-audio-3.1-tts-flash',
   ttsVoiceId: 'longanhuan_v3.1',
   ttsEnableEmotionInstruction: true,
   asrModel: 'qwen3-asr-flash',

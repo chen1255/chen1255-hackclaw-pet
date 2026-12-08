@@ -23,7 +23,11 @@ import {
   REFERENCE_BLACKSITE_PROFITS,
   REFERENCE_MARKET_PRICES,
 } from '../src/data/gameKnowledge';
-import { buildQwenWsRunTaskPayload, shouldUseQwenWsTts } from '../shared/aiClient';
+import {
+  buildQwenWsRunTaskPayload,
+  resolveDashScopeHosts,
+  shouldUseQwenWsTts,
+} from '../shared/aiClient';
 import { analyzeDeltaForceFrameBgra } from '../shared/visualTrigger';
 import {
   AdaptiveVoiceDetector,
@@ -617,6 +621,69 @@ describe('Qwen TTS Quota & Auth Circuit-Breaker Classifier (shared/ttsError)', (
       if (prevHy4 !== undefined) process.env.HY4_API_KEY = prevHy4;
       if (prevDash !== undefined) process.env.DASHSCOPE_API_KEY = prevDash;
     }
+  });
+
+  it('defaults to qwen-audio-3.1-tts-flash (24kHz/128kbps) and routes sk-ws keys to qianwenaiapi.com', async () => {
+    const { resolveEffectiveLlmConfig } = await import('../shared/aiClient');
+
+    expect(DEFAULT_SETTINGS.ttsModel).toBe('qwen-audio-3.1-tts-flash');
+    expect(DEFAULT_SETTINGS.ttsVoiceId).toBe('longanhuan_v3.1');
+    expect(DEFAULT_SETTINGS.ttsWsUrl).toBe('wss://cn-beijing.maas.qianwenaiapi.com/api-ws/v1/inference');
+
+    const flashFrame = buildQwenWsRunTaskPayload({
+      taskId: 'task-flash',
+      model: 'qwen-audio-3.1-tts-flash',
+      voice: 'longanhuan_v3.1',
+      emotion: 'energetic',
+      enableInstruction: true,
+    });
+    expect(flashFrame.payload.parameters.sample_rate).toBe(24000);
+    expect(flashFrame.payload.parameters.bit_rate).toBe(128);
+    expect(flashFrame.payload.parameters.language_hints).toEqual(['zh']);
+    expect(flashFrame.payload.parameters.enable_markdown_filter).toBe(true);
+
+    const cosyFrame = buildQwenWsRunTaskPayload({
+      taskId: 'task-cosy',
+      model: 'cosyvoice-v3-plus',
+      voice: 'longanyang',
+      emotion: 'energetic',
+    });
+    expect(cosyFrame.payload.parameters.sample_rate).toBe(24000);
+    expect(cosyFrame.payload.parameters.bit_rate).toBeUndefined();
+    expect(cosyFrame.payload.parameters.language_hints).toBeUndefined();
+    expect(cosyFrame.payload.parameters.enable_markdown_filter).toBeUndefined();
+
+    const bjWsHosts = resolveDashScopeHosts('beijing', '', 'sk-ws-test-key');
+    expect(bjWsHosts.compatibleChatUrl).toBe(
+      'https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1/chat/completions',
+    );
+    expect(bjWsHosts.defaultWsUrl).toBe('wss://cn-beijing.maas.qianwenaiapi.com/api-ws/v1/inference');
+
+    const sgWsHosts = resolveDashScopeHosts('singapore', '', 'sk-ws-test-key');
+    expect(sgWsHosts.compatibleChatUrl).toBe(
+      'https://maas.qwencloudapi.com/compatible-mode/v1/chat/completions',
+    );
+    expect(sgWsHosts.defaultWsUrl).toBe('wss://maas.qwencloudapi.com/api-ws/v1/inference');
+
+    const legacyHosts = resolveDashScopeHosts('beijing', '', 'sk-legacy');
+    expect(legacyHosts.compatibleChatUrl).toBe(
+      'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions',
+    );
+
+    const wsLlm = resolveEffectiveLlmConfig({
+      messages: [{ role: 'user', content: '测试路由' }],
+      settings: {
+        llmBaseUrl: 'https://tokenhub.tencentmaas.com/v1',
+        llmApiKey: '',
+        llmModel: 'hy4-flash',
+        disableThinking: true,
+        dashscopeApiKey: 'sk-ws-test-key',
+        dashscopeRegion: 'beijing',
+        dashscopeCustomUrl: '',
+      },
+    });
+    expect(wsLlm?.provider).toBe('dashscope');
+    expect(wsLlm?.baseUrl).toBe('https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1');
   });
 });
 

@@ -83,7 +83,7 @@ class VoiceEngine {
   private recSampleRate = 16000;
 
   private getQwenKeySig(settings: UserSettings): string {
-    return `${settings.dashscopeApiKey.trim()}|${settings.ttsModel.trim()}|${settings.ttsVoiceId.trim()}`;
+    return `${settings.dashscopeApiKey.trim()}|${settings.ttsWsUrl.trim()}|${settings.ttsModel.trim()}|${settings.ttsVoiceId.trim()}`;
   }
 
   getQwenCircuitStatus(settings: UserSettings): { broken: boolean; reason: string | null } {
