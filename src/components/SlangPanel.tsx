@@ -3,7 +3,6 @@ import {
   BookOpen,
   Brain,
   Check,
-  Heart,
   MessageCircleQuestion,
   Mic2,
   Plus,
@@ -18,14 +17,12 @@ import {
 } from 'lucide-react';
 import type {
   BattleHistoryDay,
-  BondProgress,
   DailyBattleMemory,
   LongTermMemoryNote,
   SlangEntry,
   StreamerQuoteEntry,
   UnknownSlangCandidate,
 } from '@shared/types';
-import { getBondTier } from '../data/bond';
 import { renderQuoteDelivery } from '../data/streamerQuotes';
 
 interface SlangPanelProps {
@@ -35,10 +32,8 @@ interface SlangPanelProps {
   enableStreamerQuotes: boolean;
   battleMemory: DailyBattleMemory;
   battleHistory: BattleHistoryDay[];
-  bondProgress: BondProgress;
   longTermNotes: LongTermMemoryNote[];
   unknownSlangQueue: UnknownSlangCandidate[];
-  onPetHeadpat: () => void;
   onAskExplain: (term: string) => void;
   onAddCustomSlang: (entry: Omit<SlangEntry, 'id' | 'isCustom'>) => void;
   onToggleStreamerQuotes: (enabled: boolean) => void;
@@ -59,10 +54,8 @@ export const SlangPanel: React.FC<SlangPanelProps> = ({
   enableStreamerQuotes,
   battleMemory,
   battleHistory,
-  bondProgress,
   longTermNotes,
   unknownSlangQueue,
-  onPetHeadpat,
   onAskExplain,
   onAddCustomSlang,
   onToggleStreamerQuotes,
@@ -96,7 +89,6 @@ export const SlangPanel: React.FC<SlangPanelProps> = ({
   const [newExample, setNewExample] = useState('');
   const [newMemoryNote, setNewMemoryNote] = useState('');
 
-  const { tier, progressPct, xpToNext } = getBondTier(bondProgress.xp);
   const tones = ['全部', '自嘲', '调侃', '鼓励', '庆祝', '吐槽', '安慰', '中性'];
 
   const streamerTabs = useMemo(() => {
@@ -208,68 +200,6 @@ export const SlangPanel: React.FC<SlangPanelProps> = ({
 
   return (
     <div className="panel-scroll">
-      {/* F-06 Free Companion Bond System */}
-      <div className="section-card">
-        <div className="section-header">
-          <div className="section-title">
-            <Heart size={14} color="#fb7185" />
-            <span>亲密度羁绊（F-06 · 纯免费）</span>
-            <span className="status-badge manual">
-              Lv.{tier.level} {tier.title}
-            </span>
-          </div>
-          <button
-            type="button"
-            className="btn btn-primary"
-            style={{ padding: '4px 9px', fontSize: 11 }}
-            onClick={onPetHeadpat}
-          >
-            <Sparkles size={11} />
-            摸摸头 +3
-          </button>
-        </div>
-
-        <div
-          style={{
-            height: 7,
-            borderRadius: 999,
-            background: 'rgba(148, 163, 184, 0.16)',
-            overflow: 'hidden',
-            marginBottom: 7,
-          }}
-        >
-          <div
-            style={{
-              width: `${progressPct}%`,
-              height: '100%',
-              background: 'linear-gradient(90deg, #2dd4bf, #fb7185)',
-              transition: 'width 0.3s ease',
-            }}
-          />
-        </div>
-
-        <div
-          style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            fontSize: 11,
-            color: 'var(--text-secondary)',
-            marginBottom: 4,
-          }}
-        >
-          <span>
-            当前经验 <strong className="mono">{bondProgress.xp}</strong> XP
-            {xpToNext > 0 ? `（距下一级还差 ${xpToNext} XP）` : '（已满级！）'}
-          </span>
-          <span>
-            互动 {bondProgress.totalInteractions} 次 · 陪伴 {bondProgress.companionMinutes} 分钟
-          </span>
-        </div>
-        <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-          当前特权：{tier.perk}
-        </div>
-      </div>
-
       {/* F-15 Today's Battle Memory + F-16 7-Day Trend */}
       <div className="section-card">
         <div className="section-header">

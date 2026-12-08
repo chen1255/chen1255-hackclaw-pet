@@ -1,21 +1,37 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Bell,
+  Coffee,
+  CornerUpRight,
   Eye,
   Gem,
   Ghost,
   Heart,
   KeyRound,
+  Lock,
   MessageSquare,
   MoreHorizontal,
   PanelRightClose,
   Sparkles,
+  Swords,
+  Trees,
   Volume2,
   VolumeX,
 } from 'lucide-react';
 import type { ActionId, EmotionId, PetPositionState, SceneId, UserSettings } from '@shared/types';
 import { SCENE_MATRIX } from '../data/scenes';
+import { voiceEngine } from '../services/voiceEngine';
 import { HackclawAvatar, type PetInteractionAnim } from './HackclawAvatar';
 import { SpeechBubble } from './SpeechBubble';
+
+const WOODEN_FISH_BLESSINGS = [
+  '欧气 +1',
+  '出红率 +1%',
+  '远离老六',
+  '金图纸 +1',
+  '非洲之心 +1',
+  '满载撤离!',
+];
 
 interface PetShellProps {
   sceneId: SceneId;
@@ -23,7 +39,6 @@ interface PetShellProps {
   actionId: ActionId;
   bubbleText: string | null;
   settings: UserSettings;
-  bondLevel?: number;
   savedPosition?: PetPositionState | null;
   isGameFullscreen: boolean;
   liveWatchEnabled?: boolean;
@@ -33,6 +48,7 @@ interface PetShellProps {
   onPokeSpam: () => void;
   onPetHeadpat?: () => void;
   onFeedRedLoot?: () => void;
+  onTeaHeal?: () => void;
   onToggleClickThrough?: () => void;
   onOpenDrawer: (tab?: 'chat' | 'intel' | 'slang' | 'settings') => void;
   onCaptureScreenReact?: () => void;
@@ -43,13 +59,20 @@ interface PetShellProps {
   onLayoutChanged?: () => void;
 }
 
+function getTopRightAnchor(): { x: number; y: number } {
+  if (typeof window === 'undefined') return { x: 1080, y: 18 };
+  return {
+    x: Math.max(16, window.innerWidth - 166),
+    y: 18,
+  };
+}
+
 export const PetShell: React.FC<PetShellProps> = ({
   sceneId,
   emotion,
   actionId,
   bubbleText,
   settings,
-  bondLevel = 1,
   savedPosition,
   isGameFullscreen,
   liveWatchEnabled = false,
@@ -59,6 +82,7 @@ export const PetShell: React.FC<PetShellProps> = ({
   onPokeSpam,
   onPetHeadpat,
   onFeedRedLoot,
+  onTeaHeal,
   onToggleClickThrough,
   onOpenDrawer,
   onCaptureScreenReact,
@@ -68,14 +92,10 @@ export const PetShell: React.FC<PetShellProps> = ({
   onFallbackToChibi,
   onLayoutChanged,
 }) => {
-  const [pos, setPos] = useState<{ x: number; y: number }>(() => ({
-    x:
-      savedPosition?.x ??
-      (typeof window !== 'undefined' ? Math.max(24, window.innerWidth - 260) : 720),
-    y:
-      savedPosition?.y ??
-      (typeof window !== 'undefined' ? Math.max(96, window.innerHeight - 310) : 260),
-  }));
+  const [pos, setPos] = useState<{ x: number; y: number }>(() => {
+    if (savedPosition) return { x: savedPosition.x, y: savedPosition.y };
+    return getTopRightAnchor();
+  });
   const [isDragging, setIsDragging] = useState(false);
   const [dragTiltDeg, setDragTiltDeg] = useState(0);
   const [justLanded, setJustLanded] = useState(false);
@@ -85,9 +105,12 @@ export const PetShell: React.FC<PetShellProps> = ({
   const [dockVisible, setDockVisible] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
 
-  // Animated interaction state machine (headpat / feed_red / croc_ride / poke_bounce)
+  // Frame-by-frame interactive animation state
   const [interaction, setInteraction] = useState<PetInteractionAnim>('none');
   const [facingDir, setFacingDir] = useState<'left' | 'right'>('left');
+  const [floatingTag, setFloatingTag] = useState<{ id: number; text: string } | null>(null);
+  const luckCountRef = useRef(0);
+  const floatingTimerRef = useRef<number | null>(null);
 
   const hydratedPosRef = useRef(false);
   const posRef = useRef(pos);
@@ -100,6 +123,15 @@ export const PetShell: React.FC<PetShellProps> = ({
 
   const dragOffset = useRef({ x: 0, y: 0, moved: false, canDrag: true });
   const clickTimestamps = useRef<number[]>([]);
+
+  const showFloatingTag = useCallback((text: string) => {
+    const id = Date.now() + Math.random();
+    setFloatingTag({ id, text });
+    if (floatingTimerRef.current) window.clearTimeout(floatingTimerRef.current);
+    floatingTimerRef.current = window.setTimeout(() => {
+      setFloatingTag((curr) => (curr?.id === id ? null : curr));
+    }, 1200);
+  }, []);
 
   const triggerTimedInteraction = useCallback((kind: PetInteractionAnim, durationMs: number) => {
     if (interactionTimerRef.current) {
@@ -115,10 +147,22 @@ export const PetShell: React.FC<PetShellProps> = ({
     }
   }, []);
 
+  const triggerWoodenFishKnock = useCallback(() => {
+    luckCountRef.current += 1;
+    const blessing =
+      WOODEN_FISH_BLESSINGS[(luckCountRef.current - 1) % WOODEN_FISH_BLESSINGS.length];
+    if (!settings.ttsMuted) {
+      voiceEngine.playWoodenFishKnock(settings.ttsVolume);
+    }
+    showFloatingTag(`${blessing} (×${luckCountRef.current})`);
+    triggerTimedInteraction('wooden_fish', 3400);
+  }, [settings.ttsMuted, settings.ttsVolume, showFloatingTag, triggerTimedInteraction]);
+
   useEffect(() => {
     return () => {
       if (interactionTimerRef.current) window.clearTimeout(interactionTimerRef.current);
       if (landTimerRef.current) window.clearTimeout(landTimerRef.current);
+      if (floatingTimerRef.current) window.clearTimeout(floatingTimerRef.current);
     };
   }, []);
 
@@ -139,40 +183,54 @@ export const PetShell: React.FC<PetShellProps> = ({
     return () => window.removeEventListener('mousedown', onGlobalDown);
   }, [menuOpen]);
 
-  // Restore persisted desktop pet coordinates once hydrated
+  // Restore persisted coordinates once hydrated (defaults neatly to top-right when null)
   useEffect(() => {
-    if (!savedPosition || hydratedPosRef.current) return;
+    if (hydratedPosRef.current) return;
+    if (!savedPosition) return;
     hydratedPosRef.current = true;
-    const clampedX = Math.max(12, Math.min(window.innerWidth - 236, savedPosition.x));
-    const clampedY = Math.max(72, Math.min(window.innerHeight - 280, savedPosition.y));
+    const clampedX = Math.max(12, Math.min(window.innerWidth - 158, savedPosition.x));
+    const clampedY = Math.max(12, Math.min(window.innerHeight - 170, savedPosition.y));
     setPos({ x: clampedX, y: clampedY });
     setSnappedEdge(savedPosition.snappedEdge ?? null);
   }, [savedPosition]);
 
-  // Keep pet inside viewport on resize
+  // Keep pet pinned cleanly inside viewport on resize
   useEffect(() => {
     const onResize = () => {
-      setPos((prev) => ({
-        x: Math.max(12, Math.min(window.innerWidth - 236, prev.x)),
-        y: Math.max(72, Math.min(window.innerHeight - 280, prev.y)),
-      }));
+      setPos((prev) => {
+        if (settings.lockPetDrag) {
+          return getTopRightAnchor();
+        }
+        return {
+          x: Math.max(12, Math.min(window.innerWidth - 158, prev.x)),
+          y: Math.max(12, Math.min(window.innerHeight - 170, prev.y)),
+        };
+      });
     };
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
-  }, []);
+  }, [settings.lockPetDrag]);
 
-  // Autonomous crocodile-ride patrol animation (smooth 60fps horizontal roam with edge flip)
+  // Crocodile-ride horizontal patrol ONLY when drag is unlocked (when locked at top-right, plays in place to protect game FOV!)
   useEffect(() => {
-    if (interaction !== 'croc_ride' || isDragging || snappedEdge || isGameFullscreen) return;
+    if (
+      interaction !== 'croc_ride' ||
+      settings.lockPetDrag ||
+      isDragging ||
+      snappedEdge ||
+      isGameFullscreen
+    ) {
+      return;
+    }
     let rafId = 0;
     let lastTs = performance.now();
-    const speedPxPerSec = 88;
+    const speedPxPerSec = 82;
 
     const step = (now: number) => {
       const dt = Math.min(0.05, (now - lastTs) / 1000);
       lastTs = now;
       const minX = 24;
-      const maxX = Math.max(48, window.innerWidth - 252);
+      const maxX = Math.max(48, window.innerWidth - 176);
       const dir = facingDirRef.current === 'left' ? -1 : 1;
       let nextX = posRef.current.x + dir * speedPxPerSec * dt;
 
@@ -193,25 +251,25 @@ export const PetShell: React.FC<PetShellProps> = ({
 
     rafId = window.requestAnimationFrame(step);
     return () => window.cancelAnimationFrame(rafId);
-  }, [interaction, isDragging, snappedEdge, isGameFullscreen]);
+  }, [interaction, settings.lockPetDrag, isDragging, snappedEdge, isGameFullscreen]);
 
-  // Gentle periodic autonomous patrol when enableAutoRoam is active (like DeepSeek pet!)
+  // Subtle autonomous in-place top-right micro-animations (dagger spin / bush peek) so she feels alive without moving out of the corner!
   useEffect(() => {
-    if (!settings.enableAutoRoam || isGameFullscreen || snappedEdge || settings.lockPetDrag) return;
+    if (isGameFullscreen || snappedEdge || isDragging) return;
     const timer = window.setInterval(() => {
       setInteraction((curr) => {
         if (curr !== 'none') return curr;
-        // Start a cute 6.5s crocodile stroll across the desktop
+        const nextAct: PetInteractionAnim = Math.random() < 0.55 ? 'dagger_trick' : 'bush_peek';
         if (interactionTimerRef.current) window.clearTimeout(interactionTimerRef.current);
         interactionTimerRef.current = window.setTimeout(() => {
-          setInteraction((c) => (c === 'croc_ride' ? 'none' : c));
+          setInteraction((c) => (c === nextAct ? 'none' : c));
           interactionTimerRef.current = null;
-        }, 6500);
-        return 'croc_ride';
+        }, 3600);
+        return nextAct;
       });
-    }, 55000);
+    }, 75000);
     return () => window.clearInterval(timer);
-  }, [settings.enableAutoRoam, settings.lockPetDrag, isGameFullscreen, snappedEdge]);
+  }, [isGameFullscreen, snappedEdge, isDragging]);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
@@ -245,12 +303,13 @@ export const PetShell: React.FC<PetShellProps> = ({
         setInteraction('none');
       }
     }
-    const clampedX = Math.max(-16, Math.min(window.innerWidth - 210, nextX));
-    const clampedY = Math.max(48, Math.min(window.innerHeight - 260, nextY));
+    const clampedX = Math.max(-10, Math.min(window.innerWidth - 150, nextX));
+    const clampedY = Math.max(8, Math.min(window.innerHeight - 165, nextY));
     setPos({ x: clampedX, y: clampedY });
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
     if (isDragging) {
       setIsDragging(false);
       setDragTiltDeg(0);
@@ -262,17 +321,15 @@ export const PetShell: React.FC<PetShellProps> = ({
     }
 
     if (dragOffset.current.moved) {
-      // Snap-to-edge hide if dragged firmly against left/right screen edge (F-01)
       let edge: 'left' | 'right' | null = null;
       if (pos.x <= -4) {
         edge = 'left';
-      } else if (pos.x >= window.innerWidth - 222) {
+      } else if (pos.x >= window.innerWidth - 156) {
         edge = 'right';
       }
       setSnappedEdge(edge);
       onPositionChange?.({ x: pos.x, y: pos.y, snappedEdge: edge });
 
-      // Spring landing squash bounce
       if (!edge) {
         setJustLanded(true);
         if (landTimerRef.current) window.clearTimeout(landTimerRef.current);
@@ -281,7 +338,20 @@ export const PetShell: React.FC<PetShellProps> = ({
       return;
     }
 
-    // Clicking while croc-riding stops the stroll cleanly
+    // Rapid-tap wooden fish while knocking to keep stacking luck!
+    if (interaction === 'wooden_fish') {
+      triggerWoodenFishKnock();
+      return;
+    }
+
+    // Clicking while hiding in bush scares her out into a cute dodge!
+    if (interaction === 'bush_peek') {
+      showFloatingTag('被发现了!');
+      triggerTimedInteraction('poke_bounce', 1050);
+      return;
+    }
+
+    // Clicking stops ongoing crocodile ride cleanly
     if (interaction === 'croc_ride') {
       if (interactionTimerRef.current) {
         window.clearTimeout(interactionTimerRef.current);
@@ -291,7 +361,7 @@ export const PetShell: React.FC<PetShellProps> = ({
       return;
     }
 
-    // Handle click vs rapid poke detection (PRD §5: 3 clicks within 1s -> poked scene!)
+    // Rapid 3-click poke easter egg
     const now = Date.now();
     clickTimestamps.current = clickTimestamps.current.filter((t) => now - t <= 1000);
     clickTimestamps.current.push(now);
@@ -303,14 +373,14 @@ export const PetShell: React.FC<PetShellProps> = ({
       return;
     }
 
-    // Upper 42% of sprite = cute headpat; lower body = jelly bounce poke!
+    // Upper 45% = 4-frame hand-drawn headpat animation; lower body = playful 4-frame dodge poke!
     const rect = e.currentTarget.getBoundingClientRect();
     const relY = (e.clientY - rect.top) / Math.max(1, rect.height);
-    if (relY <= 0.42) {
-      triggerTimedInteraction('headpat', 2200);
+    if (relY <= 0.45) {
+      triggerTimedInteraction('headpat', 2400);
       onPetHeadpat?.();
     } else {
-      triggerTimedInteraction('poke_bounce', 780);
+      triggerTimedInteraction('poke_bounce', 1050);
     }
     if (!settings.minimalPetUi) {
       setDockVisible(true);
@@ -322,13 +392,12 @@ export const PetShell: React.FC<PetShellProps> = ({
       <button
         type="button"
         className={`edge-peek-tab ${snappedEdge}`}
+        style={{ top: 44 }}
         onClick={() => {
-          const restoredX = snappedEdge === 'left' ? 28 : Math.max(24, window.innerWidth - 260);
+          const restored = snappedEdge === 'left' ? { x: 24, y: 18 } : getTopRightAnchor();
           setSnappedEdge(null);
-          setPos((prev) => {
-            onPositionChange?.({ x: restoredX, y: prev.y, snappedEdge: null });
-            return { x: restoredX, y: prev.y };
-          });
+          setPos(restored);
+          onPositionChange?.({ x: restored.x, y: restored.y, snappedEdge: null });
         }}
         title="点击唤出贴边隐藏的骇爪小麦"
       >
@@ -338,12 +407,12 @@ export const PetShell: React.FC<PetShellProps> = ({
   }
 
   const inGameCompact = isGameFullscreen && settings.autoHideInGame;
-  const effectiveScale = inGameCompact ? Math.min(0.68, settings.petScale * 0.72) : settings.petScale;
+  const effectiveScale = inGameCompact ? Math.min(0.68, settings.petScale * 0.78) : settings.petScale;
   const baseOpacity = Math.max(0.3, Math.min(1, settings.petOpacity ?? 0.9));
   const effectiveOpacity = settings.clickThrough
-    ? Math.min(0.48, baseOpacity * 0.56)
+    ? Math.min(0.46, baseOpacity * 0.54)
     : inGameCompact
-      ? 0.5
+      ? 0.48
       : baseOpacity;
   const sceneMeta = SCENE_MATRIX[sceneId];
   const minimalMode = settings.minimalPetUi !== false;
@@ -361,28 +430,16 @@ export const PetShell: React.FC<PetShellProps> = ({
         .filter(Boolean)
         .join(' ')}
       style={{
-        left: inGameCompact ? window.innerWidth - 185 : pos.x,
-        top: inGameCompact ? window.innerHeight - 225 : pos.y,
+        left: inGameCompact ? window.innerWidth - 156 : pos.x,
+        top: inGameCompact ? 12 : pos.y,
         transform: `scale(${effectiveScale})`,
-        transformOrigin: 'bottom right',
+        transformOrigin: 'top right',
         opacity: effectiveOpacity,
       }}
       onMouseEnter={() => setDockVisible(true)}
       onMouseLeave={() => setDockVisible(false)}
     >
-      {/* Floating Speech Bubble (Hidden by default in clean mode; toggleable in Settings) */}
-      {showBubble && (
-        <SpeechBubble
-          text={bubbleText!}
-          sceneId={sceneId}
-          emotion={emotion}
-          actionId={actionId}
-          onReplayVoice={onReplayVoice}
-          onClose={onDismissBubble}
-        />
-      )}
-
-      {/* Draggable / Interactive Animated 2D Avatar Stage */}
+      {/* Draggable / Interactive Compact Animated 2D Avatar Stage (Pinned Top-Right) */}
       <div
         className="pet-avatar-stage"
         onPointerDown={handlePointerDown}
@@ -395,8 +452,8 @@ export const PetShell: React.FC<PetShellProps> = ({
         }}
         title={
           settings.lockPetDrag
-            ? '点头部摸摸头 · 点身体Q弹互动 · 右键打开快捷菜单 · 按住 Alt 拖动位置'
-            : '点头部摸摸头 · 拖拽可自由移动 · 右键打开互动菜单（骑鳄鱼/喂大红/防误触） · 双击打开终端'
+            ? '固定在右上角不挡视野 · 点头顶摸摸头 · 右键玩敲木鱼/甩飞刀/蹲草丛/塞安全箱 · 按住 Alt 可拖动'
+            : '点头顶摸摸头 · 右键打开互动菜单 · 拖拽移动 · 双击打开终端'
         }
       >
         <HackclawAvatar
@@ -406,13 +463,14 @@ export const PetShell: React.FC<PetShellProps> = ({
           outfit={settings.outfit}
           live2dModelPath={settings.live2dModelPath}
           interaction={interaction}
+          floatingTag={floatingTag}
           facingDir={facingDir}
           dragTiltDeg={dragTiltDeg}
           justLanded={justLanded}
           onFallbackToChibi={onFallbackToChibi}
         />
 
-        {/* Ultra-minimal corner live-watch dot (only visible when live watch is ON) */}
+        {/* Ultra-minimal live-watch indicator dot (only visible when live watch is ON) */}
         {minimalMode && liveWatchEnabled && !inGameCompact && (
           <div className="pet-live-dot-badge" title="实时伴看中（按 Alt+Shift+W 关闭）">
             <span className="live-dot-pulse" />
@@ -420,7 +478,7 @@ export const PetShell: React.FC<PetShellProps> = ({
           </div>
         )}
 
-        {/* Tiny unobtrusive hover menu trigger in minimal mode */}
+        {/* Tiny unobtrusive hover trigger in minimal mode */}
         {minimalMode && dockVisible && !settings.clickThrough && !inGameCompact && (
           <button
             type="button"
@@ -430,17 +488,29 @@ export const PetShell: React.FC<PetShellProps> = ({
               e.stopPropagation();
               setMenuOpen((v) => !v);
             }}
-            title="互动与快捷菜单（也可直接右键点击小麦）"
+            title="互动菜单（也可右键点击小麦）"
           >
-            <MoreHorizontal size={14} />
+            <MoreHorizontal size={13} />
           </button>
         )}
       </div>
 
-      {/* Right-click / Mini Trigger Glass Interaction Menu */}
+      {/* Optional Floating Speech Bubble (Hidden by default; placed cleanly below pet when pinned top-right) */}
+      {showBubble && (
+        <SpeechBubble
+          text={bubbleText!}
+          sceneId={sceneId}
+          emotion={emotion}
+          actionId={actionId}
+          onReplayVoice={onReplayVoice}
+          onClose={onDismissBubble}
+        />
+      )}
+
+      {/* Right-click / Mini Trigger Glass Interaction Menu (Opens below-left cleanly inside screen) */}
       {menuOpen && !inGameCompact && (
         <div
-          className="pet-context-menu"
+          className={`pet-context-menu ${pos.x < 120 ? 'align-left' : ''}`}
           onPointerDown={(e) => e.stopPropagation()}
         >
           <button
@@ -448,12 +518,59 @@ export const PetShell: React.FC<PetShellProps> = ({
             className="pet-ctx-item"
             onClick={() => {
               setMenuOpen(false);
-              triggerTimedInteraction('headpat', 2400);
+              triggerTimedInteraction('headpat', 2600);
               onPetHeadpat?.();
             }}
           >
-            <Heart size={13} color="#fb7185" />
+            <Heart size={12} color="#fb7185" />
             <span>摸摸头</span>
+          </button>
+          <button
+            type="button"
+            className={`pet-ctx-item ${interaction === 'wooden_fish' ? 'active' : ''}`}
+            onClick={() => {
+              setMenuOpen(false);
+              triggerWoodenFishKnock();
+            }}
+          >
+            <Bell size={12} color="#facc15" />
+            <span>敲木鱼攒欧</span>
+          </button>
+          <button
+            type="button"
+            className="pet-ctx-item"
+            onClick={() => {
+              setMenuOpen(false);
+              showFloatingTag('数据飞刀·转!');
+              triggerTimedInteraction('dagger_trick', 3400);
+            }}
+          >
+            <Swords size={12} color="#67e8f9" />
+            <span>甩飞刀耍帅</span>
+          </button>
+          <button
+            type="button"
+            className={`pet-ctx-item ${interaction === 'bush_peek' ? 'active' : ''}`}
+            onClick={() => {
+              setMenuOpen(false);
+              showFloatingTag('暗中观察…');
+              triggerTimedInteraction('bush_peek', 4800);
+            }}
+          >
+            <Trees size={12} color="#4ade80" />
+            <span>蹲草丛观察</span>
+          </button>
+          <button
+            type="button"
+            className="pet-ctx-item"
+            onClick={() => {
+              setMenuOpen(false);
+              showFloatingTag('3×3 锁死!');
+              triggerTimedInteraction('safebox_stuff', 3800);
+            }}
+          >
+            <Lock size={12} color="#34d399" />
+            <span>塞安全箱</span>
           </button>
           <button
             type="button"
@@ -464,7 +581,7 @@ export const PetShell: React.FC<PetShellProps> = ({
               onFeedRedLoot?.();
             }}
           >
-            <Gem size={13} color="#facc15" />
+            <Gem size={12} color="#f87171" />
             <span>投喂大红</span>
           </button>
           <button
@@ -476,12 +593,24 @@ export const PetShell: React.FC<PetShellProps> = ({
                 if (interactionTimerRef.current) window.clearTimeout(interactionTimerRef.current);
                 setInteraction('none');
               } else {
-                triggerTimedInteraction('croc_ride', 0);
+                triggerTimedInteraction('croc_ride', settings.lockPetDrag ? 4800 : 0);
               }
             }}
           >
-            <Sparkles size={13} color="#4ade80" />
-            <span>{interaction === 'croc_ride' ? '停下鳄鱼' : '骑鳄鱼溜达'}</span>
+            <Sparkles size={12} color="#86efac" />
+            <span>{interaction === 'croc_ride' ? '停下鳄鱼' : '骑小鳄鱼'}</span>
+          </button>
+          <button
+            type="button"
+            className="pet-ctx-item"
+            onClick={() => {
+              setMenuOpen(false);
+              triggerTimedInteraction('tea_heal', 3800);
+              onTeaHeal?.();
+            }}
+          >
+            <Coffee size={12} color="#fcd34d" />
+            <span>递茶回血</span>
           </button>
           {onCaptureScreenReact && (
             <button
@@ -493,7 +622,7 @@ export const PetShell: React.FC<PetShellProps> = ({
                 onCaptureScreenReact();
               }}
             >
-              <Eye size={13} color="#5eead4" />
+              <Eye size={12} color="#5eead4" />
               <span>看当前画面</span>
             </button>
           )}
@@ -506,7 +635,7 @@ export const PetShell: React.FC<PetShellProps> = ({
                 onToggleClickThrough();
               }}
             >
-              <Ghost size={13} color="#94a3b8" />
+              <Ghost size={12} color="#94a3b8" />
               <span>透明防误触</span>
             </button>
           )}
@@ -515,10 +644,23 @@ export const PetShell: React.FC<PetShellProps> = ({
             className="pet-ctx-item"
             onClick={() => {
               setMenuOpen(false);
+              const anchor = getTopRightAnchor();
+              setPos(anchor);
+              onPositionChange?.({ x: anchor.x, y: anchor.y, snappedEdge: null });
+            }}
+          >
+            <CornerUpRight size={12} color="#cbd5e1" />
+            <span>复位右上</span>
+          </button>
+          <button
+            type="button"
+            className="pet-ctx-item"
+            onClick={() => {
+              setMenuOpen(false);
               onOpenDrawer('chat');
             }}
           >
-            <MessageSquare size={13} color="#38bdf8" />
+            <MessageSquare size={12} color="#38bdf8" />
             <span>打开终端</span>
           </button>
         </div>
@@ -529,11 +671,10 @@ export const PetShell: React.FC<PetShellProps> = ({
         <>
           <div className="pet-status-pill">
             <strong>骇爪小麦</strong>
-            <span style={{ color: 'var(--accent-teal-text)', fontWeight: 600 }}>Lv.{bondLevel}</span>
             <span>·</span>
             <span style={liveWatchEnabled ? { color: '#6ee7b7', fontWeight: 600 } : undefined}>
               {inGameCompact
-                ? '对局免打扰静音'
+                ? '对局免打扰'
                 : liveWatchEnabled
                   ? '● 实时伴看中'
                   : sceneMeta.label}

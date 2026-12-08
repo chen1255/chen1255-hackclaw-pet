@@ -85,6 +85,13 @@ export function shouldUseQwenWsTts(model: string): boolean {
   );
 }
 
+const VOICE_STYLE_PRESET_HINTS: Record<'natural' | 'lively' | 'cool' | 'sweet', string> = {
+  natural: '像真人朋友在语音频道日常聊天一样自然松弛，不要播音腔，停顿呼吸自然。',
+  lively: '灵动活泼、语调轻快有少女感，像爱接梗开玩笑的元气开黑搭子。',
+  cool: '微酷微哑、声线偏稳重冷静，像专业黑客干员在耳麦里淡定报点。',
+  sweet: '软萌温柔、尾音略带笑意与撒娇感，亲切粘人。',
+};
+
 export function buildQwenWsRunTaskPayload(params: {
   taskId: string;
   model: string;
@@ -93,13 +100,24 @@ export function buildQwenWsRunTaskPayload(params: {
   voiceStyle?: string;
   enableInstruction?: boolean;
   speechRateMultiplier?: number;
+  pitchMultiplier?: number;
+  stylePreset?: 'natural' | 'lively' | 'cool' | 'sweet';
 }) {
   const prosody = params.emotion ? EMOTION_PROSODY[params.emotion] : { rate: 1, pitch: 1 };
-  const userMul =
+  const userRateMul =
     typeof params.speechRateMultiplier === 'number' && Number.isFinite(params.speechRateMultiplier)
       ? Math.max(0.8, Math.min(1.2, params.speechRateMultiplier))
       : 1;
-  const finalRate = Number(Math.max(0.75, Math.min(1.25, prosody.rate * userMul)).toFixed(2));
+  const userPitchMul =
+    typeof params.pitchMultiplier === 'number' && Number.isFinite(params.pitchMultiplier)
+      ? Math.max(0.85, Math.min(1.15, params.pitchMultiplier))
+      : 1;
+  const presetPitchBias =
+    params.stylePreset === 'cool' ? 0.96 : params.stylePreset === 'sweet' ? 1.03 : 1.0;
+  const finalRate = Number(Math.max(0.75, Math.min(1.25, prosody.rate * userRateMul)).toFixed(2));
+  const finalPitch = Number(
+    Math.max(0.8, Math.min(1.2, prosody.pitch * userPitchMul * presetPitchBias)).toFixed(2),
+  );
   const parameters: Record<string, unknown> = {
     text_type: 'PlainText',
     voice: params.voice,
@@ -107,14 +125,17 @@ export function buildQwenWsRunTaskPayload(params: {
     sample_rate: 22050,
     volume: 50,
     rate: finalRate,
-    pitch: prosody.pitch,
+    pitch: finalPitch,
     enable_ssml: false,
   };
 
-  if (params.enableInstruction && params.emotion && EMOTION_VOICE_INSTRUCTIONS[params.emotion]) {
-    parameters.instruction = params.voiceStyle
-      ? `${params.voiceStyle}。${EMOTION_VOICE_INSTRUCTIONS[params.emotion]}`
-      : EMOTION_VOICE_INSTRUCTIONS[params.emotion];
+  if (params.enableInstruction) {
+    const presetHint = VOICE_STYLE_PRESET_HINTS[params.stylePreset ?? 'natural'];
+    const emoHint = params.emotion ? EMOTION_VOICE_INSTRUCTIONS[params.emotion] : '';
+    const combined = [presetHint, params.voiceStyle, emoHint].filter(Boolean).join(' ');
+    if (combined) {
+      parameters.instruction = combined;
+    }
   }
 
   return {
@@ -134,17 +155,61 @@ export function buildQwenWsRunTaskPayload(params: {
   };
 }
 
-function buildHy4RequestBody(payload: ChatRequestPayload, stream: boolean) {
-  const model = (payload.settings.llmModel || 'hy4-flash').trim();
+export interface ResolvedLlmConfig {
+  provider: 'hy4' | 'dashscope';
+  apiKey: string;
+  baseUrl: string;
+  model: string;
+  hasImage: boolean;
+}
+
+export function resolveEffectiveLlmConfig(payload: ChatRequestPayload): ResolvedLlmConfig | null {
+  const hasImage = payload.messages.some(
+    (m) => Array.isArray(m.content) && m.content.some((p) => p.type === 'image_url'),
+  );
+  const hy4Key =
+    payload.settings.llmApiKey?.trim() ||
+    process.env.TOKENHUB_API_KEY?.trim() ||
+    process.env.HY4_API_KEY?.trim();
+  if (hy4Key) {
+    return {
+      provider: 'hy4',
+      apiKey: hy4Key,
+      baseUrl: (payload.settings.llmBaseUrl || 'https://tokenhub.tencentmaas.com/v1')
+        .trim()
+        .replace(/\/+$/, ''),
+      model: (payload.settings.llmModel || 'hy4-flash').trim(),
+      hasImage,
+    };
+  }
+  const dsKey =
+    payload.settings.dashscopeApiKey?.trim() || process.env.DASHSCOPE_API_KEY?.trim();
+  if (dsKey) {
+    const hosts = resolveDashScopeHosts(
+      payload.settings.dashscopeRegion || 'beijing',
+      payload.settings.dashscopeCustomUrl,
+    );
+    return {
+      provider: 'dashscope',
+      apiKey: dsKey,
+      baseUrl: hosts.compatibleChatUrl.replace(/\/chat\/completions$/, ''),
+      model: hasImage ? 'qwen-vl-plus' : 'qwen-plus',
+      hasImage,
+    };
+  }
+  return null;
+}
+
+function buildHy4RequestBody(payload: ChatRequestPayload, stream: boolean, config: ResolvedLlmConfig) {
   const body: Record<string, unknown> = {
-    model,
+    model: config.model,
     messages: payload.messages,
     temperature: 0.8,
     max_tokens: 512,
     stream,
   };
 
-  if (payload.settings.disableThinking !== false) {
+  if (config.provider === 'hy4' && payload.settings.disableThinking !== false) {
     body.thinking = { type: 'disabled' };
   }
 
@@ -156,7 +221,7 @@ function buildHy4RequestBody(payload: ChatRequestPayload, stream: boolean) {
 }
 
 /**
- * Non-streaming Hy4 flash chat completion (with 1 automatic retry on transient 429/5xx/network errors).
+ * Non-streaming LLM chat completion (Hy4 flash primary, DashScope single-key fallback, 1 automatic retry).
  */
 export async function callHy4FlashChat(payload: ChatRequestPayload): Promise<{
   ok: boolean;
@@ -172,18 +237,13 @@ export async function callHy4FlashChat(payload: ChatRequestPayload): Promise<{
   usage?: Record<string, unknown>;
   error?: string;
 }> {
-  const apiKey =
-    payload.settings.llmApiKey?.trim() ||
-    process.env.TOKENHUB_API_KEY?.trim() ||
-    process.env.HY4_API_KEY?.trim();
-  if (!apiKey) {
+  const config = resolveEffectiveLlmConfig(payload);
+  if (!config) {
     return { ok: false, error: 'NO_API_KEY' };
   }
 
-  const baseUrl = (payload.settings.llmBaseUrl || 'https://tokenhub.tencentmaas.com/v1')
-    .trim()
-    .replace(/\/+$/, '');
-  const body = buildHy4RequestBody(payload, false);
+  const label = config.provider === 'dashscope' ? '千问对话' : 'Hy4 flash';
+  const body = buildHy4RequestBody(payload, false, config);
 
   let lastError = '未知错误';
   for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -191,11 +251,11 @@ export async function callHy4FlashChat(payload: ChatRequestPayload): Promise<{
     const timeout = setTimeout(() => controller.abort(), 25000);
 
     try {
-      const resp = await fetch(`${baseUrl}/chat/completions`, {
+      const resp = await fetch(`${config.baseUrl}/chat/completions`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${apiKey}`,
+          Authorization: `Bearer ${config.apiKey}`,
         },
         body: JSON.stringify(body),
         signal: controller.signal,
@@ -204,7 +264,7 @@ export async function callHy4FlashChat(payload: ChatRequestPayload): Promise<{
       const data = (await resp.json().catch(() => null)) as Record<string, any> | null;
       if (!resp.ok) {
         const errMsg = data?.error?.message || data?.message || `HTTP ${resp.status}`;
-        lastError = `Hy4 flash 调用失败: ${errMsg}`;
+        lastError = `${label} 调用失败: ${errMsg}`;
         if ((resp.status === 429 || resp.status >= 500) && attempt === 0) {
           await new Promise((r) => setTimeout(r, 450));
           continue;
@@ -214,7 +274,7 @@ export async function callHy4FlashChat(payload: ChatRequestPayload): Promise<{
 
       const msg = data?.choices?.[0]?.message;
       if (!msg) {
-        return { ok: false, error: 'Hy4 flash 返回格式异常（缺少 choices[0].message）' };
+        return { ok: false, error: `${label} 返回格式异常（缺少 choices[0].message）` };
       }
 
       return {
@@ -224,7 +284,7 @@ export async function callHy4FlashChat(payload: ChatRequestPayload): Promise<{
       };
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
-      lastError = `Hy4 flash 请求异常: ${reason}`;
+      lastError = `${label} 请求异常: ${reason}`;
       if (attempt === 0) {
         await new Promise((r) => setTimeout(r, 450));
         continue;
@@ -239,37 +299,30 @@ export async function callHy4FlashChat(payload: ChatRequestPayload): Promise<{
 }
 
 /**
- * Streaming SSE Hy4 flash chat completion (`stream: true`).
- * Emits incremental `delta` text chunks immediately while assembling any streamed `tool_calls`
- * for seamless Function Calling + low first-token latency (PRD §10 target <= 1.5s).
+ * Streaming SSE LLM chat completion (`stream: true`, Hy4 flash or DashScope single-key).
  */
 export async function callHy4FlashChatStream(
   payload: ChatRequestPayload,
   onEvent: (ev: StreamChatEvent) => void,
 ): Promise<void> {
-  const apiKey =
-    payload.settings.llmApiKey?.trim() ||
-    process.env.TOKENHUB_API_KEY?.trim() ||
-    process.env.HY4_API_KEY?.trim();
-  if (!apiKey) {
+  const config = resolveEffectiveLlmConfig(payload);
+  if (!config) {
     onEvent({ type: 'done', ok: false, error: 'NO_API_KEY' });
     return;
   }
 
-  const baseUrl = (payload.settings.llmBaseUrl || 'https://tokenhub.tencentmaas.com/v1')
-    .trim()
-    .replace(/\/+$/, '');
-  const body = buildHy4RequestBody(payload, true);
+  const label = config.provider === 'dashscope' ? '千问对话' : 'Hy4 flash';
+  const body = buildHy4RequestBody(payload, true, config);
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 30000);
 
   try {
-    const resp = await fetch(`${baseUrl}/chat/completions`, {
+    const resp = await fetch(`${config.baseUrl}/chat/completions`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey}`,
+        Authorization: `Bearer ${config.apiKey}`,
       },
       body: JSON.stringify(body),
       signal: controller.signal,
@@ -278,7 +331,7 @@ export async function callHy4FlashChatStream(
     if (!resp.ok || !resp.body) {
       const data = (await resp.json().catch(() => null)) as Record<string, any> | null;
       const errMsg = data?.error?.message || data?.message || `HTTP ${resp.status}`;
-      onEvent({ type: 'done', ok: false, error: `Hy4 flash 流式调用失败: ${errMsg}` });
+      onEvent({ type: 'done', ok: false, error: `${label} 流式调用失败: ${errMsg}` });
       return;
     }
 
@@ -362,7 +415,7 @@ export async function callHy4FlashChatStream(
     });
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);
-    onEvent({ type: 'done', ok: false, error: `Hy4 flash 流式请求异常: ${reason}` });
+    onEvent({ type: 'done', ok: false, error: `${label} 流式请求异常: ${reason}` });
   } finally {
     clearTimeout(timeout);
   }
@@ -677,6 +730,8 @@ export async function callQwenAudioWsTts(
         voiceStyle: payload.voiceStyle,
         enableInstruction: payload.settings.ttsEnableEmotionInstruction,
         speechRateMultiplier: payload.settings.ttsSpeechRate,
+        pitchMultiplier: payload.settings.ttsPitch,
+        stylePreset: payload.settings.ttsStylePreset,
       });
       ws.send(JSON.stringify(runTask));
     } catch (err) {

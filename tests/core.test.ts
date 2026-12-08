@@ -329,28 +329,25 @@ describe('2D Photo-Scene Sprite Manifest (4 Outfits x 14 Scenes)', () => {
       const fileName = relSrc.replace(/^\.\/sprites\//, '');
       expect(fs.existsSync(path.join(spritesDir, fileName)), `Missing interaction sprite: ${fileName}`).toBe(true);
     }
+
+    // Verify all multi-frame 2D animation sequence PNGs exist on disk
+    const { ANIMATION_SEQUENCES, getAllAnimationFramePaths } = await import(
+      '../src/data/animationManifest'
+    );
+    expect(Object.keys(ANIMATION_SEQUENCES).length).toBeGreaterThanOrEqual(11);
+    const framePaths = getAllAnimationFramePaths();
+    expect(framePaths.length).toBeGreaterThanOrEqual(32);
+    for (const relSrc of framePaths) {
+      const relFromSprites = relSrc.replace(/^\.\/sprites\//, '');
+      const fullPath = path.join(spritesDir, relFromSprites);
+      expect(fs.existsSync(fullPath), `Missing animation frame: ${fullPath}`).toBe(true);
+    }
   });
 });
 
-describe('P2 Features: Companion Bond (F-06), Long-Term Memory (F-16), Map RAG (F-26) & Unknown Slang (F-34)', () => {
-  it('levels up companion bond XP cleanly across tiers', async () => {
-    const { grantBondXp, getBondTier } = await import('../src/data/bond');
-    const initial = {
-      xp: 55,
-      level: 1,
-      totalInteractions: 10,
-      companionMinutes: 5,
-      lastCheckInDate: '2026-12-07',
-    };
-    const { next, leveledUpTo } = grantBondXp(initial, 10, { addInteraction: true });
-    expect(next.xp).toBe(65);
-    expect(next.level).toBe(2);
-    expect(leveledUpTo?.title).toBe('默契鼠鼠');
-    expect(getBondTier(700).tier.level).toBe(5);
-  });
-
+describe('P2 Features: Long-Term Memory (F-16), Map RAG (F-26) & Unknown Slang (F-34)', () => {
   it('extracts long-term user preferences and rolls 7-day battle history', async () => {
-    const { extractLongTermMemoryFromText, upsertBattleHistory } = await import('../src/data/bond');
+    const { extractLongTermMemoryFromText, upsertBattleHistory } = await import('../src/data/memory');
     const learned = extractLongTermMemoryFromText('以后叫我阿哲，我主玩航天基地，最近爱用K416！');
     expect(learned.settingsPatch.userTitle).toBe('阿哲');
     expect(learned.settingsPatch.favoriteMap).toBe('航天基地');
@@ -375,7 +372,7 @@ describe('P2 Features: Companion Bond (F-06), Long-Term Memory (F-16), Map RAG (
 
   it('retrieves accurate map key-room and extraction intel for all 6 maps and flags unknown slang', async () => {
     const { MAP_INTEL_GUIDES, searchMapKnowledge } = await import('../src/data/mapKnowledge');
-    const { detectUnknownSlangCandidate } = await import('../src/data/bond');
+    const { detectUnknownSlangCandidate } = await import('../src/data/memory');
 
     expect(MAP_INTEL_GUIDES.length).toBe(6);
     const spaceGuides = searchMapKnowledge('航天基地总裁室怎么撤离');
@@ -388,7 +385,7 @@ describe('P2 Features: Companion Bond (F-06), Long-Term Memory (F-16), Map RAG (
 
   it('normalizes Delta Force ASR homophones and extracts casual map phrasing', async () => {
     const { normalizeDeltaForceAsrTranscript } = await import('../shared/aiClient');
-    const { extractLongTermMemoryFromText } = await import('../src/data/bond');
+    const { extractLongTermMemoryFromText } = await import('../src/data/memory');
 
     expect(
       normalizeDeltaForceAsrTranscript('我刚才跑到零号大坝摸出非洲之心，卡站备差点在巴克十阵亡，杨起家真强'),
@@ -533,5 +530,89 @@ describe('Qwen TTS Quota & Auth Circuit-Breaker Classifier (shared/ttsError)', (
     expect(isNonRetryableTtsError('ETIMEDOUT')).toBe(false);
     expect(isQuotaExhaustedTtsError('千问 WebSocket TTS 连接关闭 (1006)')).toBe(false);
   });
+
+  it('smooths stiff punctuation for natural TTS pauses and applies custom pitch & voice style presets', async () => {
+    const { sanitizeTextForNaturalTts } = await import('../src/services/voiceEngine');
+    expect(sanitizeTextForNaturalTts('**太爽了！！**【大红】——快塞安全箱……')).toBe(
+      '太爽了！ 大红 ，快塞安全箱，',
+    );
+
+    const coolFrame = buildQwenWsRunTaskPayload({
+      taskId: 'task-cool',
+      model: 'qwen-audio-3.1-tts-plus',
+      voice: 'longanhuan_v3.1',
+      emotion: 'energetic',
+      enableInstruction: true,
+      speechRateMultiplier: 0.95,
+      pitchMultiplier: 0.94,
+      stylePreset: 'cool',
+    });
+    expect(coolFrame.payload.parameters.pitch).toBeLessThan(0.95);
+    expect(String(coolFrame.payload.parameters.instruction)).toContain('黑客干员');
+  });
+
+  it('resolves DashScope Single-Key mode cleanly across text and vision payloads', async () => {
+    const { resolveEffectiveLlmConfig } = await import('../shared/aiClient');
+    const baseSettings = {
+      llmBaseUrl: 'https://tokenhub.tencentmaas.com/v1',
+      llmApiKey: '',
+      llmModel: 'hy4-flash',
+      disableThinking: true,
+      dashscopeApiKey: '',
+      dashscopeRegion: 'beijing' as const,
+      dashscopeCustomUrl: '',
+    };
+
+    const hy4 = resolveEffectiveLlmConfig({
+      messages: [{ role: 'user', content: '你好' }],
+      settings: { ...baseSettings, llmApiKey: 'th-key', dashscopeApiKey: 'ds-key' },
+    });
+    expect(hy4?.provider).toBe('hy4');
+    expect(hy4?.model).toBe('hy4-flash');
+
+    const dsText = resolveEffectiveLlmConfig({
+      messages: [{ role: 'user', content: '今天密码多少？' }],
+      settings: { ...baseSettings, dashscopeApiKey: 'ds-only-key' },
+    });
+    expect(dsText?.provider).toBe('dashscope');
+    expect(dsText?.model).toBe('qwen-plus');
+    expect(dsText?.baseUrl).toBe('https://dashscope.aliyuncs.com/compatible-mode/v1');
+
+    const dsVision = resolveEffectiveLlmConfig({
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: '看看结算图' },
+            { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,abc' } },
+          ],
+        },
+      ],
+      settings: { ...baseSettings, dashscopeApiKey: 'ds-only-key' },
+    });
+    expect(dsVision?.provider).toBe('dashscope');
+    expect(dsVision?.model).toBe('qwen-vl-plus');
+
+    const prevTokenhub = process.env.TOKENHUB_API_KEY;
+    const prevHy4 = process.env.HY4_API_KEY;
+    const prevDash = process.env.DASHSCOPE_API_KEY;
+    delete process.env.TOKENHUB_API_KEY;
+    delete process.env.HY4_API_KEY;
+    delete process.env.DASHSCOPE_API_KEY;
+    try {
+      expect(
+        resolveEffectiveLlmConfig({
+          messages: [{ role: 'user', content: '离线测试' }],
+          settings: baseSettings,
+        }),
+      ).toBeNull();
+    } finally {
+      if (prevTokenhub !== undefined) process.env.TOKENHUB_API_KEY = prevTokenhub;
+      if (prevHy4 !== undefined) process.env.HY4_API_KEY = prevHy4;
+      if (prevDash !== undefined) process.env.DASHSCOPE_API_KEY = prevDash;
+    }
+  });
 });
+
+
 

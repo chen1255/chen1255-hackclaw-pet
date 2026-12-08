@@ -255,6 +255,8 @@ export interface UserSettings {
   lockPetDrag: boolean;
   enableAutoRoam: boolean;
   ttsSpeechRate: number;
+  ttsPitch: number;
+  ttsStylePreset: 'natural' | 'lively' | 'cool' | 'sweet';
 }
 
 export type OutfitId = UserSettings['outfit'];
@@ -264,14 +266,6 @@ export interface PetPositionState {
   x: number;
   y: number;
   snappedEdge: 'left' | 'right' | null;
-}
-
-export interface BondProgress {
-  xp: number;
-  level: number;
-  totalInteractions: number;
-  companionMinutes: number;
-  lastCheckInDate: string;
 }
 
 export interface BattleHistoryDay {
@@ -356,7 +350,8 @@ export interface ChatRequestPayload {
     name?: string;
     tool_calls?: unknown[];
   }>;
-  settings: Pick<UserSettings, 'llmBaseUrl' | 'llmApiKey' | 'llmModel' | 'disableThinking'>;
+  settings: Pick<UserSettings, 'llmBaseUrl' | 'llmApiKey' | 'llmModel' | 'disableThinking'> &
+    Partial<Pick<UserSettings, 'dashscopeApiKey' | 'dashscopeRegion' | 'dashscopeCustomUrl'>>;
   tools?: unknown[];
   enableTools?: boolean;
 }
@@ -374,7 +369,11 @@ export interface TtsRequestPayload {
     | 'ttsModel'
     | 'ttsVoiceId'
     | 'ttsEnableEmotionInstruction'
-  > & { ttsSpeechRate?: number };
+  > & {
+    ttsSpeechRate?: number;
+    ttsPitch?: number;
+    ttsStylePreset?: 'natural' | 'lively' | 'cool' | 'sweet';
+  };
 }
 
 export interface AsrRequestPayload {

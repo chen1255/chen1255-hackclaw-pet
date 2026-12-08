@@ -1,4 +1,4 @@
-import type { BondProgress, DailyBattleMemory, UserSettings } from '@shared/types';
+import type { DailyBattleMemory, UserSettings } from '@shared/types';
 
 export function getTodayDateStr(): string {
   const now = new Date();
@@ -39,7 +39,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
   enableTminiBackup: true,
   passwordPollMinutes: 15,
 
-  petScale: 1,
+  petScale: 0.9,
   clickThrough: false,
   autoHideInGame: true,
   autoLaunch: false,
@@ -54,9 +54,11 @@ export const DEFAULT_SETTINGS: UserSettings = {
   showSpeechBubble: false,
   minimalPetUi: true,
   petOpacity: 0.9,
-  lockPetDrag: false,
-  enableAutoRoam: true,
+  lockPetDrag: true,
+  enableAutoRoam: false,
   ttsSpeechRate: 1.0,
+  ttsPitch: 1.0,
+  ttsStylePreset: 'natural',
 };
 
 export function createEmptyDailyMemory(date = getTodayDateStr()): DailyBattleMemory {
@@ -71,22 +73,11 @@ export function createEmptyDailyMemory(date = getTodayDateStr()): DailyBattleMem
   };
 }
 
-export function createInitialBondProgress(date = getTodayDateStr()): BondProgress {
-  return {
-    xp: 15,
-    level: 1,
-    totalInteractions: 1,
-    companionMinutes: 0,
-    lastCheckInDate: date,
-  };
-}
-
 export const STORAGE_KEYS = {
   SETTINGS: 'settings',
   MEMORY: 'daily_memory',
   BATTLE_HISTORY: 'battle_history',
   LONG_TERM_MEMORY: 'long_term_memory',
-  BOND: 'bond_progress',
   PET_POS: 'pet_position',
   CHAT: 'chat_history',
   TIMERS: 'craft_timers',

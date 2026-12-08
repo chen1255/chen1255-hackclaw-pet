@@ -2,7 +2,6 @@ import type {
   ActionId,
   AssistantStructuredReply,
   BlackSiteProfit,
-  BondProgress,
   ChatMessage,
   DailyBattleMemory,
   DailyPasswordBundle,
@@ -30,10 +29,10 @@ import { runtimeBridge } from './bridge';
 export interface OrchestratorContext {
   settings: UserSettings;
   hasEnvLlmKey?: boolean;
+  hasEnvDashscopeKey?: boolean;
   activeScene: SceneId;
   activeEmotion: EmotionId;
   battleMemory: DailyBattleMemory;
-  bondProgress?: BondProgress;
   longTermNotes?: LongTermMemoryNote[];
   passwordBundle: DailyPasswordBundle | null;
   marketPrices: MarketItemPrice[];
@@ -626,7 +625,7 @@ export function runOfflinePersonaReply(
       };
     }
     return {
-      text: `唔……「${explain.rawTerm || '这个词'}」暂时还没收录在我的本地黑话词典里呢！${title}可以在「羁绊黑话」里手动加一条，或者接入 Hy4 flash 让我实时帮你解析～`,
+      text: `唔……「${explain.rawTerm || '这个词'}」暂时还没收录在我的本地黑话词典里呢！${title}可以在「黑话名梗」里手动加一条，或者接入 Hy4 flash 让我实时帮你解析～`,
       emotion: 'caring',
       action_id: 'decode',
       need_tts: true,
@@ -909,7 +908,7 @@ export async function sendHackclawMessage(params: {
     };
   }
 
-  // Step 2: Build system prompt (including live verified password, map RAG, streamer quotes, bond & memory)
+  // Step 2: Build system prompt (including live verified password, map RAG, streamer quotes & memory)
   const systemPrompt = buildHackclawSystemPrompt({
     settings: ctx.settings,
     activeScene: ctx.activeScene,
@@ -919,7 +918,6 @@ export async function sendHackclawMessage(params: {
     slangDictionary: ctx.slangDictionary,
     streamerQuotes: ctx.streamerQuotes ?? DEFAULT_STREAMER_QUOTES,
     passwordBundle: ctx.passwordBundle,
-    bondProgress: ctx.bondProgress,
     longTermNotes: ctx.longTermNotes,
   });
 
@@ -927,10 +925,10 @@ export async function sendHackclawMessage(params: {
 
   const defaultVisionPrompt =
     visionMode === 'live_watch'
-      ? '这是伴看模式下刚截取的当前视频/游戏实时画面，请以麦晓雯口吻结合画面里的具体细节（地图点位、交火局势、搜刮物资、金图纸/大红/大沙匕、或搞笑失误）做 1~2 句简短有情绪的实时语音点评（控制在 48 字以内，避免重复你刚才说过的话）。仅当画面明确是战局结算页或背包出红界面时才填 battle_outcome，普通实况画面省略 battle_outcome。'
+      ? '像真人在你旁边连麦看屏幕一样，针对刚截取的画面细节（点位、交火、金图纸/大红物资、或搞笑翻车）脱口说 1~2 句有性格的实时吐槽（45 字以内，严禁“画面中可以看到…”这类播音/AI描述句式，不要重复上一句）。仅当画面明确是战局结算页或背包出红界面时才填 battle_outcome，普通实况画面省略 battle_outcome。'
       : visionMode === 'live_screen'
-        ? '这是我刚用快捷键截取的当前屏幕实时画面（可能是在看《三角洲行动》视频、正在搜刮/交火，或是结算界面）。请仔细看画面细节，用麦晓雯口吻立刻给出有画面感的实时点评与反应（遇到金图纸/大红/堵桥/撤离失败可自然接梗）。仅当画面明确为结算页或背包出大红时才填写 battle_outcome，普通视频/对局画面请省略 battle_outcome。'
-        : '这是我刚打完的《三角洲行动》结算截图，请用麦晓雯口吻帮我看看撤离结果、收益和大红/亮点并点评！同时在 JSON 中填写 battle_outcome（extract_success/red_loot/kia/heavy_loss）以便自动记入今日战况。';
+        ? '像真人开黑搭子凑过来看你屏幕一样，盯住画面里的关键亮点（金图纸/大红/收益数字/交火/堵桥/失误）立刻脱口给出带情绪的鲜活反应与吐槽，禁止“图中展示了…”这种机械 AI 汇报口吻！仅当画面明确为结算页或背包出大红时才填 battle_outcome，普通视频/对局画面请省略 battle_outcome。'
+        : '这是刚打完的《三角洲行动》结算截图，像真搭子凑过来帮我数战利品一样看撤离结果、收益和大红亮点，有情绪有性格地夸或损！同时在 JSON 中填写 battle_outcome（extract_success/red_loot/kia/heavy_loss）以便自动记入今日战况。';
 
   const userContent:
     | string
@@ -990,6 +988,9 @@ export async function sendHackclawMessage(params: {
         llmApiKey: ctx.settings.llmApiKey,
         llmModel: ctx.settings.llmModel,
         disableThinking: ctx.settings.disableThinking,
+        dashscopeApiKey: ctx.settings.dashscopeApiKey,
+        dashscopeRegion: ctx.settings.dashscopeRegion,
+        dashscopeCustomUrl: ctx.settings.dashscopeCustomUrl,
       },
       tools: HY4_TOOLS,
       enableTools: !imageDataUrl,
@@ -1002,7 +1003,7 @@ export async function sendHackclawMessage(params: {
       }
       return {
         ...fallback,
-        text: `${fallback.text}（注：Hy4 flash 暂未连通，已自动降级本地回复：${firstResp.error || '请检查 Key/网络'}）`,
+        text: `${fallback.text}（注：云端模型暂未连通，已自动降级本地回复：${firstResp.error || '请检查 Key/网络'}）`,
       };
     }
 
@@ -1036,6 +1037,9 @@ export async function sendHackclawMessage(params: {
           llmApiKey: ctx.settings.llmApiKey,
           llmModel: ctx.settings.llmModel,
           disableThinking: ctx.settings.disableThinking,
+          dashscopeApiKey: ctx.settings.dashscopeApiKey,
+          dashscopeRegion: ctx.settings.dashscopeRegion,
+          dashscopeCustomUrl: ctx.settings.dashscopeCustomUrl,
         },
         tools: HY4_TOOLS,
         enableTools: true,
@@ -1064,12 +1068,17 @@ export async function sendHackclawMessage(params: {
     };
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);
-    console.error('[Hackclaw] Hy4 flash orchestrator fallback:', err);
+    console.error('[Hackclaw] LLM orchestrator fallback:', err);
     const fallback = runOfflinePersonaReply(userText, ctx, imageDataUrl);
-    if (ctx.settings.llmApiKey.trim() || ctx.hasEnvLlmKey) {
+    if (
+      ctx.settings.llmApiKey.trim() ||
+      ctx.hasEnvLlmKey ||
+      ctx.settings.dashscopeApiKey.trim() ||
+      ctx.hasEnvDashscopeKey
+    ) {
       return {
         ...fallback,
-        text: `${fallback.text}（注：Hy4 flash 请求异常，已降级本地回复：${reason}）`,
+        text: `${fallback.text}（注：云端模型请求异常，已降级本地回复：${reason}）`,
       };
     }
     return fallback;

@@ -3,7 +3,6 @@ import { BookOpen, KeyRound, MessageSquare, Settings, X } from 'lucide-react';
 import type {
   BattleHistoryDay,
   BlackSiteProfit,
-  BondProgress,
   ChatMessage,
   CraftTimer,
   DailyBattleMemory,
@@ -33,7 +32,6 @@ interface CompanionDrawerProps {
   messages: ChatMessage[];
   battleMemory: DailyBattleMemory;
   battleHistory: BattleHistoryDay[];
-  bondProgress: BondProgress;
   longTermNotes: LongTermMemoryNote[];
   unknownSlangQueue: UnknownSlangCandidate[];
   settings: UserSettings;
@@ -65,7 +63,6 @@ interface CompanionDrawerProps {
   onAddCraftTimer: (benchName: string, itemName: string, durationMinutes: number) => void;
   onDeleteCraftTimer: (id: string) => void;
   onTriggerSeasonEvent: (ann: GameAnnouncement) => void;
-  onPetHeadpat: () => void;
   onAskExplainSlang: (term: string) => void;
   onAddCustomSlang: (entry: Omit<SlangEntry, 'id' | 'isCustom'>) => void;
   onPerformStreamerQuote: (entry: StreamerQuoteEntry) => void;
@@ -167,6 +164,7 @@ export const CompanionDrawer: React.FC<CompanionDrawerProps> = (props) => {
             battleMemory={props.battleMemory}
             settings={props.settings}
             hasEnvLlmKey={props.envKeyStatus.hasEnvLlmKey}
+            hasEnvDashscopeKey={props.envKeyStatus.hasEnvDashscopeKey}
             isSending={props.isSending}
             isCapturingScreen={props.isCapturingScreen}
             liveWatchEnabled={props.liveWatchEnabled}
@@ -207,10 +205,8 @@ export const CompanionDrawer: React.FC<CompanionDrawerProps> = (props) => {
             enableStreamerQuotes={props.settings.enableStreamerQuotes !== false}
             battleMemory={props.battleMemory}
             battleHistory={props.battleHistory}
-            bondProgress={props.bondProgress}
             longTermNotes={props.longTermNotes}
             unknownSlangQueue={props.unknownSlangQueue}
-            onPetHeadpat={props.onPetHeadpat}
             onAskExplain={props.onAskExplainSlang}
             onAddCustomSlang={props.onAddCustomSlang}
             onToggleStreamerQuotes={(enabled) =>

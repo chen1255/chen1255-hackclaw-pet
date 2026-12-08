@@ -1,111 +1,11 @@
 import type {
   BattleHistoryDay,
-  BondProgress,
   DailyBattleMemory,
   LongTermMemoryNote,
   SlangEntry,
   UserSettings,
 } from '@shared/types';
 import { DELTA_MAPS } from '@shared/dataAggregator';
-
-export interface BondTier {
-  level: number;
-  title: string;
-  minXp: number;
-  nextXp: number | null;
-  perk: string;
-  personaHint: string;
-}
-
-/**
- * F-06: Non-profit Companion Bond System (purely free, unlocked by playtime & interactions).
- */
-export const BOND_TIERS: BondTier[] = [
-  {
-    level: 1,
-    title: '初次组队',
-    minXp: 0,
-    nextXp: 60,
-    perk: '解锁基础 14 场景互动与今日密码播报',
-    personaHint: '你与用户的亲密度为 Lv.1 初次组队：礼貌机灵、保持轻松开黑队友距离。',
-  },
-  {
-    level: 2,
-    title: '默契鼠鼠',
-    minXp: 60,
-    nextXp: 180,
-    perk: '解锁熟人调侃口吻与跑刀专属加油台词',
-    personaHint: '你与用户的亲密度为 Lv.2 默契鼠鼠：已经一起跑过不少图，开玩笑更自然松弛。',
-  },
-  {
-    level: 3,
-    title: '破译搭档',
-    minXp: 180,
-    nextXp: 360,
-    perk: '解锁贴心护短模式与密码门速通提醒',
-    personaHint: '你与用户的亲密度为 Lv.3 破译搭档：非常信任对方，护短且经常主动帮对方操心装备与安全箱。',
-  },
-  {
-    level: 4,
-    title: '撤离铁三角',
-    minXp: 360,
-    nextXp: 650,
-    perk: '解锁连败专属暖心安抚与高光大红夸夸',
-    personaHint: '你与用户的亲密度为 Lv.4 撤离铁三角：过命的开黑战友，语气熟稔宠溺、偶尔傲娇但绝不生分。',
-  },
-  {
-    level: 5,
-    title: '电子战王牌搭档',
-    minXp: 650,
-    nextXp: null,
-    perk: '满级羁绊徽章 · 专属王牌互动口吻全解锁',
-    personaHint: '你与用户的亲密度已满级 Lv.5 电子战王牌搭档：彼此默契满分，会把最好的数据飞刀和密码情报留给对方。',
-  },
-];
-
-export function getBondTier(xp: number): {
-  tier: BondTier;
-  progressPct: number;
-  xpToNext: number;
-} {
-  let current = BOND_TIERS[0];
-  for (const t of BOND_TIERS) {
-    if (xp >= t.minXp) {
-      current = t;
-    }
-  }
-  if (current.nextXp === null) {
-    return { tier: current, progressPct: 100, xpToNext: 0 };
-  }
-  const span = Math.max(1, current.nextXp - current.minXp);
-  const pct = Math.min(100, Math.max(0, Math.round(((xp - current.minXp) / span) * 100)));
-  return {
-    tier: current,
-    progressPct: pct,
-    xpToNext: Math.max(0, current.nextXp - xp),
-  };
-}
-
-export function grantBondXp(
-  prev: BondProgress,
-  xpDelta: number,
-  options?: { addInteraction?: boolean; addMinutes?: number },
-): { next: BondProgress; leveledUpTo: BondTier | null } {
-  const prevLevel = getBondTier(prev.xp).tier.level;
-  const nextXp = Math.max(0, prev.xp + xpDelta);
-  const nextTier = getBondTier(nextXp).tier;
-  const next: BondProgress = {
-    ...prev,
-    xp: nextXp,
-    level: nextTier.level,
-    totalInteractions: prev.totalInteractions + (options?.addInteraction ? 1 : 0),
-    companionMinutes: prev.companionMinutes + (options?.addMinutes ?? 0),
-  };
-  return {
-    next,
-    leveledUpTo: nextTier.level > prevLevel ? nextTier : null,
-  };
-}
 
 /**
  * F-16: Sync today's DailyBattleMemory into a rolling 7-day history array.

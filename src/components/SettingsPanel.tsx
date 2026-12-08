@@ -154,34 +154,21 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
           </label>
 
           <label className="toggle-row">
-            <span>桌宠 2D 渲染模式（立绘 / 骨骼 / Live2D）</span>
+            <span>桌宠 2D 渲染模式（立绘 / 骨骼）</span>
             <select
               className="select"
               style={{ width: 190 }}
-              value={settings.avatarMode}
+              value={settings.avatarMode === 'chibi_svg' ? 'chibi_svg' : 'photo_scene'}
               onChange={(e) =>
                 onUpdateSettings({
-                  avatarMode: e.target.value as 'photo_scene' | 'chibi_svg' | 'live2d_custom',
+                  avatarMode: e.target.value as 'photo_scene' | 'chibi_svg',
                 })
               }
             >
               <option value="photo_scene">2D 写真差分立绘（推荐）</option>
               <option value="chibi_svg">2D 手绘骨骼（按照片重绘）</option>
-              <option value="live2d_custom">Live2D 自定义插槽</option>
             </select>
           </label>
-
-          {settings.avatarMode === 'live2d_custom' && (
-            <div className="field-row">
-              <label className="field-label">Live2D .model3.json 路径或 URL</label>
-              <input
-                className="input mono"
-                value={settings.live2dModelPath}
-                onChange={(e) => onUpdateSettings({ live2dModelPath: e.target.value })}
-                placeholder="例如：file:///C:/models/hackclaw/model3.json"
-              />
-            </div>
-          )}
         </div>
       </div>
 
@@ -255,6 +242,22 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               onChange={(e) => onUpdateSettings({ disableThinking: e.target.checked })}
             />
           </label>
+
+          <div
+            style={{
+              fontSize: 11,
+              color: '#6ee7b7',
+              background: 'rgba(16, 185, 129, 0.08)',
+              border: '1px solid rgba(52, 211, 153, 0.25)',
+              borderRadius: 8,
+              padding: '6px 9px',
+              lineHeight: 1.5,
+            }}
+          >
+            支持单 Key 通吃：不填混元 Key 时，只要下方填了阿里百炼千问 Key，也会自动用{' '}
+            <span className="mono">qwen-plus</span> / <span className="mono">qwen-vl-plus</span>{' '}
+            完成对话 + 看画面 + 语音。
+          </div>
         </div>
       </div>
 
@@ -402,6 +405,39 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               value={settings.ttsSpeechRate ?? 1.0}
               onChange={(e) => onUpdateSettings({ ttsSpeechRate: Number(e.target.value) })}
             />
+          </div>
+
+          <div className="field-row">
+            <label className="field-label">
+              <span>声音音调微调（偏低御姐 / 偏高元气少女）</span>
+              <span className="mono">{(settings.ttsPitch ?? 1.0).toFixed(2)}x</span>
+            </label>
+            <input
+              type="range"
+              min={0.85}
+              max={1.15}
+              step={0.02}
+              value={settings.ttsPitch ?? 1.0}
+              onChange={(e) => onUpdateSettings({ ttsPitch: Number(e.target.value) })}
+            />
+          </div>
+
+          <div className="field-row">
+            <label className="field-label">声线与说话风格预设（千问指令 + 本地语音双生效）</label>
+            <select
+              className="select"
+              value={settings.ttsStylePreset ?? 'natural'}
+              onChange={(e) =>
+                onUpdateSettings({
+                  ttsStylePreset: e.target.value as UserSettings['ttsStylePreset'],
+                })
+              }
+            >
+              <option value="natural">自然连麦少女（松弛像真人聊天 · 推荐）</option>
+              <option value="lively">元气活泼搭子（轻快爱接梗）</option>
+              <option value="cool">冷静黑客干员（偏稳重微酷御姐）</option>
+              <option value="sweet">软萌粘人小麦（温柔略带笑意）</option>
+            </select>
           </div>
 
           <label className="toggle-row">

@@ -20,6 +20,7 @@ interface ChatPanelProps {
   battleMemory: DailyBattleMemory;
   settings: UserSettings;
   hasEnvLlmKey?: boolean;
+  hasEnvDashscopeKey?: boolean;
   isSending: boolean;
   isCapturingScreen?: boolean;
   liveWatchEnabled?: boolean;
@@ -48,6 +49,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
   battleMemory,
   settings,
   hasEnvLlmKey,
+  hasEnvDashscopeKey,
   isSending,
   isCapturingScreen = false,
   liveWatchEnabled = false,
@@ -424,7 +426,9 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
               ? `${settings.llmModel}（已接入）`
               : hasEnvLlmKey
                 ? `${settings.llmModel}（实时已就绪）`
-                : '离线演示（设置填 Key 启用 Hy4 flash）'}
+                : settings.dashscopeApiKey || hasEnvDashscopeKey
+                  ? '千问单 Key（qwen-plus / qwen-vl-plus）'
+                  : '离线演示（设置填任意 Key 启用对话与看图）'}
           </span>
           <span>
             今日对话 {dailyMessageCount}/{settings.dailyMessageLimit}

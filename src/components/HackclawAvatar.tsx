@@ -5,16 +5,33 @@ import {
   OUTFIT_SCENE_SPRITES,
   resolveSceneSprite,
 } from '../data/spriteManifest';
+import {
+  ANIMATION_SEQUENCES,
+  getAllAnimationFramePaths,
+  type AnimationClipId,
+} from '../data/animationManifest';
 import { voiceEngine } from '../services/voiceEngine';
-import { Live2DCanvas } from './Live2DCanvas';
 
-export type PetInteractionAnim = 'none' | 'headpat' | 'feed_red' | 'croc_ride' | 'poke_bounce';
+export type PetInteractionAnim =
+  | 'none'
+  | 'headpat'
+  | 'feed_red'
+  | 'croc_ride'
+  | 'poke_bounce'
+  | 'tea_heal'
+  | 'wooden_fish'
+  | 'dagger_trick'
+  | 'bush_peek'
+  | 'safebox_stuff';
 
 let spritesPreloaded = false;
 function preloadAllSpritesOnce() {
   if (spritesPreloaded || typeof window === 'undefined') return;
   spritesPreloaded = true;
-  const uniqueSrcs = new Set<string>(Object.values(INTERACTION_SPRITES));
+  const uniqueSrcs = new Set<string>([
+    ...Object.values(INTERACTION_SPRITES),
+    ...getAllAnimationFramePaths(),
+  ]);
   for (const outfitMap of Object.values(OUTFIT_SCENE_SPRITES)) {
     for (const spec of Object.values(outfitMap)) {
       uniqueSrcs.add(spec.src);
@@ -33,6 +50,7 @@ interface HackclawAvatarProps {
   outfit?: OutfitId;
   live2dModelPath: string;
   interaction?: PetInteractionAnim;
+  floatingTag?: { id: number; text: string } | null;
   facingDir?: 'left' | 'right';
   dragTiltDeg?: number;
   justLanded?: boolean;
@@ -505,6 +523,7 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
   outfit = 'ai_unified',
   live2dModelPath,
   interaction = 'none',
+  floatingTag = null,
   facingDir = 'left',
   dragTiltDeg = 0,
   justLanded = false,
@@ -569,49 +588,85 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
     preloadAllSpritesOnce();
   }, []);
 
-  // Live2D Cubism 4 dynamic runtime bridge
-  if (avatarMode === 'live2d_custom') {
-    return (
-      <Live2DCanvas
-        modelPath={live2dModelPath}
-        actionId={actionId}
-        emotion={emotion}
-        mouthOpen={mouthOpen}
-        gaze={gaze}
-        onFallbackToPhoto={onFallbackToChibi}
-      />
-    );
-  }
+  // Resolve multi-frame 2D animation clip for current interaction / scene
+  const activeClipId: AnimationClipId | null = (() => {
+    if (avatarMode === 'chibi_svg') return null;
+    if (interaction !== 'none') return interaction;
+    if (outfit === 'ai_unified') {
+      if (actionId === 'wave') return 'idle';
+      if (actionId === 'takeoff') return 'feed_red';
+      if (actionId === 'decode') return 'decode_scan';
+    }
+    return null;
+  })();
 
-  // ==================== MODE 1: Animated 2D Chibi Sprite Engine (Default) ====================
-  if (avatarMode === 'photo_scene') {
+  const [frameIdx, setFrameIdx] = useState(0);
+
+  useEffect(() => {
+    setFrameIdx(0);
+  }, [activeClipId]);
+
+  useEffect(() => {
+    if (!activeClipId) return;
+    const clip = ANIMATION_SEQUENCES[activeClipId];
+    if (!clip || clip.steps.length <= 1) return;
+    const safeIdx = frameIdx % clip.steps.length;
+    const step = clip.steps[safeIdx];
+    const timer = window.setTimeout(() => {
+      setFrameIdx((prev) => {
+        const next = prev + 1;
+        if (next >= clip.steps.length) {
+          return clip.loop ? 0 : clip.steps.length - 1;
+        }
+        return next;
+      });
+    }, step.durationMs);
+    return () => window.clearTimeout(timer);
+  }, [activeClipId, frameIdx]);
+
+  // ==================== MODE 1: Multi-Frame Animated 2D Chibi Sprite Engine (Default) ====================
+  if (avatarMode !== 'chibi_svg') {
     const baseSpec = resolveSceneSprite(outfit, actionId);
+    const activeClip = activeClipId ? ANIMATION_SEQUENCES[activeClipId] : null;
+    const clipStep = activeClip ? activeClip.steps[frameIdx % activeClip.steps.length] : null;
     const activeSrc =
-      interaction === 'croc_ride'
+      clipStep?.src ??
+      (interaction === 'croc_ride'
         ? INTERACTION_SPRITES.croc_ride
         : interaction === 'feed_red'
           ? INTERACTION_SPRITES.red_loot_hug
-          : baseSpec.src;
+          : baseSpec.src);
+
     const activeAura =
       interaction === 'headpat'
-        ? 'rgba(244, 114, 182, 0.42)'
+        ? 'rgba(244, 114, 182, 0.36)'
         : interaction === 'croc_ride'
-          ? 'rgba(74, 222, 128, 0.36)'
+          ? 'rgba(74, 222, 128, 0.32)'
           : interaction === 'feed_red'
-            ? 'rgba(250, 204, 21, 0.52)'
-            : baseSpec.auraColor;
+            ? 'rgba(250, 204, 21, 0.44)'
+            : interaction === 'tea_heal'
+              ? 'rgba(52, 211, 153, 0.36)'
+              : interaction === 'wooden_fish'
+                ? 'rgba(250, 204, 21, 0.38)'
+                : interaction === 'dagger_trick'
+                  ? 'rgba(45, 212, 191, 0.4)'
+                  : interaction === 'bush_peek'
+                    ? 'rgba(74, 222, 128, 0.3)'
+                    : interaction === 'safebox_stuff'
+                      ? 'rgba(52, 211, 153, 0.4)'
+                      : baseSpec.auraColor;
 
-    const speakLift = isSpeaking ? -Math.min(5, mouthOpen * 7) : 0;
-    const speakScaleX = isSpeaking ? 1 + mouthOpen * 0.025 : 1;
-    const speakScaleY = isSpeaking ? 1 - mouthOpen * 0.015 + mouthOpen * 0.045 : 1;
+    const speakLift = isSpeaking ? -Math.min(4, mouthOpen * 6) : 0;
+    const speakScaleX = isSpeaking ? 1 + mouthOpen * 0.022 : 1;
+    const speakScaleY = isSpeaking ? 1 - mouthOpen * 0.012 + mouthOpen * 0.038 : 1;
     // Croc sprite naturally faces LEFT, so flip horizontally when walking RIGHT
     const shouldFlipX =
       interaction === 'croc_ride' ? facingDir === 'right' : Boolean(baseSpec.flipX);
 
     const spriteTransform = [
       `perspective(650px)`,
-      `rotateX(${(tilt.rx * 0.7).toFixed(1)}deg)`,
-      `rotateY(${(tilt.ry * 0.7).toFixed(1)}deg)`,
+      `rotateX(${(tilt.rx * 0.65).toFixed(1)}deg)`,
+      `rotateY(${(tilt.ry * 0.65).toFixed(1)}deg)`,
       `rotate(${dragTiltDeg.toFixed(1)}deg)`,
       `translateY(${(baseSpec.offsetY ?? 0) + speakLift}px)`,
       `scale(${((baseSpec.scale ?? 1) * speakScaleX).toFixed(3)}, ${((baseSpec.scale ?? 1) * speakScaleY).toFixed(3)})`,
@@ -634,7 +689,7 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
       <div
         className={stageClasses}
         role="img"
-        aria-label={`骇爪麦晓雯 2D 动画桌宠（${outfit} · 动作：${actionId}）`}
+        aria-label={`骇爪麦晓雯 2D 帧动画桌宠（${activeClip?.label ?? actionId}）`}
       >
         <div
           className="hc-photo-aura"
@@ -644,7 +699,7 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
         />
         <div className="hc-body-rig hc-photo-rig">
           <img
-            key={`${outfit}-${activeSrc}`}
+            key={`${outfit}-${activeClipId ?? baseSpec.fileName}`}
             src={activeSrc}
             alt="骇爪小麦 2D 动画立绘"
             className="hc-photo-sprite"
@@ -673,6 +728,11 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
           outfit={outfit}
           interaction={interaction}
         />
+        {floatingTag && (
+          <div key={floatingTag.id} className="hc-floating-luck-tag">
+            {floatingTag.text}
+          </div>
+        )}
       </div>
     );
   }
