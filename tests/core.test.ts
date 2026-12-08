@@ -35,6 +35,12 @@ import {
   matchesWakeWord,
   shouldAttachScreenForUtterance,
 } from '../shared/vadDetector';
+import {
+  computeRelativeCursorTilt,
+  isLateNightHour,
+  pickAutonomousMiniShow,
+  pickDailyLootFortune,
+} from '../shared/petBehavior';
 
 describe('Multi-source Daily Password Cross-Validation (PRD §8.2)', () => {
   it('marks password verified when >= 2 sources agree and preserves door location hints', () => {
@@ -849,6 +855,51 @@ describe('Step 1: Adaptive VAD Voice Wake & Intent Heuristics', () => {
     ).toBe('摸摸头');
   });
 });
+
+describe('Step 2: Relative Cursor Look-At, Silent Mini-Theater & Daily Fortune (shared/petBehavior)', () => {
+  it('classifies late-night sleepy hours between 00:00 and 05:59 accurately', () => {
+    expect(isLateNightHour(0)).toBe(true);
+    expect(isLateNightHour(3)).toBe(true);
+    expect(isLateNightHour(5)).toBe(true);
+    expect(isLateNightHour(6)).toBe(false);
+    expect(isLateNightHour(14)).toBe(false);
+    expect(isLateNightHour(23)).toBe(false);
+  });
+
+  it('computes relative cursor look-at tilt toward cursor and detects proximity', () => {
+    const petRect = { left: 1120, top: 18, width: 148, height: 152 }; // center (1194, 94)
+
+    // Cursor to bottom-left of top-right pet
+    const farBottomLeft = computeRelativeCursorTilt(400, 700, petRect);
+    expect(farBottomLeft.leanDeg).toBeLessThan(0);
+    expect(farBottomLeft.ry).toBeLessThan(0);
+    expect(farBottomLeft.rx).toBeLessThan(0);
+    expect(farBottomLeft.isNear).toBe(false);
+
+    // Cursor directly near the pet
+    const nearRight = computeRelativeCursorTilt(1240, 60, petRect);
+    expect(nearRight.isNear).toBe(true);
+    expect(nearRight.ry).toBeGreaterThan(0);
+  });
+
+  it('picks non-repeating daytime mini-shows and sleepy_doze late at night', () => {
+    const dayPick = pickAutonomousMiniShow({ hour: 15, lastInteraction: 'bush_peek', random: 0 });
+    expect(dayPick.interaction).not.toBe('bush_peek');
+
+    const nightPick = pickAutonomousMiniShow({ hour: 2, lastInteraction: 'tea_heal', random: 0.25 });
+    expect(nightPick.interaction).toBe('sleepy_doze');
+  });
+
+  it('returns valid Delta Force daily loot fortunes across the range', () => {
+    for (const r of [0, 0.25, 0.5, 0.75, 0.99]) {
+      const fortune = pickDailyLootFortune(r);
+      expect(fortune.luck.length).toBeGreaterThan(0);
+      expect(fortune.tag.length).toBeGreaterThan(0);
+      expect(fortune.line.length).toBeGreaterThan(0);
+    }
+  });
+});
+
 
 
 

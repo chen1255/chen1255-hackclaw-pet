@@ -32,6 +32,7 @@ import {
   REFERENCE_BLACKSITE_PROFITS,
   REFERENCE_MARKET_PRICES,
 } from './data/gameKnowledge';
+import type { DailyLootFortune } from '@shared/petBehavior';
 import { useBattleMemory } from './hooks/useBattleMemory';
 import { useHandsFreeVoice } from './hooks/useHandsFreeVoice';
 import { useLiveScreenWatch } from './hooks/useLiveScreenWatch';
@@ -1037,6 +1038,33 @@ export const App: React.FC = () => {
     }
   }, [settings.userTitle, speakLine]);
 
+  const handleDropImageOnPet = useCallback(
+    (dataUrl: string, _fileName: string) => {
+      if (isSendingRef.current) {
+        showToast('小麦正忙着上一条回复，稍等两秒再拖图给我呀～');
+        return;
+      }
+      setActiveEmotion('expectant');
+      setExternalFloatingTag({ id: Date.now(), text: '👀 正在看图…' });
+      void handleSendMessage(
+        '快看看我直接拖到你身上的这张图！如果是《三角洲行动》的结算、仓库、出红或对局截图，帮我锐评一下值不值、赚了还是亏了；如果是别的图，就用可爱又懂梗的语气夸夸或吐槽我～',
+        dataUrl,
+        { visionMode: 'screenshot', forceVoice: true },
+      );
+    },
+    [handleSendMessage, showToast],
+  );
+
+  const handleDrawFortune = useCallback(
+    (fortune: DailyLootFortune) => {
+      setActiveEmotion(fortune.emotion);
+      setActiveAction(fortune.emotion === 'ecstatic' ? 'takeoff' : 'wave');
+      setBubbleText(fortune.line);
+      void speakLine(fortune.line, fortune.emotion, '俏皮玄学', true, false);
+    },
+    [speakLine],
+  );
+
   const {
     isCapturingScreen,
     liveWatchEnabled,
@@ -1486,6 +1514,8 @@ export const App: React.FC = () => {
           setActiveAction('wave');
         }}
         onCheekPinch={handleCheekPinch}
+        onDropImageFile={handleDropImageOnPet}
+        onDrawFortune={handleDrawFortune}
         onFeedRedLoot={() => {
           triggerScene('red_loot', {
             customText: `哇哇哇谢谢${settings.userTitle}投喂的大红！金条呼吸机非洲之心全抱怀里啦，金图纸一个宝贝！`,

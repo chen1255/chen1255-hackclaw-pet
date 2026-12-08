@@ -3,6 +3,7 @@ import {
   Bell,
   Coffee,
   CornerUpRight,
+  Dices,
   Eye,
   Gem,
   Ghost,
@@ -20,7 +21,14 @@ import {
   VolumeX,
 } from 'lucide-react';
 import type { ActionId, EmotionId, PetPositionState, SceneId, UserSettings } from '@shared/types';
+import {
+  isLateNightHour,
+  pickAutonomousMiniShow,
+  pickDailyLootFortune,
+  type DailyLootFortune,
+} from '@shared/petBehavior';
 import { SCENE_MATRIX } from '../data/scenes';
+import { compressImageFileToDataUrl } from '../services/imageUtils';
 import { voiceEngine } from '../services/voiceEngine';
 import type { HandsFreeStatus } from '../hooks/useHandsFreeVoice';
 import { HackclawAvatar, type PetInteractionAnim } from './HackclawAvatar';
@@ -53,6 +61,8 @@ interface PetShellProps {
   onPokeSpam: () => void;
   onPetHeadpat?: () => void;
   onCheekPinch?: () => void;
+  onDropImageFile?: (dataUrl: string, fileName: string) => void;
+  onDrawFortune?: (fortune: DailyLootFortune) => void;
   onFeedRedLoot?: () => void;
   onTeaHeal?: () => void;
   onToggleHandsFreeVoice?: () => void;
@@ -92,6 +102,8 @@ export const PetShell: React.FC<PetShellProps> = ({
   onPokeSpam,
   onPetHeadpat,
   onCheekPinch,
+  onDropImageFile,
+  onDrawFortune,
   onFeedRedLoot,
   onTeaHeal,
   onToggleHandsFreeVoice,
@@ -117,13 +129,17 @@ export const PetShell: React.FC<PetShellProps> = ({
   const [dockVisible, setDockVisible] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
 
-  // Frame-by-frame interactive animation & jelly squish state
+  // Frame-by-frame interactive animation, jelly squish, drop feed, & night sleepy state
   const [interaction, setInteraction] = useState<PetInteractionAnim>('none');
   const [facingDir, setFacingDir] = useState<'left' | 'right'>('left');
   const [floatingTag, setFloatingTag] = useState<{ id: number; text: string } | null>(null);
   const [squishPulseId, setSquishPulseId] = useState(0);
+  const [isDropTarget, setIsDropTarget] = useState(false);
+  const [isNightSleepy, setIsNightSleepy] = useState(() => isLateNightHour(new Date().getHours()));
   const luckCountRef = useRef(0);
   const floatingTimerRef = useRef<number | null>(null);
+  const dragDepthRef = useRef(0);
+  const lastAutoShowRef = useRef<string | null>(null);
 
   const hydratedPosRef = useRef(false);
   const posRef = useRef(pos);
@@ -286,23 +302,80 @@ export const PetShell: React.FC<PetShellProps> = ({
     return () => window.cancelAnimationFrame(rafId);
   }, [interaction, settings.lockPetDrag, isDragging, snappedEdge, isGameFullscreen]);
 
-  // Subtle autonomous in-place top-right micro-animations (dagger spin / bush peek) so she feels alive without moving out of the corner!
+  // Update night sleepy mood every 60s
   useEffect(() => {
-    if (isGameFullscreen || snappedEdge || isDragging) return;
+    const checker = window.setInterval(() => {
+      setIsNightSleepy(isLateNightHour(new Date().getHours()));
+    }, 60000);
+    return () => window.clearInterval(checker);
+  }, []);
+
+  // Silent 45s autonomous in-place top-right mini-theater (completely muted so footsteps stay clean!)
+  useEffect(() => {
+    if (isGameFullscreen || snappedEdge || isDragging || combatQuietActive || isDropTarget) return;
     const timer = window.setInterval(() => {
       setInteraction((curr) => {
         if (curr !== 'none') return curr;
-        const nextAct: PetInteractionAnim = Math.random() < 0.55 ? 'dagger_trick' : 'bush_peek';
+        const show = pickAutonomousMiniShow({
+          hour: new Date().getHours(),
+          lastInteraction: lastAutoShowRef.current,
+        });
+        lastAutoShowRef.current = show.interaction;
+        showFloatingTag(show.tag);
         if (interactionTimerRef.current) window.clearTimeout(interactionTimerRef.current);
         interactionTimerRef.current = window.setTimeout(() => {
-          setInteraction((c) => (c === nextAct ? 'none' : c));
+          setInteraction((c) => (c === show.interaction ? 'none' : c));
           interactionTimerRef.current = null;
-        }, 3600);
-        return nextAct;
+        }, show.durationMs);
+        return show.interaction;
       });
-    }, 75000);
+    }, 45000);
     return () => window.clearInterval(timer);
-  }, [isGameFullscreen, snappedEdge, isDragging]);
+  }, [isGameFullscreen, snappedEdge, isDragging, combatQuietActive, isDropTarget, showFloatingTag]);
+
+  const handleDragEnter = (e: React.DragEvent<HTMLDivElement>) => {
+    if (!e.dataTransfer?.types?.includes('Files')) return;
+    e.preventDefault();
+    dragDepthRef.current += 1;
+    setIsDropTarget(true);
+  };
+
+  const handleDragOver = (e: React.DragEvent<HTMLDivElement>) => {
+    if (!e.dataTransfer?.types?.includes('Files')) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+  };
+
+  const handleDragLeave = (e: React.DragEvent<HTMLDivElement>) => {
+    if (!isDropTarget && dragDepthRef.current === 0) return;
+    e.preventDefault();
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) {
+      setIsDropTarget(false);
+    }
+  };
+
+  const handleDrop = async (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    dragDepthRef.current = 0;
+    setIsDropTarget(false);
+    const file = e.dataTransfer?.files?.[0];
+    if (!file) return;
+
+    const res = await compressImageFileToDataUrl(file);
+    if (!res.ok) {
+      showFloatingTag(res.error);
+      return;
+    }
+
+    triggerSquishPulse();
+    if (!settings.ttsMuted) {
+      voiceEngine.playRedLootChime(settings.ttsVolume);
+    }
+    triggerTimedInteraction('feed_red', 3200);
+    showFloatingTag('收到图片! 瞄一眼~');
+    onDropImageFile?.(res.dataUrl, file.name);
+  };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
@@ -574,10 +647,14 @@ export const PetShell: React.FC<PetShellProps> = ({
     >
       {/* Draggable / Interactive Compact Animated 2D Avatar Stage (Pinned Top-Right) */}
       <div
-        className="pet-avatar-stage"
+        className={`pet-avatar-stage ${isDropTarget ? 'pet-drop-target' : ''}`}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
+        onDragEnter={handleDragEnter}
+        onDragOver={handleDragOver}
+        onDragLeave={handleDragLeave}
+        onDrop={(e) => void handleDrop(e)}
         onDoubleClick={() => onOpenDrawer('chat')}
         onContextMenu={(e) => {
           e.preventDefault();
@@ -585,8 +662,8 @@ export const PetShell: React.FC<PetShellProps> = ({
         }}
         title={
           settings.lockPetDrag
-            ? '头顶蹭一蹭摸摸头 · 捏脸颊会害羞 · 点腰间甩飞刀/安全箱 · 右键更多小互动 · 按住 Alt 可拖动'
-            : '点头顶/来回摩擦摸头 · 捏脸颊害羞 · 右键更多互动 · 拖拽移动 · 双击打开终端'
+            ? '头顶蹭一蹭摸摸头 · 捏脸颊会害羞 · 拖图片到身上直接锐评 · 右键抽今日出红签/更多小互动 · 按住 Alt 可拖动'
+            : '点头顶/摩擦摸头 · 捏脸颊害羞 · 拖图片到身上直接锐评 · 右键更多互动 · 拖拽移动 · 双击打开终端'
         }
       >
         <HackclawAvatar
@@ -598,6 +675,10 @@ export const PetShell: React.FC<PetShellProps> = ({
           interaction={interaction}
           floatingTag={floatingTag}
           squishPulseId={squishPulseId}
+          handsFreeStatus={handsFreeStatus}
+          combatQuietActive={combatQuietActive}
+          isNightSleepy={isNightSleepy}
+          isDropTarget={isDropTarget}
           facingDir={facingDir}
           dragTiltDeg={dragTiltDeg}
           justLanded={justLanded}
@@ -703,6 +784,24 @@ export const PetShell: React.FC<PetShellProps> = ({
           >
             <Bell size={12} color="#facc15" />
             <span>敲木鱼攒欧</span>
+          </button>
+          <button
+            type="button"
+            className="pet-ctx-item"
+            onClick={() => {
+              setMenuOpen(false);
+              const fortune = pickDailyLootFortune();
+              triggerSquishPulse();
+              if (!settings.ttsMuted) {
+                voiceEngine.playRedLootChime(settings.ttsVolume);
+              }
+              showFloatingTag(fortune.tag);
+              triggerTimedInteraction(fortune.animation, 3600);
+              onDrawFortune?.(fortune);
+            }}
+          >
+            <Dices size={12} color="#f472b6" />
+            <span>抽今日出红签</span>
           </button>
           <button
             type="button"

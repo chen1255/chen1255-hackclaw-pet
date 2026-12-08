@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { ActionId, AvatarMode, EmotionId, OutfitId } from '@shared/types';
+import { computeRelativeCursorTilt } from '@shared/petBehavior';
 import {
   INTERACTION_SPRITES,
   OUTFIT_SCENE_SPRITES,
@@ -16,6 +17,7 @@ export type PetInteractionAnim =
   | 'none'
   | 'headpat'
   | 'cheek_pinch'
+  | 'sleepy_doze'
   | 'feed_red'
   | 'croc_ride'
   | 'poke_bounce'
@@ -53,6 +55,10 @@ interface HackclawAvatarProps {
   interaction?: PetInteractionAnim;
   floatingTag?: { id: number; text: string } | null;
   squishPulseId?: number;
+  handsFreeStatus?: 'off' | 'listening' | 'hearing' | 'transcribing';
+  combatQuietActive?: boolean;
+  isNightSleepy?: boolean;
+  isDropTarget?: boolean;
   facingDir?: 'left' | 'right';
   dragTiltDeg?: number;
   justLanded?: boolean;
@@ -70,7 +76,22 @@ const PhotoSceneFxOverlay: React.FC<{
   mouthOpen: number;
   outfit: OutfitId;
   interaction?: PetInteractionAnim;
-}> = ({ actionId, emotion, isSpeaking, mouthOpen, outfit, interaction = 'none' }) => {
+  handsFreeStatus?: 'off' | 'listening' | 'hearing' | 'transcribing';
+  combatQuietActive?: boolean;
+  isNightSleepy?: boolean;
+  isDropTarget?: boolean;
+}> = ({
+  actionId,
+  emotion,
+  isSpeaking,
+  mouthOpen,
+  outfit,
+  interaction = 'none',
+  handsFreeStatus = 'off',
+  combatQuietActive = false,
+  isNightSleepy = false,
+  isDropTarget = false,
+}) => {
   const accent =
     outfit === 'crimson_horn'
       ? '#f87171'
@@ -264,6 +285,99 @@ const PhotoSceneFxOverlay: React.FC<{
           </g>
         </g>
       )}
+
+      {/* Drop-target rosy catch ring */}
+      {isDropTarget && (
+        <g>
+          <circle
+            cx="120"
+            cy="126"
+            r="84"
+            fill="none"
+            stroke="#fb7185"
+            strokeWidth="2.8"
+            strokeDasharray="8 6"
+            opacity="0.92"
+          />
+          <g transform="translate(120 34)" className="hc-float-particle">
+            <rect x="-46" y="-12" width="92" height="24" rx="12" fill="#4c0519" stroke="#fb7185" strokeWidth="1.8" />
+            <text x="0" y="3.5" textAnchor="middle" fill="#fecdd3" fontSize="10.5" fontWeight="800">
+              丢给我看! 📸
+            </text>
+          </g>
+        </g>
+      )}
+
+      {/* Speaking rhythmic mood charm above right shoulder */}
+      {isSpeaking && mouthOpen > 0.14 && !isDropTarget && (
+        <g transform={`translate(186 ${48 - Math.min(8, mouthOpen * 12)})`}>
+          <text
+            x="0"
+            y="0"
+            textAnchor="middle"
+            fontSize="16"
+            fontWeight="800"
+            fill={
+              emotion === 'ecstatic' || emotion === 'happy'
+                ? '#fb7185'
+                : emotion === 'sad' || emotion === 'worried'
+                  ? '#60a5fa'
+                  : emotion === 'annoyed'
+                    ? '#f87171'
+                    : '#5eead4'
+            }
+          >
+            {emotion === 'ecstatic'
+              ? '✨'
+              : emotion === 'happy'
+                ? '♥'
+                : emotion === 'sad' || emotion === 'worried'
+                  ? '💧'
+                  : emotion === 'annoyed'
+                    ? '💢'
+                    : '♪'}
+          </text>
+        </g>
+      )}
+
+      {/* Hands-free voice active listening / transcribing waves */}
+      {(handsFreeStatus === 'hearing' || handsFreeStatus === 'transcribing') && !isDropTarget && (
+        <g>
+          <path d="M36 92 Q26 108 36 124" fill="none" stroke="#38bdf8" strokeWidth="2.4" strokeLinecap="round" opacity="0.88" />
+          <path d="M27 86 Q14 108 27 130" fill="none" stroke="#7dd3fc" strokeWidth="1.8" strokeLinecap="round" opacity="0.58" />
+          <text x="48" y="68" fill="#7dd3fc" fontSize="15" fontWeight="800" className="hc-float-particle">
+            ♪
+          </text>
+        </g>
+      )}
+
+      {/* Combat quiet mode subtle tactical stealth indicator */}
+      {combatQuietActive && !isSpeaking && !isDropTarget && (
+        <g transform="translate(186 72)">
+          <rect x="-18" y="-11" width="36" height="22" rx="11" fill="#1e1b18" stroke="#f59e0b" strokeWidth="1.6" />
+          <text x="0" y="3.5" textAnchor="middle" fill="#fcd34d" fontSize="10" fontWeight="800">
+            嘘…
+          </text>
+        </g>
+      )}
+
+      {/* Night sleepy / autonomous sleepy_doze floating Zzz */}
+      {(isNightSleepy || emotion === 'sleepy' || interaction === 'sleepy_doze') &&
+        !isSpeaking &&
+        !isDropTarget &&
+        (interaction === 'none' || interaction === 'sleepy_doze') && (
+          <g className="hc-zzz">
+            <text x="174" y="54" fill="#c7d2fe" fontSize="13" fontWeight="800">
+              Z
+            </text>
+            <text x="186" y="42" fill="#a5b4fc" fontSize="11" fontWeight="800">
+              z
+            </text>
+            <text x="195" y="32" fill="#818cf8" fontSize="9.5" fontWeight="800">
+              ☾
+            </text>
+          </g>
+        )}
 
       {showBuiltInProps && (
         <>
@@ -563,17 +677,23 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
   interaction = 'none',
   floatingTag = null,
   squishPulseId = 0,
+  handsFreeStatus = 'off',
+  combatQuietActive = false,
+  isNightSleepy = false,
+  isDropTarget = false,
   facingDir = 'left',
   dragTiltDeg = 0,
   justLanded = false,
   onFallbackToChibi,
 }) => {
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const [mouthOpen, setMouthOpen] = useState(0);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [isBlinking, setIsBlinking] = useState(false);
   const [isSquishing, setIsSquishing] = useState(false);
   const [gaze, setGaze] = useState({ x: 0, y: 0 });
-  const [tilt, setTilt] = useState({ rx: 0, ry: 0 });
+  const [tilt, setTilt] = useState({ rx: 0, ry: 0, leanDeg: 0 });
+  const [isCursorNear, setIsCursorNear] = useState(false);
 
   useEffect(() => {
     if (!squishPulseId) return;
@@ -620,19 +740,19 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
     };
   }, []);
 
-  // Subtle eye gaze + 3D parallax tilt toward cursor
+  // Subtle eye gaze + 3D look-at tilt computed relative to pet's screen coordinates
   useEffect(() => {
     const handleMove = (e: MouseEvent) => {
-      const nx = (e.clientX / Math.max(1, window.innerWidth) - 0.5) * 2;
-      const ny = (e.clientY / Math.max(1, window.innerHeight) - 0.5) * 2;
-      setGaze({
-        x: Math.max(-2.6, Math.min(2.6, nx * 2.6)),
-        y: Math.max(-1.8, Math.min(1.8, ny * 1.8)),
-      });
-      setTilt({
-        rx: Math.max(-5, Math.min(5, -ny * 4.5)),
-        ry: Math.max(-7, Math.min(7, nx * 6.5)),
-      });
+      const rect = stageRef.current?.getBoundingClientRect() ?? {
+        left: window.innerWidth * 0.5 - 74,
+        top: window.innerHeight * 0.5 - 76,
+        width: 148,
+        height: 152,
+      };
+      const res = computeRelativeCursorTilt(e.clientX, e.clientY, rect);
+      setGaze({ x: res.gazeX, y: res.gazeY });
+      setTilt({ rx: res.rx, ry: res.ry, leanDeg: res.leanDeg });
+      setIsCursorNear((prev) => (prev === res.isNear ? prev : res.isNear));
     };
     window.addEventListener('mousemove', handleMove, { passive: true });
     return () => window.removeEventListener('mousemove', handleMove);
@@ -646,6 +766,7 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
   const activeClipId: AnimationClipId | null = (() => {
     if (avatarMode === 'chibi_svg') return null;
     if (interaction === 'cheek_pinch') return 'headpat';
+    if (interaction === 'sleepy_doze') return 'idle';
     if (interaction !== 'none') return interaction;
     if (outfit === 'ai_unified') {
       if (actionId === 'wave') return 'idle';
@@ -692,41 +813,53 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
           ? INTERACTION_SPRITES.red_loot_hug
           : baseSpec.src);
 
-    const activeAura =
-      interaction === 'headpat'
-        ? 'rgba(244, 114, 182, 0.36)'
-        : interaction === 'cheek_pinch'
-          ? 'rgba(251, 113, 133, 0.42)'
-          : interaction === 'croc_ride'
-            ? 'rgba(74, 222, 128, 0.32)'
-            : interaction === 'feed_red'
-              ? 'rgba(250, 204, 21, 0.44)'
-              : interaction === 'tea_heal'
-                ? 'rgba(52, 211, 153, 0.36)'
-                : interaction === 'wooden_fish'
-                  ? 'rgba(250, 204, 21, 0.38)'
-                  : interaction === 'dagger_trick'
-                    ? 'rgba(45, 212, 191, 0.4)'
-                    : interaction === 'bush_peek'
-                      ? 'rgba(74, 222, 128, 0.3)'
-                      : interaction === 'safebox_stuff'
-                        ? 'rgba(52, 211, 153, 0.4)'
-                        : baseSpec.auraColor;
+    const activeAura = isDropTarget
+      ? 'rgba(251, 113, 133, 0.48)'
+      : interaction === 'sleepy_doze' || (isNightSleepy && interaction === 'none')
+        ? 'rgba(129, 140, 248, 0.34)'
+        : interaction === 'headpat'
+          ? 'rgba(244, 114, 182, 0.36)'
+          : interaction === 'cheek_pinch'
+            ? 'rgba(251, 113, 133, 0.42)'
+            : interaction === 'croc_ride'
+              ? 'rgba(74, 222, 128, 0.32)'
+              : interaction === 'feed_red'
+                ? 'rgba(250, 204, 21, 0.44)'
+                : interaction === 'tea_heal'
+                  ? 'rgba(52, 211, 153, 0.36)'
+                  : interaction === 'wooden_fish'
+                    ? 'rgba(250, 204, 21, 0.38)'
+                    : interaction === 'dagger_trick'
+                      ? 'rgba(45, 212, 191, 0.4)'
+                      : interaction === 'bush_peek'
+                        ? 'rgba(74, 222, 128, 0.3)'
+                        : interaction === 'safebox_stuff'
+                          ? 'rgba(52, 211, 153, 0.4)'
+                          : baseSpec.auraColor;
 
     const speakLift = isSpeaking ? -Math.min(4, mouthOpen * 6) : 0;
+    const speakNodDeg = isSpeaking ? (mouthOpen - 0.22) * 4.8 : 0;
+    const proximityScale = isDropTarget ? 1.05 : isCursorNear ? 1.02 : 1;
     const speakScaleX = isSpeaking ? 1 + mouthOpen * 0.022 : 1;
     const speakScaleY = isSpeaking ? 1 - mouthOpen * 0.012 + mouthOpen * 0.038 : 1;
     // Croc sprite naturally faces LEFT, so flip horizontally when walking RIGHT
     const shouldFlipX =
       interaction === 'croc_ride' ? facingDir === 'right' : Boolean(baseSpec.flipX);
 
+    const stickerShadow = isDropTarget
+      ? 'drop-shadow(0 0 10px rgba(251, 113, 133, 0.85)) drop-shadow(0 6px 14px rgba(0, 0, 0, 0.45))'
+      : isCursorNear
+        ? 'drop-shadow(0 0 1.5px rgba(255, 255, 255, 0.85)) drop-shadow(0 0 8px rgba(45, 212, 191, 0.35)) drop-shadow(0 7px 14px rgba(0, 0, 0, 0.42))'
+        : 'drop-shadow(0 0 1.2px rgba(255, 255, 255, 0.62)) drop-shadow(0 7px 13px rgba(0, 0, 0, 0.4))';
+    const effectiveFilter = baseSpec.filter ? `${baseSpec.filter} ${stickerShadow}` : stickerShadow;
+
     const spriteTransform = [
       `perspective(650px)`,
       `rotateX(${(tilt.rx * 0.65).toFixed(1)}deg)`,
       `rotateY(${(tilt.ry * 0.65).toFixed(1)}deg)`,
-      `rotate(${dragTiltDeg.toFixed(1)}deg)`,
+      `rotate(${(dragTiltDeg + tilt.leanDeg + speakNodDeg).toFixed(1)}deg)`,
       `translateY(${(baseSpec.offsetY ?? 0) + speakLift}px)`,
-      `scale(${((baseSpec.scale ?? 1) * speakScaleX).toFixed(3)}, ${((baseSpec.scale ?? 1) * speakScaleY).toFixed(3)})`,
+      `scale(${((baseSpec.scale ?? 1) * proximityScale * speakScaleX).toFixed(3)}, ${((baseSpec.scale ?? 1) * proximityScale * speakScaleY).toFixed(3)})`,
       shouldFlipX ? 'scaleX(-1)' : '',
     ]
       .filter(Boolean)
@@ -744,6 +877,7 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
 
     return (
       <div
+        ref={stageRef}
         className={stageClasses}
         role="img"
         aria-label={`骇爪麦晓雯 2D 帧动画桌宠（${activeClip?.label ?? actionId}）`}
@@ -774,7 +908,7 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
               }}
               style={{
                 transform: spriteTransform,
-                filter: baseSpec.filter,
+                filter: effectiveFilter,
               }}
             />
           </div>
@@ -786,6 +920,10 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
           mouthOpen={mouthOpen}
           outfit={outfit}
           interaction={interaction}
+          handsFreeStatus={handsFreeStatus}
+          combatQuietActive={combatQuietActive}
+          isNightSleepy={isNightSleepy}
+          isDropTarget={isDropTarget}
         />
         {floatingTag && (
           <div key={floatingTag.id} className="hc-floating-luck-tag">

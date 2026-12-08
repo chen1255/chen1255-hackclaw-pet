@@ -1873,3 +1873,23 @@ body.electron-transparent .companion-drawer {
   color: var(--text-secondary);
 }
 
+.hc-interact-sleepy_doze .hc-photo-rig {
+  animation: hc-doze-sway 3.6s ease-in-out infinite !important;
+}
+
+@keyframes hc-doze-sway {
+  0%,
+  100% {
+    transform: translateY(2px) rotate(-2.2deg) scale(1, 0.985);
+  }
+  50% {
+    transform: translateY(5px) rotate(2.4deg) scale(1.015, 0.97);
+  }
+}
+
+.pet-avatar-stage.pet-drop-target {
+  transform: scale(1.04);
+  transition: transform 0.16s ease;
+}
+
+
