@@ -247,6 +247,8 @@ export interface UserSettings {
   live2dModelPath: string;
   collectUnknownSlang: boolean;
   enableStreamerQuotes: boolean;
+  liveWatchIntervalSec: number;
+  autoStartLiveWatch: boolean;
 }
 
 export type OutfitId = UserSettings['outfit'];

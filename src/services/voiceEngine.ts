@@ -1,4 +1,5 @@
 import type { EmotionId, SceneId, UserSettings } from '@shared/types';
+import { isNonRetryableTtsError } from '@shared/ttsError';
 import { DELTA_FORCE_ASR_HOTWORDS } from '../data/gameKnowledge';
 import { SCENE_MATRIX, pickSceneLine } from '../data/scenes';
 import { runtimeBridge } from './bridge';
@@ -51,6 +52,10 @@ class VoiceEngine {
   private currentLipSync = { amplitude: 0, isSpeaking: false };
   private speakGeneration = 0;
 
+  // Circuit-breaker for Qwen TTS quota/arrearage/auth errors so we never keep hammering DashScope
+  private qwenCircuitBrokenSig: string | null = null;
+  private qwenCircuitReason: string | null = null;
+
   // PTT Recording state (AudioWorkletNode with fallback)
   private mediaStream: MediaStream | null = null;
   private recAudioCtx: AudioContext | null = null;
@@ -59,6 +64,23 @@ class VoiceEngine {
   private recMuteNode: GainNode | null = null;
   private recChunks: Float32Array[] = [];
   private recSampleRate = 16000;
+
+  private getQwenKeySig(settings: UserSettings): string {
+    return `${settings.dashscopeApiKey.trim()}|${settings.ttsModel.trim()}|${settings.ttsVoiceId.trim()}`;
+  }
+
+  getQwenCircuitStatus(settings: UserSettings): { broken: boolean; reason: string | null } {
+    const sig = this.getQwenKeySig(settings);
+    if (this.qwenCircuitBrokenSig && this.qwenCircuitBrokenSig === sig) {
+      return { broken: true, reason: this.qwenCircuitReason };
+    }
+    return { broken: false, reason: null };
+  }
+
+  resetQwenCircuit() {
+    this.qwenCircuitBrokenSig = null;
+    this.qwenCircuitReason = null;
+  }
 
   subscribeLipSync(cb: LipSyncCallback): () => void {
     this.lipSyncListeners.add(cb);
@@ -117,13 +139,29 @@ class VoiceEngine {
     voiceStyle: string | undefined,
     cacheable: boolean,
     settings: UserSettings,
-  ): Promise<{ ok: boolean; audioDataUrl?: string; cached?: boolean; error?: string }> {
+  ): Promise<{
+    ok: boolean;
+    audioDataUrl?: string;
+    cached?: boolean;
+    error?: string;
+    circuitOpen?: boolean;
+    trippedCircuit?: boolean;
+  }> {
     const cacheKey = this.makeCacheKey(chunkText, emotion, settings);
     if (cacheable) {
       const cached = await runtimeBridge.audioCacheGet(cacheKey);
       if (cached) {
         return { ok: true, audioDataUrl: cached, cached: true };
       }
+    }
+
+    const sig = this.getQwenKeySig(settings);
+    if (this.qwenCircuitBrokenSig && this.qwenCircuitBrokenSig === sig) {
+      return {
+        ok: false,
+        error: this.qwenCircuitReason || '千问语音额度已熔断，已暂停调用',
+        circuitOpen: true,
+      };
     }
 
     const res = await runtimeBridge.synthesizeQwenTts({
@@ -147,6 +185,19 @@ class VoiceEngine {
       }
       return { ok: true, audioDataUrl: res.audioDataUrl, cached: false };
     }
+
+    if (res.error && isNonRetryableTtsError(res.error)) {
+      const wasOpen = this.qwenCircuitBrokenSig === sig;
+      this.qwenCircuitBrokenSig = sig;
+      this.qwenCircuitReason = res.error;
+      return {
+        ok: false,
+        error: res.error,
+        circuitOpen: true,
+        trippedCircuit: !wasOpen,
+      };
+    }
+
     return { ok: false, error: res.error };
   }
 
@@ -163,14 +214,15 @@ class VoiceEngine {
       skipped: number;
       failed: number;
     }) => void,
-  ): Promise<{ warmed: number; skipped: number; failed: number }> {
+  ): Promise<{ warmed: number; skipped: number; failed: number; lastError?: string }> {
     const coreScenes: SceneId[] = ['greeting', 'extract_success', 'red_loot', 'kia', 'poked'];
     const total = coreScenes.length;
     let done = 0;
     let warmed = 0;
     let skipped = 0;
     let failed = 0;
-    let abortNoKey = false;
+    let abortFatal = false;
+    let lastError: string | undefined;
 
     const pending: Array<{ sceneId: SceneId; line: string; emotion: EmotionId; voiceStyle: string }> = [];
     for (const sceneId of coreScenes) {
@@ -189,7 +241,7 @@ class VoiceEngine {
 
     let cursor = 0;
     const worker = async () => {
-      while (!abortNoKey) {
+      while (!abortFatal) {
         const idx = cursor;
         cursor += 1;
         if (idx >= pending.length) break;
@@ -205,8 +257,9 @@ class VoiceEngine {
           warmed += 1;
         } else {
           failed += 1;
-          if (res.error === 'NO_API_KEY') {
-            abortNoKey = true;
+          lastError = res.error;
+          if (res.error === 'NO_API_KEY' || res.circuitOpen || isNonRetryableTtsError(res.error)) {
+            abortFatal = true;
           }
         }
         done += 1;
@@ -217,13 +270,14 @@ class VoiceEngine {
     const concurrency = Math.min(2, pending.length);
     await Promise.all(Array.from({ length: concurrency }, () => worker()));
 
-    return { warmed, skipped, failed };
+    return { warmed, skipped, failed, lastError };
   }
 
   /**
    * Play speech using Qwen TTS with:
    * - Local preset audio cache (0ms playback for cached scenes)
-   * - Sentence-chunked parallel prefetch pipeline (plays 1st sentence immediately while prefetching rest)
+   * - Automatic quota/auth circuit-breaker falling back to free local Windows/browser neural voice
+   * - Sentence-chunked 1-ahead prefetch pipeline
    * - Real-time Web Audio AnalyserNode lip-sync
    */
   async speak(params: {
@@ -233,7 +287,12 @@ class VoiceEngine {
     cacheable?: boolean;
     settings: UserSettings;
     isGameFullscreen?: boolean;
-  }): Promise<{ mode: 'qwen_cached' | 'qwen_live' | 'browser_tts' | 'visual_only' | 'muted'; error?: string }> {
+  }): Promise<{
+    mode: 'qwen_cached' | 'qwen_live' | 'browser_tts' | 'visual_only' | 'muted';
+    error?: string;
+    trippedCircuit?: boolean;
+    circuitOpen?: boolean;
+  }> {
     const { text, emotion, voiceStyle, cacheable = false, settings, isGameFullscreen } = params;
 
     if (!settings.ttsEnabled || settings.ttsMuted || (isGameFullscreen && settings.muteInGame)) {
@@ -255,7 +314,7 @@ class VoiceEngine {
     const chunks = cacheable ? [text.trim()] : splitIntoSpeakChunks(text);
     if (chunks.length === 0) return { mode: 'visual_only' };
 
-    // Kick off first chunk immediately; prefetch second chunk concurrently once first starts
+    // Kick off first chunk immediately; prefetch next chunk 1-ahead once first succeeds
     const firstRes = await this.fetchOrCacheChunk(chunks[0], emotion, voiceStyle, cacheable, settings);
     if (myGen !== this.speakGeneration) {
       return { mode: 'muted' };
@@ -285,14 +344,25 @@ class VoiceEngine {
     }
 
     const isUnconfigured = firstRes.error === 'NO_API_KEY';
+    const allowLocalFallback = settings.useBrowserSpeechFallback || Boolean(firstRes.circuitOpen);
 
-    if (settings.useBrowserSpeechFallback && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+    if (allowLocalFallback && typeof window !== 'undefined' && 'speechSynthesis' in window) {
       this.speakWithBrowserSynthesis(text, emotion, settings.ttsVolume);
-      return { mode: 'browser_tts', error: isUnconfigured ? undefined : firstRes.error };
+      return {
+        mode: 'browser_tts',
+        error: isUnconfigured ? undefined : firstRes.error,
+        trippedCircuit: firstRes.trippedCircuit,
+        circuitOpen: firstRes.circuitOpen,
+      };
     }
 
     this.runVisualLipSyncPulse(text.length);
-    return { mode: 'visual_only', error: isUnconfigured ? undefined : firstRes.error };
+    return {
+      mode: 'visual_only',
+      error: isUnconfigured ? undefined : firstRes.error,
+      trippedCircuit: firstRes.trippedCircuit,
+      circuitOpen: firstRes.circuitOpen,
+    };
   }
 
   private async playAudioDataUrlWithLipSync(
@@ -390,6 +460,20 @@ class VoiceEngine {
       const utter = new SpeechSynthesisUtterance(text);
       utter.lang = 'zh-CN';
       utter.volume = Math.max(0, Math.min(1, volume));
+      try {
+        const voices = window.speechSynthesis.getVoices?.() || [];
+        const zhVoices = voices.filter((v) => /zh[-_]?cn|cmn/i.test(v.lang));
+        const preferred =
+          zhVoices.find((v) => /xiaoxiao|晓晓/i.test(v.name)) ||
+          zhVoices.find((v) => /xiaoyi|晓伊/i.test(v.name)) ||
+          zhVoices.find((v) => /huihui|yaoyao|tingting|meijia|female|女/i.test(v.name)) ||
+          zhVoices[0];
+        if (preferred) {
+          utter.voice = preferred;
+        }
+      } catch {
+        // ignore voice enumeration errors
+      }
       if (emotion === 'ecstatic' || emotion === 'excited') {
         utter.rate = 1.14;
         utter.pitch = 1.18;

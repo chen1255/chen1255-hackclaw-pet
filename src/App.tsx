@@ -486,7 +486,7 @@ export const App: React.FC = () => {
       cacheable = false,
       forceVoice = false,
     ) => {
-      await voiceEngine.speak({
+      const res = await voiceEngine.speak({
         text,
         emotion,
         voiceStyle,
@@ -494,8 +494,15 @@ export const App: React.FC = () => {
         settings,
         isGameFullscreen: forceVoice ? false : gameStatus.isForegroundFullscreen,
       });
+      if (res.trippedCircuit) {
+        showToast(
+          res.mode === 'browser_tts'
+            ? '千问语音额度已用完或受限，已自动熔断停止调用，并切至免费本地语音'
+            : `千问语音已自动熔断（停止继续请求）：${res.error || '请检查额度/Key'}`,
+        );
+      }
     },
-    [settings, gameStatus.isForegroundFullscreen],
+    [settings, gameStatus.isForegroundFullscreen, showToast],
   );
 
   // Trigger any of the 14 scenes cleanly (emotion + action + dialogue + voice)
@@ -604,9 +611,10 @@ export const App: React.FC = () => {
     effectivePasswordsRef.current = effectivePasswordBundle;
   }, [effectivePasswordBundle]);
 
-  // Fetch multi-source daily passwords + eleven profits + optional coolxi market
+  // Fetch multi-source daily passwords + eleven profits + optional coolxi market.
+  // Background 'poll' mode NEVER triggers TTS so idling consumes 0 Qwen quota.
   const refreshPasswords = useCallback(
-    async (announceIfUpdated = false) => {
+    async (mode: 'silent' | 'poll' | 'manual' = 'silent') => {
       setIsFetchingPasswords(true);
       try {
         const res = await runtimeBridge.fetchPasswords({
@@ -633,23 +641,29 @@ export const App: React.FC = () => {
 
         if (hasChanged) {
           lastVerifiedDigestRef.current = digest;
-          if (announceIfUpdated) {
+          if (mode === 'manual') {
             const first = verifiedList[0];
             const announceText = `破解完成！今日 ${first.mapName} 密码 ${first.password}（已同步 ${verifiedList.length} 张地图），别再站密码门门口当雕塑啦～`;
             triggerScene('password_update', { customText: announceText, appendToChat: true });
+          } else if (mode === 'poll') {
+            const first = verifiedList[0];
+            const announceText = `今日密码已更新：${first.mapName} ${first.password}（共同步 ${verifiedList.length} 张地图），按 Alt+Shift+P 可随时语音播报。`;
+            triggerScene('password_update', {
+              customText: announceText,
+              appendToChat: true,
+              speak: false,
+            });
+            showToast(`今日密码已自动更新（${verifiedList.length} 张地图）`);
           }
-        } else if (announceIfUpdated) {
+        } else if (mode === 'manual') {
           if (verifiedList.length === 0) {
             showToast('外部数据源暂未返回今日密码，可点击「人工录入」兜底');
           } else {
-            const first = verifiedList[0];
-            triggerScene('password_update', {
-              customText: `破译器同步完成！${first.mapName} ${first.password} 等 ${verifiedList.length} 张地图密码已刷新。`,
-            });
+            showToast(`今日密码已是最新（已同步 ${verifiedList.length} 张地图，未消耗语音额度）`);
           }
         }
       } catch {
-        if (announceIfUpdated) {
+        if (mode === 'manual') {
           showToast('同步外部数据源失败，请检查网络连接或使用「人工录入兜底」');
         }
       } finally {
@@ -665,14 +679,25 @@ export const App: React.FC = () => {
     ],
   );
 
-  // Initial fetch + periodic polling
+  const refreshPasswordsRef = useRef(refreshPasswords);
+  useEffect(() => {
+    refreshPasswordsRef.current = refreshPasswords;
+  }, [refreshPasswords]);
+
+  // Initial fetch + silent periodic polling (stable across unrelated setting changes, 0 background TTS)
   useEffect(() => {
     if (!hydrated) return;
-    refreshPasswords(false);
+    void refreshPasswordsRef.current('silent');
     const intervalMs = Math.max(5, settings.passwordPollMinutes) * 60 * 1000;
-    const id = window.setInterval(() => refreshPasswords(true), intervalMs);
+    const id = window.setInterval(() => void refreshPasswordsRef.current('poll'), intervalMs);
     return () => window.clearInterval(id);
-  }, [hydrated, refreshPasswords, settings.passwordPollMinutes]);
+  }, [
+    hydrated,
+    settings.passwordPollMinutes,
+    settings.coolxiBaseUrl,
+    settings.enableElevenBackup,
+    settings.enableTminiBackup,
+  ]);
 
   // Listen to Electron safe Windows game process monitor & tray commands
   const handleGameStatusTransition = useCallback(
@@ -1164,14 +1189,18 @@ export const App: React.FC = () => {
       return;
     }
 
+    const intervalSec = Math.max(6, Math.min(60, settings.liveWatchIntervalSec || 12));
     lastWatchLumaRef.current = null;
     liveWatchEnabledRef.current = true;
     setLiveWatchEnabled(true);
-    showToast('实时伴看已开启（每 12 秒检测画面变化并自动点评，暂停画面自动跳过；Alt+Shift+W 随时关闭）');
+    showToast(
+      `实时伴看已开启（每 ${intervalSec} 秒检测画面变化并自动点评，暂停画面自动跳过；Alt+Shift+W 随时关闭）`,
+    );
     void handleCaptureScreenReact('auto');
   }, [
     liveWatchEnabled,
     settings.llmApiKey,
+    settings.liveWatchIntervalSec,
     envKeyStatus.hasEnvLlmKey,
     inElectron,
     handleCaptureScreenReact,
@@ -1189,11 +1218,24 @@ export const App: React.FC = () => {
   useEffect(() => {
     liveWatchEnabledRef.current = liveWatchEnabled;
     if (!liveWatchEnabled) return;
+    const intervalMs = Math.max(6, Math.min(60, settings.liveWatchIntervalSec || 12)) * 1000;
     const timer = window.setInterval(() => {
       void captureScreenReactRef.current('auto');
-    }, 12000);
+    }, intervalMs);
     return () => window.clearInterval(timer);
-  }, [liveWatchEnabled]);
+  }, [liveWatchEnabled, settings.liveWatchIntervalSec]);
+
+  const autoStartedWatchRef = useRef(false);
+  useEffect(() => {
+    if (!hydrated || !inElectron || autoStartedWatchRef.current) return;
+    if (!settings.autoStartLiveWatch) return;
+    const hasLlmKey = Boolean(settings.llmApiKey.trim() || envKeyStatus.hasEnvLlmKey);
+    if (!hasLlmKey) return;
+    autoStartedWatchRef.current = true;
+    lastWatchLumaRef.current = null;
+    liveWatchEnabledRef.current = true;
+    setLiveWatchEnabled(true);
+  }, [hydrated, inElectron, settings.autoStartLiveWatch, settings.llmApiKey, envKeyStatus.hasEnvLlmKey]);
 
   // Manual battle report buttons (F-41 + F-15 short-term memory + >=3 consecutive deaths trigger)
   const handleBattleReport = useCallback(
@@ -1238,6 +1280,13 @@ export const App: React.FC = () => {
         }
         if (patch.ttsMuted) {
           voiceEngine.stopSpeaking();
+        }
+        if (
+          patch.dashscopeApiKey !== undefined ||
+          patch.ttsModel !== undefined ||
+          patch.ttsVoiceId !== undefined
+        ) {
+          voiceEngine.resetQwenCircuit();
         }
         return next;
       });
@@ -1468,7 +1517,7 @@ export const App: React.FC = () => {
           onReplayMessageVoice={(msg) =>
             speakLine(msg.text, msg.emotion || 'energetic', undefined, false)
           }
-          onRefreshPasswords={() => refreshPasswords(true)}
+          onRefreshPasswords={() => refreshPasswords('manual')}
           onSaveManualPassword={handleSaveManualPassword}
           onClearManualPasswords={handleClearManualPasswords}
           onAddCraftTimer={handleAddCraftTimer}
@@ -1507,6 +1556,7 @@ export const App: React.FC = () => {
           }}
           onUpdateSettings={handleUpdateSettings}
           onTestVoice={async () => {
+            voiceEngine.resetQwenCircuit();
             const sample = `通讯频道测试正常！${settings.userTitle}，我是骇爪小麦，今天的密码我已经准备帮你破译啦～`;
             setBubbleText(sample);
             const res = await voiceEngine.speak({
@@ -1521,15 +1571,16 @@ export const App: React.FC = () => {
             } else if (res.mode === 'qwen_live' || res.mode === 'qwen_cached') {
               showToast(`千问专属音色 (${settings.ttsVoiceId}) 试听播放中`);
             } else if (res.mode === 'browser_tts') {
-              showToast('已使用浏览器本地语音兜底播报');
+              showToast('已使用本地免费语音（Windows/浏览器女声）播报');
             } else if (res.mode === 'muted') {
               showToast('当前处于静音状态，请先取消静音');
             } else {
-              showToast('未填写千问 API Key，已触发口型演示（填 Key 或开启浏览器语音可出声）');
+              showToast('未填写千问 API Key，已触发口型演示（填 Key 或开启本地语音可出声）');
             }
           }}
           onPrewarmVoices={async () => {
             if (prewarmState.running) return;
+            voiceEngine.resetQwenCircuit();
             setPrewarmState({ running: true, done: 0, total: 5, summary: '正在后台预合成高频场景语音…' });
             showToast('正在后台预合成 5 条高频场景语音……');
             try {
@@ -1542,7 +1593,9 @@ export const App: React.FC = () => {
                 });
               });
               if (res.failed > 0 && res.warmed === 0 && res.skipped === 0) {
-                const msg = '预热失败：请先配置千问 DashScope API Key 或检查网络';
+                const msg = res.lastError
+                  ? `预热已中止：${res.lastError}`
+                  : '预热失败：请先配置千问 DashScope API Key 或检查网络';
                 setPrewarmState({ running: false, done: 0, total: 5, summary: msg });
                 showToast(msg);
               } else {

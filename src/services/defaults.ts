@@ -32,7 +32,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
   ttsVolume: 0.85,
   ttsMuted: false,
   muteInGame: true,
-  useBrowserSpeechFallback: false,
+  useBrowserSpeechFallback: true,
 
   coolxiBaseUrl: '',
   enableElevenBackup: true,
@@ -49,6 +49,8 @@ export const DEFAULT_SETTINGS: UserSettings = {
   live2dModelPath: '',
   collectUnknownSlang: false,
   enableStreamerQuotes: true,
+  liveWatchIntervalSec: 12,
+  autoStartLiveWatch: false,
 };
 
 export function createEmptyDailyMemory(date = getTodayDateStr()): DailyBattleMemory {

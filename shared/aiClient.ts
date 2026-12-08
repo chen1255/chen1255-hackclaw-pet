@@ -7,6 +7,7 @@ import type {
   StreamChatEvent,
   TtsRequestPayload,
 } from './types';
+import { isNonRetryableTtsError } from './ttsError';
 
 export const DEFAULT_QWEN_AUDIO_WS_URL = 'wss://cn-beijing.maas.qianwenaiapi.com/api-ws/v1/inference';
 
@@ -600,11 +601,13 @@ export async function callQwenAudioWsTts(
           const code = msg?.header?.error_code ? `[${msg.header.error_code}] ` : '';
           const errText =
             msg?.header?.error_message || msg?.payload?.message || '未知 WebSocket 合成错误';
+          const fullErr = `千问 TTS 失败: ${code}${errText}`;
           finish(
             {
               ok: false,
-              shouldRetryFresh: handle.reused && chunks.length === 0,
-              error: `千问 TTS 失败: ${code}${errText}`,
+              shouldRetryFresh:
+                handle.reused && chunks.length === 0 && !isNonRetryableTtsError(fullErr),
+              error: fullErr,
             },
             false,
           );
@@ -615,11 +618,13 @@ export async function callQwenAudioWsTts(
     };
 
     const onError = (err: Error) => {
+      const fullErr = `千问 WebSocket TTS 连接错误: ${err.message}`;
       finish(
         {
           ok: false,
-          shouldRetryFresh: handle.reused && chunks.length === 0,
-          error: `千问 WebSocket TTS 连接错误: ${err.message}`,
+          shouldRetryFresh:
+            handle.reused && chunks.length === 0 && !isNonRetryableTtsError(fullErr),
+          error: fullErr,
         },
         false,
       );

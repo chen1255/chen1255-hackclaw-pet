@@ -399,7 +399,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
           </label>
 
           <label className="toggle-row">
-            <span>未配置千问 Key 时使用浏览器本地语音兜底</span>
+            <span>千问未配置或额度耗尽时自动切至本地免费语音（Windows 晓晓/系统女声）</span>
             <input
               type="checkbox"
               checked={settings.useBrowserSpeechFallback}
@@ -437,8 +437,31 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
       <div className="section-card">
         <div className="section-header">
           <div className="section-title">
-            <span>Windows 桌宠全局热键、自启与多屏说明</span>
+            <span>实时伴看、Windows 全局热键、自启与多屏说明</span>
           </div>
+        </div>
+        <div className="field-grid" style={{ marginBottom: 8 }}>
+          <div className="field-row">
+            <label className="field-label">实时伴看抓帧间隔（静止/暂停画面自动跳过，越长越省额度）</label>
+            <select
+              className="select"
+              value={settings.liveWatchIntervalSec ?? 12}
+              onChange={(e) => onUpdateSettings({ liveWatchIntervalSec: Number(e.target.value) })}
+            >
+              <option value={8}>每 8 秒检测一次（高响应 · 较耗额度）</option>
+              <option value={12}>每 12 秒检测一次（推荐平衡）</option>
+              <option value={20}>每 20 秒检测一次（省额度）</option>
+              <option value={30}>每 30 秒检测一次（极省额度）</option>
+            </select>
+          </div>
+          <label className="toggle-row">
+            <span>启动客户端时自动开启「实时伴看」（需已填 Hy4 Key；默认关闭防后台烧额度）</span>
+            <input
+              type="checkbox"
+              checked={Boolean(settings.autoStartLiveWatch)}
+              onChange={(e) => onUpdateSettings({ autoStartLiveWatch: e.target.checked })}
+            />
+          </label>
         </div>
         <label className="toggle-row" style={{ marginBottom: 8 }}>
           <span>Windows 开机自动启动骇爪小麦桌宠</span>
@@ -450,7 +473,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         </label>
         <div style={{ fontSize: 11.5, lineHeight: 1.75, color: 'var(--text-secondary)' }}>
           • <span className="mono">Alt + Shift + S</span>：一键截取当前屏幕画面，让小麦立刻结合画面细节语音点评
-          <br />• <span className="mono">Alt + Shift + W</span>：开启 / 关闭「实时伴看」（每 12 秒检测画面变化自动点评，静止画面跳过）
+          <br />• <span className="mono">Alt + Shift + W</span>：开启 / 关闭「实时伴看」（按上方间隔检测画面变化，静止画面自动跳过）
           <br />• <span className="mono">Alt + Shift + P</span>：游戏内不切窗直接语音播报今日密码
           <br />• <span className="mono">Alt + Shift + V</span>：快速切到对话语音输入（配合按住说话） · 面板内支持 <span className="mono">Ctrl + V</span> 直接粘贴截图
           <br />• <span className="mono">Alt + Shift + H</span>：呼出 / 隐藏战术助手抽屉

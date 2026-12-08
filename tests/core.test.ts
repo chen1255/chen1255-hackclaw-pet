@@ -503,3 +503,28 @@ describe('Live Screen Watch Frame Diff Detection (shared/frameDiff)', () => {
     expect(isFrameSignificantlyChanged([10, 20], [10, 20, 30], 7)).toBe(true);
   });
 });
+
+describe('Qwen TTS Quota & Auth Circuit-Breaker Classifier (shared/ttsError)', () => {
+  it('classifies quota exhaustion, arrearage, and auth errors as non-retryable while allowing transient network retries', async () => {
+    const { isNonRetryableTtsError, isQuotaExhaustedTtsError } = await import('../shared/ttsError');
+
+    expect(
+      isNonRetryableTtsError(
+        '千问 TTS 失败: [AllocationQuota.FreeTierOnly] Allocation quota exhausted',
+      ),
+    ).toBe(true);
+    expect(
+      isQuotaExhaustedTtsError(
+        '千问 TTS 失败: [AllocationQuota.FreeTierOnly] 免费额度已用完',
+      ),
+    ).toBe(true);
+    expect(isNonRetryableTtsError('千问 TTS 调用失败: HTTP 403 Arrearage')).toBe(true);
+    expect(isNonRetryableTtsError('InvalidApiKey')).toBe(true);
+
+    // Transient errors remain retryable
+    expect(isNonRetryableTtsError('千问 WebSocket TTS 连接关闭 (1006)')).toBe(false);
+    expect(isNonRetryableTtsError('ETIMEDOUT')).toBe(false);
+    expect(isQuotaExhaustedTtsError('千问 WebSocket TTS 连接关闭 (1006)')).toBe(false);
+  });
+});
+
