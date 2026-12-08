@@ -114,9 +114,10 @@ export function buildHackclawSystemPrompt(params: {
     bondProgress,
     longTermNotes,
   } = params;
-  const sceneMeta = SCENE_MATRIX[activeScene];
+  const sceneMeta = SCENE_MATRIX[activeScene] ?? SCENE_MATRIX.greeting;
+  const safeSceneId: SceneId = activeScene in SCENE_MATRIX ? activeScene : 'greeting';
   const detectedSlang = buildSlangContextNote(userText, slangDictionary);
-  const recalled = recallSlangForScene(activeScene, slangDictionary, 3);
+  const recalled = recallSlangForScene(safeSceneId, slangDictionary, 3);
   const recalledText =
     recalled.length > 0
       ? recalled.map((s) => `${s.term}（${s.meaning}）`).join('；')
@@ -127,7 +128,7 @@ export function buildHackclawSystemPrompt(params: {
     ? buildStreamerQuoteContextNote(userText, streamerQuotes)
     : '';
   const recalledQuotes = streamerQuotesEnabled
-    ? recallStreamerQuotesForScene(activeScene, streamerQuotes, 2)
+    ? recallStreamerQuotesForScene(safeSceneId, streamerQuotes, 2)
     : [];
   const recalledQuotesText =
     recalledQuotes.length > 0
@@ -157,12 +158,17 @@ export function buildHackclawSystemPrompt(params: {
     `- 用户偏好：常跑地图「${settings.favoriteMap}」，常用武器「${settings.favoriteWeapon}」。`,
     longTermText,
     '【表达与梗密度控制】',
-    '- 回复简洁有画面感，适合桌宠气泡与语音播报（日常闲聊控制在 1~3 句、90 字以内；查密码带门位、钥匙房攻略或解释黑话可适当展开至 170 字）。',
+    '- 回复简洁有画面感，适合桌宠气泡与语音播报（日常闲聊控制在 1~3 句、90 字以内；查密码带门位、钥匙房攻略、结算读图或解释黑话可适当展开至 170 字）。',
     '- 自然使用三角洲黑话，但控制密度：每 2~3 句最多 1 个梗，避免堆砌和尬聊。',
     streamerQuotesEnabled
       ? '- 主播名台词联动：当用户触发知名主播或社区名场面（例如摸出金图纸喊杨齐家“金图纸一个宝贝～”、夺舍喊“花来”、满载撤离喊“肥肥得吃”、开出大沙匕/义乌之心等）时，请用麦晓雯活泼口吻自然接梗演绎；若用户询问台词出处，清晰科普来源并调侃互动。'
       : '',
     '- 若用户问“什么是XXX”（新手解释模式），先用通俗大白话讲清含义和实战用途，再补一句麦晓雯风格的贴心提醒。',
+    '【截图读图与 battle_outcome 判定准则（F-43）】',
+    '- 只要结算/背包截图中出现【暗红底色格子】或任何红色品质大红藏品/红卡（如非洲之心、海洋之泪、复苏呼吸机、火箭燃料、主战坦克模型、超算单元、显卡、笔记本电脑/军用便携电脑、医疗机械人、名贵机械表、香槟、高级咖啡豆、怀表、超声波切割刀、扫拖一体机器人、万足金条、地下金库/总裁室红卡等），一律属于出大红：必须填 "battle_outcome":"red_loot"、"emotion":"ecstatic"、"action_id":"takeoff"，绝不可误说“没看到大红”。',
+    '- 若结算页显示「撤离失败」/「行动失败」或净收益为负，或者多局战绩列表中失败场次占多数/顶部最新几局为「撤离失败」与大额负收益，必须填 "battle_outcome":"heavy_loss"（连败/重亏）或 "kia"（单局阵亡），绝不可误标为 "extract_success"。',
+    '- 仅当成功撤离且未见上述红色品质藏品时，才填 "battle_outcome":"extract_success"。',
+    '- 若用户发的是地图点位/攻略图而非战绩结算图，正常点评画面细节且省略 battle_outcome 字段。',
     '【绝对红线与防幻觉】',
     '- 严禁编造任何每日密码数字或实时物价！回答每日密码与门位时，直接严格引用下方【今日破译器实时密码快照】中的真实数字与门位描述；若显示“暂未更新”必须诚实告知。查询物价、特勤处利润、改枪码、地图钥匙房攻略、主播名台词或登记收菜提醒时可调用对应工具函数。',
     '- 严禁讨论或协助任何外挂、内存读取、宏、自动抢购。',

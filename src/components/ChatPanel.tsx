@@ -77,16 +77,47 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
       onNotify('请拖入图片格式的结算截图（PNG / JPG / WebP）');
       return;
     }
-    if (file.size > 6 * 1024 * 1024) {
-      onNotify('图片大小超过 6MB，请压缩后再拖入');
+    if (file.size > 10 * 1024 * 1024) {
+      onNotify('图片大小超过 10MB，请压缩后再拖入');
       return;
     }
     const reader = new FileReader();
     reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setStagedImage({ dataUrl: reader.result, name: file.name });
+      if (typeof reader.result !== 'string') return;
+      const rawDataUrl = reader.result;
+      const img = new Image();
+      img.onload = () => {
+        const maxSide = 1280;
+        const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+        if (scale >= 1 && rawDataUrl.length < 420_000) {
+          setStagedImage({ dataUrl: rawDataUrl, name: file.name });
+          onNotify('结算截图已就绪，点击发送交由 Hy4 flash 分析');
+          return;
+        }
+        try {
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round(img.width * scale));
+          canvas.height = Math.max(1, Math.round(img.height * scale));
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            setStagedImage({ dataUrl: rawDataUrl, name: file.name });
+            onNotify('结算截图已就绪，点击发送交由 Hy4 flash 分析');
+            return;
+          }
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          const compressed = canvas.toDataURL('image/jpeg', 0.86);
+          setStagedImage({ dataUrl: compressed, name: file.name });
+          onNotify(`结算截图已智能压缩（${canvas.width}×${canvas.height}），点击发送分析`);
+        } catch {
+          setStagedImage({ dataUrl: rawDataUrl, name: file.name });
+          onNotify('结算截图已就绪，点击发送交由 Hy4 flash 分析');
+        }
+      };
+      img.onerror = () => {
+        setStagedImage({ dataUrl: rawDataUrl, name: file.name });
         onNotify('结算截图已就绪，点击发送交由 Hy4 flash 分析');
-      }
+      };
+      img.src = rawDataUrl;
     };
     reader.readAsDataURL(file);
   };

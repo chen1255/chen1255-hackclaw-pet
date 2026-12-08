@@ -20,6 +20,13 @@ export interface OutfitMeta {
 
 export const OUTFIT_LIST: OutfitMeta[] = [
   {
+    id: 'ai_unified',
+    label: 'AI 统一精绘版（14 场景全套定制）',
+    shortLabel: 'AI统一精绘',
+    tagline: 'Qwen-Image 3.0 统一画风精绘 · 14 个独立场景专属动作与道具',
+    accentColor: '#34d399',
+  },
+  {
     id: 'tactical',
     label: '战术原版（银白短发·双飞刀背心）',
     shortLabel: '战术原版',
@@ -59,10 +66,70 @@ function sprite(
 }
 
 /**
- * Complete 3 Outfits x 14 Scene Actions sprite manifest derived directly from the user's
- * 9 uploaded Mai Xiaowen (Hackclaw) reference photos in `public/sprites/`.
+ * Complete 4 Outfits x 14 Scene Actions sprite manifest:
+ * - `ai_unified`: 14 bespoke unified-style 2D anime chibi sprites generated with locked character anchor
+ * - `tactical` / `ink_cloud` / `crimson_horn`: user's original reference outfits
  */
 export const OUTFIT_SCENE_SPRITES: Record<OutfitId, Record<ActionId, SceneSpriteSpec>> = {
+  ai_unified: {
+    wave: sprite('ai_wave.png', 'rgba(45, 212, 191, 0.42)', { scale: 1.06 }),
+    decode: sprite('ai_decode.png', 'rgba(45, 212, 191, 0.56)', {
+      scale: 1.06,
+      filter: 'drop-shadow(0 0 12px rgba(45, 212, 191, 0.44))',
+    }),
+    headphones: sprite('ai_headphones.png', 'rgba(56, 189, 248, 0.5)', {
+      scale: 1.08,
+      filter: 'drop-shadow(0 0 12px rgba(56, 189, 248, 0.4))',
+    }),
+    corner_hide: sprite('ai_corner_hide.png', 'rgba(45, 212, 191, 0.25)', {
+      scale: 0.96,
+      offsetY: 10,
+      filter: 'brightness(0.95)',
+    }),
+    cheer_coins: sprite('ai_cheer_coins.png', 'rgba(250, 204, 21, 0.54)', {
+      scale: 1.08,
+      filter: 'drop-shadow(0 0 14px rgba(250, 204, 21, 0.44))',
+    }),
+    takeoff: sprite('ai_takeoff.png', 'rgba(248, 113, 113, 0.62)', {
+      scale: 1.1,
+      filter: 'drop-shadow(0 0 18px rgba(250, 204, 21, 0.52))',
+    }),
+    hold_head: sprite('ai_hold_head.png', 'rgba(148, 163, 184, 0.3)', {
+      scale: 1.04,
+      offsetY: 4,
+      filter: 'saturate(0.92)',
+    }),
+    pass_water: sprite('ai_pass_water.png', 'rgba(251, 191, 36, 0.42)', {
+      scale: 1.06,
+      filter: 'drop-shadow(0 0 10px rgba(251, 191, 36, 0.32))',
+    }),
+    empty_pockets: sprite('ai_empty_pockets.png', 'rgba(148, 163, 184, 0.3)', {
+      scale: 1.04,
+      offsetY: 4,
+    }),
+    stretch: sprite('ai_stretch.png', 'rgba(52, 211, 153, 0.44)', {
+      scale: 1.08,
+      filter: 'drop-shadow(0 0 10px rgba(52, 211, 153, 0.34))',
+    }),
+    yawn: sprite('ai_yawn.png', 'rgba(129, 140, 248, 0.4)', {
+      scale: 1.04,
+      offsetY: 4,
+      filter: 'drop-shadow(0 0 10px rgba(129, 140, 248, 0.32))',
+    }),
+    spin_dagger_sleep: sprite('ai_spin_dagger_sleep.png', 'rgba(148, 163, 184, 0.28)', {
+      scale: 1.02,
+      offsetY: 8,
+    }),
+    dodge: sprite('ai_dodge.png', 'rgba(244, 114, 182, 0.48)', {
+      scale: 1.06,
+      filter: 'drop-shadow(0 0 12px rgba(244, 114, 182, 0.4))',
+    }),
+    unbox: sprite('ai_unbox.png', 'rgba(52, 211, 153, 0.56)', {
+      scale: 1.1,
+      filter: 'drop-shadow(0 0 16px rgba(52, 211, 153, 0.48))',
+    }),
+  },
+
   tactical: {
     wave: sprite('tactical_dagger.png', 'rgba(45, 212, 191, 0.36)', { scale: 1.02 }),
     decode: sprite('tactical_dagger.png', 'rgba(45, 212, 191, 0.55)', {

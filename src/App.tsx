@@ -1199,6 +1199,7 @@ export const App: React.FC = () => {
             onChangeOutfit={(outfit) => {
               handleUpdateSettings({ outfit });
               const labels = {
+                ai_unified: 'AI统一精绘版',
                 tactical: '战术原版',
                 ink_cloud: '水墨云图风',
                 crimson_horn: '红角联动风',

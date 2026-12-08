@@ -299,7 +299,7 @@ describe('Streaming JSON Extraction, Hardened Reply Parser & Pipelined TTS Chunk
   });
 });
 
-describe('2D Photo-Scene Sprite Manifest (3 Outfits x 14 Scenes)', () => {
+describe('2D Photo-Scene Sprite Manifest (4 Outfits x 14 Scenes)', () => {
   it('resolves every outfit x scene action to an existing transparent PNG sprite on disk', async () => {
     const fs = await import('node:fs');
     const path = await import('node:path');
@@ -307,7 +307,7 @@ describe('2D Photo-Scene Sprite Manifest (3 Outfits x 14 Scenes)', () => {
       '../src/data/spriteManifest'
     );
 
-    expect(OUTFIT_LIST.map((o) => o.id)).toEqual(['tactical', 'ink_cloud', 'crimson_horn']);
+    expect(OUTFIT_LIST.map((o) => o.id)).toEqual(['ai_unified', 'tactical', 'ink_cloud', 'crimson_horn']);
 
     const spritesDir = path.resolve(process.cwd(), 'public', 'sprites');
     for (const outfit of OUTFIT_LIST) {
@@ -318,6 +318,10 @@ describe('2D Photo-Scene Sprite Manifest (3 Outfits x 14 Scenes)', () => {
         expect(fs.existsSync(filePath), `Missing sprite file: ${filePath}`).toBe(true);
       }
     }
+
+    // Verify all 14 AI-unified scenes have distinct bespoke sprite files
+    const aiFiles = new Set(SCENE_LIST.map((s) => resolveSceneSprite('ai_unified', s.actionId).fileName));
+    expect(aiFiles.size).toBe(14);
   });
 });
 
@@ -373,6 +377,20 @@ describe('P2 Features: Companion Bond (F-06), Long-Term Memory (F-16), Map RAG (
 
     expect(detectUnknownSlangCandidate('什么是卡战备？', DEFAULT_SLANG_DICTIONARY)).toBeNull();
     expect(detectUnknownSlangCandidate('什么是飞升车？', DEFAULT_SLANG_DICTIONARY)).toBe('飞升车');
+  });
+
+  it('normalizes Delta Force ASR homophones and extracts casual map phrasing', async () => {
+    const { normalizeDeltaForceAsrTranscript } = await import('../shared/aiClient');
+    const { extractLongTermMemoryFromText } = await import('../src/data/bond');
+
+    expect(
+      normalizeDeltaForceAsrTranscript('我刚才跑到零号大坝摸出非洲之心，卡站备差点在巴克十阵亡，杨起家真强'),
+    ).toBe('我刚才跑刀零号大坝摸出非洲之心，卡战备差点在巴克什阵亡，杨齐家真强');
+    expect(normalizeDeltaForceAsrTranscript('我刚才跑到超市买水')).toBe('我刚才跑到超市买水');
+
+    const casual = extractLongTermMemoryFromText('我最喜欢跑零号大坝，常用M4A1');
+    expect(casual.settingsPatch.favoriteMap).toBe('零号大坝');
+    expect(casual.settingsPatch.favoriteWeapon).toBe('M4A1');
   });
 });
 

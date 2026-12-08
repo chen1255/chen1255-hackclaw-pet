@@ -173,7 +173,7 @@ export function extractLongTermMemoryFromText(text: string): {
   }
 
   // 2. Favorite map
-  if (/(?:主玩|常跑|最爱玩|最常打|天天跑|专跑)/.test(trimmed)) {
+  if (/(?:主玩|常跑|最爱玩|最常打|天天跑|专跑|最喜欢跑|喜欢跑|最爱跑)/.test(trimmed)) {
     const matchedMap = DELTA_MAPS.find(
       (m) => trimmed.includes(m.name) || m.aliases.some((a) => trimmed.includes(a)),
     );

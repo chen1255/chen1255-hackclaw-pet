@@ -806,7 +806,7 @@ export async function callQwenAsr(payload: AsrRequestPayload): Promise<{
     ? payload.audioBase64
     : `data:${mime};base64,${payload.audioBase64}`;
 
-  const hotwordsLine = payload.hotwords.join('、');
+  const hotwordsLine = (payload.hotwords ?? []).join('、');
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 20000);
@@ -826,7 +826,7 @@ export async function callQwenAsr(payload: AsrRequestPayload): Promise<{
             content: [
               {
                 type: 'text',
-                text: `这是《三角洲行动》玩家的语音输入，请优先准确识别以下游戏热词：${hotwordsLine}。只输出识别文本，不要附加解释。`,
+                text: `这是《三角洲行动》玩家的语音输入，请优先准确识别以下游戏热词：${hotwordsLine}。注意“跑刀”（非“跑到”）、“卡战备”、“非洲之心”、“零号大坝”、“巴克什”、“杨齐家”、“金图纸一个宝贝”等黑话与名台词。只输出识别文本，不要附加解释。`,
               },
             ],
           },
@@ -858,7 +858,8 @@ export async function callQwenAsr(payload: AsrRequestPayload): Promise<{
     }
 
     const content = data?.choices?.[0]?.message?.content;
-    const transcript = typeof content === 'string' ? content.trim() : '';
+    const rawTranscript = typeof content === 'string' ? content.trim() : '';
+    const transcript = normalizeDeltaForceAsrTranscript(rawTranscript);
     return {
       ok: true,
       text: transcript,
@@ -869,4 +870,16 @@ export async function callQwenAsr(payload: AsrRequestPayload): Promise<{
   } finally {
     clearTimeout(timeout);
   }
+}
+
+/**
+ * Lightweight post-ASR homophone normalization for high-frequency Delta Force slang & streamer names.
+ */
+export function normalizeDeltaForceAsrTranscript(text: string): string {
+  return text
+    .replace(/跑到(?=零号大坝|大坝|长弓|航天|巴克什|潮汐|监狱|机密|绝密|摸金|出红|两把|一把)/g, '跑刀')
+    .replace(/卡站备|卡战倍/g, '卡战备')
+    .replace(/海爪|害爪/g, '骇爪')
+    .replace(/巴克十|巴克斯/g, '巴克什')
+    .replace(/杨起家/g, '杨齐家');
 }

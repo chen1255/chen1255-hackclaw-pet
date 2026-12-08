@@ -45,7 +45,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
   autoLaunch: false,
   longPlayReminderMinutes: 120,
   avatarMode: 'photo_scene',
-  outfit: 'tactical',
+  outfit: 'ai_unified',
   live2dModelPath: '',
   collectUnknownSlang: false,
   enableStreamerQuotes: true,

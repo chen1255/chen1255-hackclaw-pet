@@ -135,17 +135,18 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
           </label>
 
           <label className="toggle-row">
-            <span>二创外观换装 (F-05 · 3 套造型)</span>
+            <span>二创外观换装 (F-05 · 4 套造型)</span>
             <select
               className="select"
               style={{ width: 190 }}
               value={settings.outfit}
               onChange={(e) =>
                 onUpdateSettings({
-                  outfit: e.target.value as 'tactical' | 'ink_cloud' | 'crimson_horn',
+                  outfit: e.target.value as 'ai_unified' | 'tactical' | 'ink_cloud' | 'crimson_horn',
                 })
               }
             >
+              <option value="ai_unified">AI 统一精绘版（14场景全套定制）</option>
               <option value="tactical">战术原版（银白短发·双刀背心）</option>
               <option value="ink_cloud">水墨云图风（高马尾·虎头肩甲）</option>
               <option value="crimson_horn">红角联动风（红双呆毛·绯红双角）</option>

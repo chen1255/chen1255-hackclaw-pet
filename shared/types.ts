@@ -234,7 +234,7 @@ export interface UserSettings {
   autoLaunch: boolean;
   longPlayReminderMinutes: number;
   avatarMode: 'photo_scene' | 'chibi_svg' | 'live2d_custom';
-  outfit: 'tactical' | 'ink_cloud' | 'crimson_horn';
+  outfit: 'ai_unified' | 'tactical' | 'ink_cloud' | 'crimson_horn';
   live2dModelPath: string;
   collectUnknownSlang: boolean;
   enableStreamerQuotes: boolean;

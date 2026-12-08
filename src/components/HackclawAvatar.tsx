@@ -41,7 +41,17 @@ const PhotoSceneFxOverlay: React.FC<{
   outfit: OutfitId;
 }> = ({ actionId, emotion, isSpeaking, mouthOpen, outfit }) => {
   const accent =
-    outfit === 'crimson_horn' ? '#f87171' : outfit === 'ink_cloud' ? '#f59e0b' : '#2dd4bf';
+    outfit === 'crimson_horn'
+      ? '#f87171'
+      : outfit === 'ink_cloud'
+        ? '#f59e0b'
+        : outfit === 'ai_unified'
+          ? '#34d399'
+          : '#2dd4bf';
+
+  // The 14 bespoke AI-unified sprites already include hand-drawn scene props (decoder, headset,
+  // Heart of Africa, medkit, tea cup, Mandelbrick, etc.), so only render the live voice arc!
+  const showBuiltInProps = outfit !== 'ai_unified';
 
   return (
     <svg
@@ -84,6 +94,8 @@ const PhotoSceneFxOverlay: React.FC<{
         </g>
       )}
 
+      {showBuiltInProps && (
+        <>
       {/* 1. Greeting: cheerful sparkles + HI sticker */}
       {actionId === 'wave' && (
         <g>
@@ -370,6 +382,8 @@ const PhotoSceneFxOverlay: React.FC<{
           d="M194 52 L197 44 L200 52 L208 55 L200 58 L197 66 L194 58 L186 55 Z"
           fill="#facc15"
         />
+      )}
+        </>
       )}
     </svg>
   );
