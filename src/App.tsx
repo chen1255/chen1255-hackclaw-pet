@@ -16,6 +16,7 @@ import type {
   SceneId,
   SlangEntry,
   StreamerQuoteEntry,
+  StructuredMatchRecord,
   UnknownSlangCandidate,
   UserSettings,
 } from '@shared/types';
@@ -26,6 +27,8 @@ import { DEFAULT_STREAMER_QUOTES, renderQuoteDelivery } from './data/streamerQuo
 import {
   detectUnknownSlangCandidate,
   extractLongTermMemoryFromText,
+  extractMatchDetailFallback,
+  mergeLongTermMemoryNotes,
 } from './data/memory';
 import {
   META_GUN_BUILDS,
@@ -42,7 +45,7 @@ import {
   STORAGE_KEYS,
   getTodayDateStr,
 } from './services/defaults';
-import { sendHackclawMessage } from './services/orchestrator';
+import { reflectLongTermMemory, sendHackclawMessage } from './services/orchestrator';
 import { extractNextStreamableSentence, voiceEngine } from './services/voiceEngine';
 import { PetShell } from './components/PetShell';
 import type { DrawerTab } from './components/CompanionDrawer';
@@ -101,6 +104,7 @@ export const App: React.FC = () => {
     resetBattleMemory,
     clearAllBattleMemory,
   } = useBattleMemory(hydrated);
+  const [matchArchive, setMatchArchive] = useState<StructuredMatchRecord[]>([]);
   const [longTermNotes, setLongTermNotes] = useState<LongTermMemoryNote[]>([]);
   const [unknownSlangQueue, setUnknownSlangQueue] = useState<UnknownSlangCandidate[]>([]);
   const [petPosition, setPetPosition] = useState<PetPositionState | null>(null);
@@ -166,6 +170,7 @@ export const App: React.FC = () => {
         savedSettings,
         savedMemory,
         savedHistory,
+        savedMatchArchive,
         savedLongTerm,
         savedUnknownSlang,
         savedPetPos,
@@ -180,6 +185,7 @@ export const App: React.FC = () => {
         runtimeBridge.storageRead<Partial<UserSettings>>(STORAGE_KEYS.SETTINGS, {}),
         runtimeBridge.storageRead<DailyBattleMemory | null>(STORAGE_KEYS.MEMORY, null),
         runtimeBridge.storageRead<BattleHistoryDay[]>(STORAGE_KEYS.BATTLE_HISTORY, []),
+        runtimeBridge.storageRead<StructuredMatchRecord[]>(STORAGE_KEYS.MATCH_ARCHIVE, []),
         runtimeBridge.storageRead<LongTermMemoryNote[]>(STORAGE_KEYS.LONG_TERM_MEMORY, []),
         runtimeBridge.storageRead<UnknownSlangCandidate[]>(STORAGE_KEYS.UNKNOWN_SLANG, []),
         runtimeBridge.storageRead<PetPositionState | null>(STORAGE_KEYS.PET_POS, null),
@@ -230,6 +236,7 @@ export const App: React.FC = () => {
 
       hydrateBattleMemory(savedMemory, savedHistory, today);
 
+      setMatchArchive(Array.isArray(savedMatchArchive) ? savedMatchArchive.slice(0, 60) : []);
       setLongTermNotes(Array.isArray(savedLongTerm) ? savedLongTerm : []);
       setUnknownSlangQueue(Array.isArray(savedUnknownSlang) ? savedUnknownSlang : []);
       let initialPetPos = savedPetPos ?? null;
@@ -284,6 +291,11 @@ export const App: React.FC = () => {
     if (!hydrated) return;
     runtimeBridge.storageWrite(STORAGE_KEYS.LONG_TERM_MEMORY, longTermNotes);
   }, [longTermNotes, hydrated]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    runtimeBridge.storageWrite(STORAGE_KEYS.MATCH_ARCHIVE, matchArchive.slice(0, 60));
+  }, [matchArchive, hydrated]);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -813,6 +825,9 @@ export const App: React.FC = () => {
 
   // Send chat message (Hy4 flash / DashScope SSE Streaming + Function Calling + Multimodal Screenshot/Live Screen + Offline Fallback)
   const matchTimelineRef = useRef<Array<{ at: number; note: string }>>([]);
+  const naturalTurnsSinceReflectRef = useRef(0);
+  const lastReflectAtRef = useRef(0);
+  const reflectingRef = useRef(false);
 
   const handleSendMessage = useCallback(
     async (
@@ -931,6 +946,7 @@ export const App: React.FC = () => {
             streamerQuotes,
             recentMessages: messages,
             matchTimeline: currentMatchTimeline,
+            matchArchive,
             onCreateCraftTimer: handleAddCraftTimer,
           },
           onPartialText: (partial) => {
@@ -949,20 +965,45 @@ export const App: React.FC = () => {
         let nextEmotion = reply.emotion;
         let nextAction = reply.action_id;
 
+        let archivedRecordForReflect: StructuredMatchRecord | null = null;
         if (reply.battle_outcome) {
-          const recordedScene = recordBattleOutcome(reply.battle_outcome);
+          const outcome = reply.battle_outcome;
+          const recordedScene = recordBattleOutcome(outcome);
           nextScene = recordedScene;
           if (recordedScene === 'loss_streak') {
             nextEmotion = 'worried';
             nextAction = 'pass_water';
           }
+          const detail = extractMatchDetailFallback(reply.text, reply.match_detail);
+          const recordTs = Date.now();
+          const newRecord: StructuredMatchRecord = {
+            id: makeId('raid'),
+            date: today,
+            outcome,
+            ...detail,
+            summary: reply.text.replace(/\s+/g, ' ').trim().slice(0, 60),
+            timestamp: recordTs,
+          };
+          archivedRecordForReflect = newRecord;
+          setMatchArchive((prev) => {
+            const dup = prev.find(
+              (r) =>
+                r.outcome === outcome &&
+                (r.mapName || '') === (detail.mapName || '') &&
+                recordTs - r.timestamp <= 25_000,
+            );
+            if (dup) return prev;
+            return [newRecord, ...prev].slice(0, 60);
+          });
           const outcomeLabels: Record<NonNullable<typeof reply.battle_outcome>, string> = {
             extract_success: '撤离成功',
             red_loot: '出大红',
             kia: '阵亡',
             heavy_loss: '亏麻了',
           };
-          showToast(`已自动将「${outcomeLabels[reply.battle_outcome]}」记入今日战况`);
+          showToast(
+            `已自动将「${outcomeLabels[reply.battle_outcome]}${detail.mapName ? `·${detail.mapName}` : ''}」记入今日战况`,
+          );
         }
 
         if (
@@ -998,6 +1039,59 @@ export const App: React.FC = () => {
           timestamp: Date.now(),
         };
         setMessages((prev) => [...prev, botMsg]);
+
+        const isRaidSettled =
+          reply.battle_outcome === 'extract_success' ||
+          reply.battle_outcome === 'kia' ||
+          reply.battle_outcome === 'heavy_loss';
+        if (!isSyntheticLiveCapture && !reply.isDemo) {
+          naturalTurnsSinceReflectRef.current += 1;
+        }
+        const reflectNow = Date.now();
+        if (
+          hasCloudKey &&
+          !reply.isDemo &&
+          !reflectingRef.current &&
+          reflectNow - lastReflectAtRef.current >= 90_000 &&
+          (isRaidSettled || naturalTurnsSinceReflectRef.current >= 8)
+        ) {
+          const triggerReason: 'raid_settled' | 'chat_interval' = isRaidSettled
+            ? 'raid_settled'
+            : 'chat_interval';
+          naturalTurnsSinceReflectRef.current = 0;
+          lastReflectAtRef.current = reflectNow;
+          reflectingRef.current = true;
+          const nextArchiveSnapshot = archivedRecordForReflect
+            ? [archivedRecordForReflect, ...matchArchive].slice(0, 60)
+            : matchArchive;
+          const recentSnapshot = [...messages, userMsg, botMsg].slice(-12);
+          void reflectLongTermMemory({
+            settings: nextSettingsForTurn,
+            hasEnvLlmKey: envKeyStatus.hasEnvLlmKey,
+            hasEnvDashscopeKey: envKeyStatus.hasEnvDashscopeKey,
+            recentMessages: recentSnapshot,
+            existingNotes: longTermNotes,
+            battleMemory,
+            matchArchive: nextArchiveSnapshot,
+            triggerReason,
+          })
+            .then((distilled) => {
+              if (!distilled || distilled.length === 0) return;
+              setLongTermNotes((prev) => {
+                const { merged, added } = mergeLongTermMemoryNotes(prev, distilled, 20);
+                if (added.length > 0) {
+                  showToast(`小麦总结了长期记忆：${added.map((a) => a.content).join('；')}`);
+                }
+                return merged;
+              });
+            })
+            .catch(() => {
+              // reflectLongTermMemory logs warnings internally
+            })
+            .finally(() => {
+              reflectingRef.current = false;
+            });
+        }
 
         if (reply.need_tts) {
           void streamSpeaker
@@ -1037,6 +1131,7 @@ export const App: React.FC = () => {
       activeScene,
       activeEmotion,
       battleMemory,
+      matchArchive,
       longTermNotes,
       effectivePasswordBundle,
       marketPrices,
@@ -1168,6 +1263,22 @@ export const App: React.FC = () => {
       lastActivityRef.current = Date.now();
       const finalScene = recordBattleOutcome(type);
       triggerScene(finalScene, { appendToChat: true });
+      const now = Date.now();
+      const today = getTodayDateStr();
+      setMatchArchive((prev) => {
+        const dup = prev.find(
+          (r) => r.outcome === type && !r.mapName && now - r.timestamp <= 25_000,
+        );
+        if (dup) return prev;
+        const entry: StructuredMatchRecord = {
+          id: makeId('raid'),
+          date: today,
+          outcome: type,
+          mapName: undefined,
+          timestamp: now,
+        };
+        return [entry, ...prev].slice(0, 60);
+      });
     },
     [recordBattleOutcome, triggerScene],
   );
@@ -1304,6 +1415,7 @@ export const App: React.FC = () => {
     await runtimeBridge.audioCacheClear();
     setSettings(DEFAULT_SETTINGS);
     clearAllBattleMemory();
+    setMatchArchive([]);
     setLongTermNotes([]);
     setUnknownSlangQueue([]);
     setPetPosition(null);
@@ -1409,6 +1521,7 @@ export const App: React.FC = () => {
             messages={messages}
             battleMemory={battleMemory}
             battleHistory={battleHistory}
+            matchArchive={matchArchive}
             longTermNotes={longTermNotes}
             unknownSlangQueue={unknownSlangQueue}
             settings={settings}

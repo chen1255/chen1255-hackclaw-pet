@@ -91,4 +91,5 @@ export const STORAGE_KEYS = {
   MANUAL_PASSWORDS: 'manual_passwords',
   DAILY_USAGE: 'daily_usage',
   UNKNOWN_SLANG: 'unknown_slang_log',
+  MATCH_ARCHIVE: 'match_archive',
 } as const;

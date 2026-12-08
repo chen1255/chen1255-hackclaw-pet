@@ -2,7 +2,9 @@ import type {
   BattleHistoryDay,
   DailyBattleMemory,
   LongTermMemoryNote,
+  MatchReportDetail,
   SlangEntry,
+  StructuredMatchRecord,
   UserSettings,
 } from '@shared/types';
 import { DELTA_MAPS } from '@shared/dataAggregator';
@@ -126,4 +128,211 @@ export function detectUnknownSlangCandidate(
       entry.synonyms.some((s) => s.toLowerCase() === lower),
   );
   return exists ? null : candidate;
+}
+
+export function normalizeDeltaMapName(raw?: string): string | undefined {
+  if (!raw || !raw.trim()) return undefined;
+  const lower = raw.trim().toLowerCase();
+  const matched = DELTA_MAPS.find(
+    (m) =>
+      lower.includes(m.name.toLowerCase()) ||
+      m.aliases.some((a) => lower.includes(a.toLowerCase())),
+  );
+  return matched?.name;
+}
+
+/**
+ * Combines explicit LLM `match_detail` with clean fallback extraction from the reply text
+ * without fabricating fields that were not observed.
+ */
+export function extractMatchDetailFallback(
+  replyText: string,
+  explicit?: MatchReportDetail,
+): MatchReportDetail {
+  const detail: MatchReportDetail = {};
+
+  const normMap = normalizeDeltaMapName(explicit?.mapName) ?? normalizeDeltaMapName(replyText);
+  if (normMap) detail.mapName = normMap;
+
+  if (typeof explicit?.lootValue === 'number' && Number.isFinite(explicit.lootValue) && explicit.lootValue > 0) {
+    detail.lootValue = Math.round(explicit.lootValue);
+  } else {
+    const wanMatch = replyText.match(/(\d+(?:\.\d+)?)\s*万/);
+    if (wanMatch) {
+      const val = Math.round(parseFloat(wanMatch[1]) * 10000);
+      if (Number.isFinite(val) && val > 0 && val <= 500_000_000) {
+        detail.lootValue = val;
+      }
+    } else {
+      const commaMatch = replyText.match(/(\d{1,3}(?:,\d{3})+)/);
+      if (commaMatch) {
+        const val = parseInt(commaMatch[1].replace(/,/g, ''), 10);
+        if (Number.isFinite(val) && val >= 10000 && val <= 500_000_000) {
+          detail.lootValue = val;
+        }
+      }
+    }
+  }
+
+  if (typeof explicit?.kills === 'number' && Number.isFinite(explicit.kills) && explicit.kills >= 0) {
+    detail.kills = Math.min(99, Math.round(explicit.kills));
+  } else {
+    const killMatch = replyText.match(/(\d{1,2})\s*(?:杀|个击倒|击倒|淘汰)/);
+    if (killMatch) {
+      detail.kills = Math.min(99, parseInt(killMatch[1], 10));
+    }
+  }
+
+  if (explicit?.causeOfDeath?.trim()) {
+    detail.causeOfDeath = explicit.causeOfDeath.trim().slice(0, 24);
+  }
+  if (explicit?.redLootItem?.trim()) {
+    detail.redLootItem = explicit.redLootItem.trim().slice(0, 24);
+  }
+
+  return detail;
+}
+
+export interface MapPerformanceStat {
+  mapName: string;
+  total: number;
+  extractions: number;
+  deaths: number;
+  redLoots: number;
+  winRatePct: number;
+  avgLootValue: number | null;
+  topCauses: string[];
+}
+
+export function computeMapPerformanceStats(archive: StructuredMatchRecord[]): MapPerformanceStat[] {
+  const groups = new Map<
+    string,
+    {
+      total: number;
+      extractions: number;
+      deaths: number;
+      redLoots: number;
+      lootSum: number;
+      lootCount: number;
+      causes: Map<string, number>;
+    }
+  >();
+
+  for (const rec of archive) {
+    const mapName = rec.mapName || '未标注地图';
+    const cur = groups.get(mapName) ?? {
+      total: 0,
+      extractions: 0,
+      deaths: 0,
+      redLoots: 0,
+      lootSum: 0,
+      lootCount: 0,
+      causes: new Map<string, number>(),
+    };
+    cur.total += 1;
+    if (rec.outcome === 'extract_success' || rec.outcome === 'red_loot') {
+      cur.extractions += 1;
+    } else {
+      cur.deaths += 1;
+    }
+    if (rec.outcome === 'red_loot') {
+      cur.redLoots += 1;
+    }
+    if (typeof rec.lootValue === 'number' && rec.lootValue > 0) {
+      cur.lootSum += rec.lootValue;
+      cur.lootCount += 1;
+    }
+    if (rec.causeOfDeath?.trim()) {
+      const c = rec.causeOfDeath.trim();
+      cur.causes.set(c, (cur.causes.get(c) ?? 0) + 1);
+    }
+    groups.set(mapName, cur);
+  }
+
+  return [...groups.entries()]
+    .map(([mapName, g]) => {
+      const topCauses = [...g.causes.entries()]
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 2)
+        .map(([c]) => c);
+      return {
+        mapName,
+        total: g.total,
+        extractions: g.extractions,
+        deaths: g.deaths,
+        redLoots: g.redLoots,
+        winRatePct: Math.round((g.extractions / Math.max(1, g.total)) * 100),
+        avgLootValue: g.lootCount > 0 ? Math.round(g.lootSum / g.lootCount) : null,
+        topCauses,
+      };
+    })
+    .sort((a, b) => b.total - a.total || b.winRatePct - a.winRatePct);
+}
+
+export function buildMatchArchiveInsightPrompt(archive: StructuredMatchRecord[]): string {
+  if (!archive || archive.length < 2) return '';
+  const recent = archive.slice(0, 30);
+  const stats = computeMapPerformanceStats(recent).filter((s) => s.mapName !== '未标注地图');
+  const mapLines = stats.slice(0, 3).map((s) => {
+    const lootNote =
+      s.avgLootValue !== null ? `，均带出 ${(s.avgLootValue / 10000).toFixed(1)}万` : '';
+    const causeNote = s.topCauses.length > 0 ? `，常翻车原因：${s.topCauses.join('/')}` : '';
+    return `  - ${s.mapName}（${s.total}局）：撤离率 ${s.winRatePct}%（出红${s.redLoots}）${lootNote}${causeNote}`;
+  });
+  const redItems = [
+    ...new Set(
+      recent
+        .map((r) => r.redLootItem?.trim())
+        .filter((x): x is string => Boolean(x)),
+    ),
+  ].slice(0, 4);
+
+  if (mapLines.length === 0 && redItems.length === 0) return '';
+  const parts = [
+    `【历史结构化战报规律（本机近 ${recent.length} 局真实记录，可自然拿来关心/调侃或给选图建议）】`,
+    ...mapLines,
+  ];
+  if (redItems.length > 0) {
+    parts.push(`  - 近期摸出大红记录：${redItems.join('、')}`);
+  }
+  return parts.join('\n');
+}
+
+function normalizeMemoryKey(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[\s，。！？、：；,.!?:;"'“”‘’（）()\-]+/g, '');
+}
+
+export function mergeLongTermMemoryNotes(
+  existing: LongTermMemoryNote[],
+  incoming: Array<{ category: LongTermMemoryNote['category']; content: string }>,
+  maxNotes = 20,
+): { merged: LongTermMemoryNote[]; added: LongTermMemoryNote[] } {
+  const existingKeys = existing.map((e) => normalizeMemoryKey(e.content)).filter(Boolean);
+  const added: LongTermMemoryNote[] = [];
+
+  for (const item of incoming) {
+    const clean = item.content.trim();
+    if (!clean) continue;
+    const norm = normalizeMemoryKey(clean);
+    if (!norm) continue;
+
+    const duplicated = [...existingKeys, ...added.map((a) => normalizeMemoryKey(a.content))].some(
+      (k) => k === norm || (k.length >= 6 && norm.length >= 6 && (k.includes(norm) || norm.includes(k))),
+    );
+    if (duplicated) continue;
+
+    added.push({
+      id: `mem-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      category: item.category,
+      content: clean,
+      createdAt: Date.now(),
+    });
+  }
+
+  return {
+    merged: [...added, ...existing].slice(0, maxNotes),
+    added,
+  };
 }

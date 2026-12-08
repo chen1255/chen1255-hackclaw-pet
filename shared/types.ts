@@ -174,6 +174,22 @@ export interface DailyBattleMemory {
   records: BattleRecord[];
 }
 
+export interface MatchReportDetail {
+  mapName?: string;
+  lootValue?: number;
+  kills?: number;
+  causeOfDeath?: string;
+  redLootItem?: string;
+}
+
+export interface StructuredMatchRecord extends MatchReportDetail {
+  id: string;
+  date: string;
+  outcome: 'extract_success' | 'red_loot' | 'kia' | 'heavy_loss';
+  summary?: string;
+  timestamp: number;
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant' | 'system';
@@ -335,6 +351,7 @@ export interface AssistantStructuredReply {
   need_tts: boolean;
   scene_id?: SceneId;
   battle_outcome?: 'extract_success' | 'red_loot' | 'kia' | 'heavy_loss';
+  match_detail?: MatchReportDetail;
   toolUsed?: string[];
   isDemo?: boolean;
 }

@@ -21,8 +21,10 @@ import type {
   LongTermMemoryNote,
   SlangEntry,
   StreamerQuoteEntry,
+  StructuredMatchRecord,
   UnknownSlangCandidate,
 } from '@shared/types';
+import { computeMapPerformanceStats } from '../data/memory';
 import { renderQuoteDelivery } from '../data/streamerQuotes';
 
 interface SlangPanelProps {
@@ -32,6 +34,7 @@ interface SlangPanelProps {
   enableStreamerQuotes: boolean;
   battleMemory: DailyBattleMemory;
   battleHistory: BattleHistoryDay[];
+  matchArchive?: StructuredMatchRecord[];
   longTermNotes: LongTermMemoryNote[];
   unknownSlangQueue: UnknownSlangCandidate[];
   onAskExplain: (term: string) => void;
@@ -54,6 +57,7 @@ export const SlangPanel: React.FC<SlangPanelProps> = ({
   enableStreamerQuotes,
   battleMemory,
   battleHistory,
+  matchArchive = [],
   longTermNotes,
   unknownSlangQueue,
   onAskExplain,
@@ -306,6 +310,113 @@ export const SlangPanel: React.FC<SlangPanelProps> = ({
         )}
       </div>
 
+      {/* Per-map Performance & Structured Match Archive */}
+      {matchArchive.length > 0 && (() => {
+        const mapStats = computeMapPerformanceStats(matchArchive).filter(
+          (s) => s.mapName !== '未标注地图',
+        );
+        const recentRaids = matchArchive.slice(0, 4);
+        return (
+          <div className="section-card">
+            <div className="section-header">
+              <div className="section-title">
+                <span>各图胜率 & 结构化战报档案（最近 {matchArchive.length} 局）</span>
+              </div>
+            </div>
+
+            {mapStats.length > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 10 }}>
+                {mapStats.slice(0, 4).map((stat) => (
+                  <div
+                    key={stat.mapName}
+                    style={{
+                      padding: '6px 8px',
+                      borderRadius: 6,
+                      background: 'rgba(255,255,255,0.04)',
+                      border: '1px solid rgba(255,255,255,0.07)',
+                      fontSize: 11,
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        marginBottom: 3,
+                      }}
+                    >
+                      <strong style={{ color: 'var(--text-main)' }}>{stat.mapName}</strong>
+                      <span style={{ color: 'var(--accent-teal)', fontWeight: 600 }}>
+                        撤离率 {stat.winRatePct}%（{stat.extractions}/{stat.total}局）
+                      </span>
+                    </div>
+                    <div style={{ color: 'var(--text-muted)', fontSize: 10, display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                      {stat.avgLootValue !== null && stat.avgLootValue > 0 && (
+                        <span>局均带出 {(stat.avgLootValue / 10000).toFixed(1)}万</span>
+                      )}
+                      {stat.topCauses.length > 0 && (
+                        <span>主因：{stat.topCauses.join(' / ')}</span>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              {recentRaids.map((raid) => {
+                const outcomeLabel =
+                  raid.outcome === 'red_loot'
+                    ? '摸大红'
+                    : raid.outcome === 'extract_success'
+                      ? '撤离'
+                      : raid.outcome === 'kia'
+                        ? '丢包'
+                        : '战损';
+                const outcomeColor =
+                  raid.outcome === 'red_loot'
+                    ? '#f59e0b'
+                    : raid.outcome === 'extract_success'
+                      ? 'var(--accent-teal)'
+                      : '#ef4444';
+                return (
+                  <div
+                    key={raid.id}
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: 8,
+                      fontSize: 11,
+                      padding: '4px 6px',
+                      borderRadius: 5,
+                      background: 'rgba(0,0,0,0.18)',
+                    }}
+                  >
+                    <span style={{ color: 'var(--text-main)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                      <span style={{ color: outcomeColor, fontWeight: 600, marginRight: 6 }}>
+                        [{outcomeLabel}]
+                      </span>
+                      {raid.mapName || '未标注地图'}
+                      {raid.redLootItem ? ` · ${raid.redLootItem}` : ''}
+                      {raid.causeOfDeath ? ` · ${raid.causeOfDeath}` : ''}
+                    </span>
+                    <span style={{ color: 'var(--text-muted)', fontSize: 10, flexShrink: 0 }}>
+                      {typeof raid.lootValue === 'number' && raid.lootValue > 0
+                        ? `${Math.round(raid.lootValue / 10000)}万`
+                        : ''}
+                      {typeof raid.kills === 'number' && raid.kills > 0
+                        ? `${raid.lootValue ? ' · ' : ''}${raid.kills}杀`
+                        : ''}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })()}
+
       {/* F-16 Long-Term Learned Memory */}
       <div className="section-card">
         <div className="section-header">
@@ -315,7 +426,7 @@ export const SlangPanel: React.FC<SlangPanelProps> = ({
           </div>
         </div>
         <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 8 }}>
-          在聊天里说“以后叫我XX”、“我主玩航天基地”、“最近爱用K416”时会自动记住，也可手动补充。
+          在聊天里说“以后叫我XX”、“我主玩航天基地”、“最近爱用K416”时会立刻记住；对局结算或连续互动后 AI 也会自动沉淀你的打法与战绩习惯。
         </div>
         <form
           onSubmit={(e) => {

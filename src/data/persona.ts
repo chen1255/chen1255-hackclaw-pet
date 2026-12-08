@@ -6,9 +6,11 @@ import type {
   SceneId,
   SlangEntry,
   StreamerQuoteEntry,
+  StructuredMatchRecord,
   ToxicLevel,
   UserSettings,
 } from '@shared/types';
+import { buildMatchArchiveInsightPrompt } from './memory';
 import { SCENE_MATRIX } from './scenes';
 import { buildSlangContextNote, recallSlangForScene } from './slang';
 import {
@@ -99,6 +101,7 @@ export function buildHackclawSystemPrompt(params: {
   passwordBundle?: DailyPasswordBundle | null;
   longTermNotes?: LongTermMemoryNote[];
   matchTimeline?: string[];
+  matchArchive?: StructuredMatchRecord[];
 }): string {
   const {
     settings,
@@ -111,6 +114,7 @@ export function buildHackclawSystemPrompt(params: {
     passwordBundle,
     longTermNotes,
     matchTimeline,
+    matchArchive,
   } = params;
   const sceneMeta = SCENE_MATRIX[activeScene] ?? SCENE_MATRIX.greeting;
   const safeSceneId: SceneId = activeScene in SCENE_MATRIX ? activeScene : 'greeting';
@@ -140,8 +144,9 @@ export function buildHackclawSystemPrompt(params: {
   const mapRag = buildMapRagContext(userText);
   const longTermText =
     longTermNotes && longTermNotes.length > 0
-      ? `- 长期记住的玩家习惯：${longTermNotes.slice(0, 5).map((n) => n.content).join('；')}`
+      ? `- 长期记住的玩家习惯：${longTermNotes.slice(0, 6).map((n) => n.content).join('；')}`
       : '';
+  const archiveInsight = matchArchive ? buildMatchArchiveInsightPrompt(matchArchive) : '';
 
   const hour = new Date().getHours();
   const timeMood =
@@ -209,11 +214,13 @@ export function buildHackclawSystemPrompt(params: {
     mapRag,
     detectedSlang,
     detectedQuoteNote,
+    archiveInsight,
     timelineBlock,
     '【输出协议】',
     '动作选择尽量贴合当前情绪并富有变化；非困倦/无聊（sleepy/bored）情绪切勿频繁选 spin_dagger_sleep。',
+    'match_detail 仅在结算/淘汰/出大红画面**清晰可见对应信息**时选填，看不清的字段直接省略，绝不编造。',
     '请务必输出严格的 JSON 对象（不要用 markdown 代码块包裹），字段如下：',
-    '{"text":"你的回复台词","emotion":"energetic|smug|excited|quiet|happy|ecstatic|sad|worried|empathetic|caring|sleepy|bored|annoyed|expectant","action_id":"wave|decode|headphones|corner_hide|cheer_coins|takeoff|hold_head|pass_water|empty_pockets|stretch|yawn|spin_dagger_sleep|dodge|unbox","need_tts":true,"battle_outcome":"仅当用户上传结算截图或明确汇报对局结果时可选填：extract_success|red_loot|kia|heavy_loss"}',
+    '{"text":"你的回复台词","emotion":"energetic|smug|excited|quiet|happy|ecstatic|sad|worried|empathetic|caring|sleepy|bored|annoyed|expectant","action_id":"wave|decode|headphones|corner_hide|cheer_coins|takeoff|hold_head|pass_water|empty_pockets|stretch|yawn|spin_dagger_sleep|dodge|unbox","need_tts":true,"battle_outcome":"仅当用户上传结算截图或明确汇报对局结果时可选填：extract_success|red_loot|kia|heavy_loss","match_detail":{"map_name":"可选地图名","loot_value":1590000,"kills":7,"cause_of_death":"可选死因或淘汰枪械","red_loot_item":"可选大红名"}}',
   ]
     .filter(Boolean)
     .join('\n');

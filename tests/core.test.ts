@@ -49,6 +49,12 @@ import {
   pickAutonomousMiniShow,
   pickDailyLootFortune,
 } from '../shared/petBehavior';
+import {
+  buildMatchArchiveInsightPrompt,
+  computeMapPerformanceStats,
+  mergeLongTermMemoryNotes,
+} from '../src/data/memory';
+import type { StructuredMatchRecord } from '../shared/types';
 
 describe('Multi-source Daily Password Cross-Validation (PRD §8.2)', () => {
   it('marks password verified when >= 2 sources agree and preserves door location hints', () => {
@@ -1023,6 +1029,151 @@ describe('Step 2: Relative Cursor Look-At, Silent Mini-Theater & Daily Fortune (
     expect(full.slice(second!.nextConsumed)).toBe('对面完全没反应过来！');
   });
 });
+
+describe('Structured Match Archive & Memory Reflection Helpers', () => {
+  it('parses and sanitizes optional match_detail fields from structured assistant JSON', () => {
+    const raw = JSON.stringify({
+      text: '零号大坝大胜撤离！',
+      emotion: 'ecstatic',
+      action_id: 'cheer_coins',
+      need_tts: true,
+      battle_outcome: 'extract_success',
+      match_detail: {
+        map_name: '零号大坝',
+        loot_value: 1591354,
+        kills: 7,
+        red_loot_item: '非洲之心',
+      },
+    });
+    const parsed = parseStructuredReply(raw, 'happy', 'wave');
+    expect(parsed.battle_outcome).toBe('extract_success');
+    expect(parsed.match_detail).toEqual({
+      mapName: '零号大坝',
+      lootValue: 1591354,
+      kills: 7,
+      redLootItem: '非洲之心',
+    });
+
+    const sanitizedNulls = parseStructuredReply(
+      JSON.stringify({
+        text: '没事下把打回来。',
+        emotion: 'worried',
+        action_id: 'pass_water',
+        battle_outcome: 'kia',
+        match_detail: {
+          mapName: '航天基地',
+          lootValue: -10,
+          kills: '999',
+          causeOfDeath: '桥头被满编架死（超长截断测试超过二十四个字符的尾巴）',
+          redLootItem: '未知',
+        },
+      }),
+      'worried',
+      'pass_water',
+    );
+    expect(sanitizedNulls.match_detail?.mapName).toBe('航天基地');
+    expect(sanitizedNulls.match_detail?.lootValue).toBeUndefined();
+    expect(sanitizedNulls.match_detail?.kills).toBeUndefined();
+    expect(sanitizedNulls.match_detail?.redLootItem).toBeUndefined();
+    expect(sanitizedNulls.match_detail?.causeOfDeath?.length).toBe(24);
+  });
+
+  it('computes per-map win rates, averages, top death causes and injects archive insights into system prompt', () => {
+    const archive: StructuredMatchRecord[] = [
+      {
+        id: 'r1',
+        date: '2026-12-08',
+        outcome: 'extract_success',
+        mapName: '零号大坝',
+        lootValue: 1_590_000,
+        kills: 7,
+        timestamp: 4,
+      },
+      {
+        id: 'r2',
+        date: '2026-12-08',
+        outcome: 'red_loot',
+        mapName: '零号大坝',
+        lootValue: 2_100_000,
+        kills: 3,
+        redLootItem: '非洲之心',
+        timestamp: 3,
+      },
+      {
+        id: 'r3',
+        date: '2026-12-08',
+        outcome: 'kia',
+        mapName: '航天基地',
+        causeOfDeath: '桥头老六架死',
+        timestamp: 2,
+      },
+      {
+        id: 'r4',
+        date: '2026-12-08',
+        outcome: 'heavy_loss',
+        mapName: '航天基地',
+        causeOfDeath: '桥头老六架死',
+        timestamp: 1,
+      },
+    ];
+
+    const stats = computeMapPerformanceStats(archive);
+    const dam = stats.find((s) => s.mapName === '零号大坝')!;
+    const space = stats.find((s) => s.mapName === '航天基地')!;
+    expect(dam.winRatePct).toBe(100);
+    expect(dam.extractions).toBe(2);
+    expect(dam.total).toBe(2);
+    expect(dam.avgLootValue).toBe(1845000);
+    expect(space.winRatePct).toBe(0);
+    expect(space.topCauses[0]).toContain('桥头老六架死');
+
+    const insight = buildMatchArchiveInsightPrompt(archive);
+    expect(insight).toContain('零号大坝');
+    expect(insight).toContain('航天基地');
+    expect(insight).toContain('桥头老六架死');
+
+    const prompt = buildHackclawSystemPrompt({
+      settings: DEFAULT_SETTINGS,
+      activeScene: 'greeting',
+      activeEmotion: 'energetic',
+      battleMemory: createEmptyDailyMemory('2026-12-08'),
+      userText: '下把去哪张图比较稳？',
+      slangDictionary: DEFAULT_SLANG_DICTIONARY,
+      matchArchive: archive,
+    });
+    expect(prompt).toContain('零号大坝');
+    expect(prompt).toContain('桥头老六架死');
+  });
+
+  it('deduplicates and caps merged long-term memory notes cleanly', () => {
+    const existing = [
+      { id: 'm1', category: 'map' as const, content: '主玩零号大坝行政楼', createdAt: 10 },
+      { id: 'm2', category: 'weapon' as const, content: '爱用满改K416配五级弹', createdAt: 9 },
+    ];
+    const { merged, added } = mergeLongTermMemoryNotes(
+      existing,
+      [
+        { category: 'map', content: '主玩零号大坝行政楼！' },
+        { category: 'style', content: '连败后喜欢换半装跑刀回血' },
+      ],
+      20,
+    );
+    expect(added).toHaveLength(1);
+    expect(added[0].content).toBe('连败后喜欢换半装跑刀回血');
+    expect(merged).toHaveLength(3);
+
+    const capped = mergeLongTermMemoryNotes(
+      existing,
+      Array.from({ length: 10 }, (_, idx) => ({
+        category: 'note' as const,
+        content: `新增习惯第${idx + 1}条记忆样本`,
+      })),
+      4,
+    );
+    expect(capped.merged).toHaveLength(4);
+  });
+});
+
 
 
 

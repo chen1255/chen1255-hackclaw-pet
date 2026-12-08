@@ -9,9 +9,11 @@ import type {
   GunBuildCode,
   LongTermMemoryNote,
   MarketItemPrice,
+  MatchReportDetail,
   SceneId,
   SlangEntry,
   StreamerQuoteEntry,
+  StructuredMatchRecord,
   UserSettings,
 } from '@shared/types';
 import { DELTA_MAPS } from '@shared/dataAggregator';
@@ -42,6 +44,7 @@ export interface OrchestratorContext {
   streamerQuotes?: StreamerQuoteEntry[];
   recentMessages: ChatMessage[];
   matchTimeline?: string[];
+  matchArchive?: StructuredMatchRecord[];
   onCreateCraftTimer?: (benchName: string, itemName: string, durationMinutes: number) => void;
 }
 
@@ -483,6 +486,43 @@ export function parseStructuredReply(
         typeof parsed.battle_outcome === 'string' && VALID_OUTCOMES.has(parsed.battle_outcome as any)
           ? (parsed.battle_outcome as AssistantStructuredReply['battle_outcome'])
           : undefined;
+      const rawDetail = parsed.match_detail;
+      let matchDetail: MatchReportDetail | undefined;
+      if (rawDetail && typeof rawDetail === 'object' && !Array.isArray(rawDetail)) {
+        const d = rawDetail as Record<string, unknown>;
+        const cleanDetailStr = (v: unknown): string | undefined => {
+          if (typeof v !== 'string') return undefined;
+          const s = filterOutputSafety(v.replace(/\s+/g, ' ').trim());
+          if (!s || /^(?:null|undefined|unknown|none|未知|无|暂无)$/i.test(s)) return undefined;
+          return s.slice(0, 24);
+        };
+        const cleanDetailNum = (v: unknown, max: number): number | undefined => {
+          if (v === null || v === undefined || v === '') return undefined;
+          const n =
+            typeof v === 'number'
+              ? v
+              : typeof v === 'string'
+                ? Number(v.replace(/[,_\s]/g, ''))
+                : NaN;
+          if (!Number.isFinite(n) || n < 0 || n > max) return undefined;
+          return Math.round(n);
+        };
+        const mapName = cleanDetailStr(d.map_name ?? d.mapName);
+        const lootValue = cleanDetailNum(d.loot_value ?? d.lootValue, 500_000_000);
+        const kills = cleanDetailNum(d.kills, 99);
+        const causeOfDeath = cleanDetailStr(d.cause_of_death ?? d.causeOfDeath);
+        const redLootItem = cleanDetailStr(d.red_loot_item ?? d.redLootItem);
+        const detail: MatchReportDetail = {
+          ...(mapName ? { mapName } : {}),
+          ...(lootValue !== undefined ? { lootValue } : {}),
+          ...(kills !== undefined ? { kills } : {}),
+          ...(causeOfDeath ? { causeOfDeath } : {}),
+          ...(redLootItem ? { redLootItem } : {}),
+        };
+        if (Object.keys(detail).length > 0) {
+          matchDetail = detail;
+        }
+      }
       return {
         text: filterOutputSafety(readable),
         emotion:
@@ -495,6 +535,7 @@ export function parseStructuredReply(
             : fallbackAction,
         need_tts: parsed.need_tts !== false,
         battle_outcome: outcome,
+        ...(matchDetail ? { match_detail: matchDetail } : {}),
       };
     } catch {
       return null;
@@ -963,6 +1004,7 @@ export async function sendHackclawMessage(params: {
     passwordBundle: ctx.passwordBundle,
     longTermNotes: ctx.longTermNotes,
     matchTimeline: ctx.matchTimeline,
+    matchArchive: ctx.matchArchive,
   });
 
   const history = sanitizeHistoryForLlm(ctx.recentMessages, 8);
@@ -1136,3 +1178,181 @@ export async function sendHackclawMessage(params: {
     return fallback;
   }
 }
+
+const VALID_MEMORY_CATEGORIES = new Set<LongTermMemoryNote['category']>([
+  'map',
+  'weapon',
+  'style',
+  'note',
+]);
+
+const GENERIC_MEMORY_FILLER_RE =
+  /^(?:暂无|没有|无新增|无需|继续加油|玩得开心|注意安全|一切正常|普通对话|随便聊聊|日常对话|今天玩|三角洲|玩家不错|表现不错|继续努力|待观察|未知|无)$/;
+
+function cleanReflectedNoteText(raw: string): string {
+  const cleaned = filterOutputSafety(
+    raw
+      .replace(/[\r\n\t]+/g, ' ')
+      .replace(/^[「"“'•\-*\d.、\s]+|[」"”'\s]+$/g, '')
+      .replace(/\s+/g, ' ')
+      .trim(),
+  );
+  if (cleaned.length < 5 || cleaned.length > 48) return '';
+  if (GENERIC_MEMORY_FILLER_RE.test(cleaned)) return '';
+  if (/^(?:无|暂无|没有)(?:新增|可记录|长期|新)/.test(cleaned)) return '';
+  if (/TODO|示例|某地图|某武器|占位/i.test(cleaned)) return '';
+  return cleaned;
+}
+
+export interface ReflectLongTermMemoryParams {
+  settings: UserSettings;
+  hasEnvLlmKey?: boolean;
+  hasEnvDashscopeKey?: boolean;
+  recentMessages: ChatMessage[];
+  existingNotes: LongTermMemoryNote[];
+  battleMemory?: DailyBattleMemory;
+  matchArchive?: StructuredMatchRecord[];
+  triggerReason: 'raid_settled' | 'chat_interval';
+}
+
+export async function reflectLongTermMemory(
+  params: ReflectLongTermMemoryParams,
+): Promise<Array<{ category: LongTermMemoryNote['category']; content: string }>> {
+  const hasCloudKey = Boolean(
+    params.settings.llmApiKey?.trim() ||
+      params.hasEnvLlmKey ||
+      params.settings.dashscopeApiKey?.trim() ||
+      params.hasEnvDashscopeKey,
+  );
+  if (!hasCloudKey) return [];
+
+  const recentDialogue = params.recentMessages
+    .filter((m) => m.text && m.text.trim() && !m.isDemo)
+    .slice(-10)
+    .map((m) => `${m.role === 'assistant' ? '麦晓雯' : '长官'}: ${m.text.trim().slice(0, 140)}`);
+
+  const recentRaids = (params.matchArchive ?? []).slice(0, 5).map((r) => {
+    const parts = [
+      r.mapName || '未知地图',
+      r.outcome === 'red_loot'
+        ? `大红撤离(${r.redLootItem || '高价值'})`
+        : r.outcome === 'extract_success'
+          ? '成功撤离'
+          : r.outcome === 'kia'
+            ? '阵亡/丢包'
+            : '大亏/战损',
+    ];
+    if (typeof r.lootValue === 'number' && r.lootValue > 0) {
+      parts.push(`带出${Math.round(r.lootValue / 10000)}万`);
+    }
+    if (typeof r.kills === 'number' && r.kills > 0) {
+      parts.push(`${r.kills}杀`);
+    }
+    if (r.causeOfDeath) {
+      parts.push(`死因:${r.causeOfDeath}`);
+    }
+    return parts.join('·');
+  });
+
+  if (recentDialogue.length === 0 && recentRaids.length === 0) return [];
+
+  const existingSummary =
+    params.existingNotes.length > 0
+      ? params.existingNotes
+          .slice(0, 15)
+          .map((n) => `[${n.category}] ${n.content}`)
+          .join('\n')
+      : '（暂无已保存笔记）';
+
+  const battleSummary = params.battleMemory
+    ? `今日战绩：撤离${params.battleMemory.extractions}、大红${params.battleMemory.redLoots}、阵亡${params.battleMemory.deaths}、连败${params.battleMemory.consecutiveDeaths}`
+    : '';
+
+  const systemPrompt = [
+    '你是战术搭子「麦晓雯」的长期记忆提炼器（仅负责沉淀玩家习惯与真实复盘洞察）。',
+    '请从近期对话与近期对局战报中，提炼 0~2 条【真正值得长期记住的新结论】，避免与“已有记忆”重复。',
+    'category 只能是以下 4 种之一：',
+    '- "map": 常打/拿手地图、常去的资源点、或明显吃亏的地形',
+    '- "weapon": 偏好枪械、配件/护甲习惯、跑刀或满装预算风格',
+    '- "style": 战斗打法倾向、连败/出红后的心态波动、撤离/贪包习惯',
+    '- "note": 玩家称呼、常见组排时段、重要战果里程碑（如爆出百万大红）',
+    '要求：',
+    '1. 每条 note 必须是具体、高信息量的中文短句（8~36字），严禁泛泛而谈（如“注意安全”“继续加油”“普通对话”）。',
+    '2. 没有明确新信息就输出 {"items":[]}，宁缺毋滥。',
+    '3. 严格只输出纯 JSON，不要任何 Markdown 代码块或额外解释。支持格式：{"items":[{"category":"map|weapon|style|note","note":"..."}]}。',
+  ].join('\n');
+
+  const userPrompt = [
+    `触发时机：${params.triggerReason === 'raid_settled' ? '刚完成一局对局结算' : '日常互动周期复盘'}`,
+    battleSummary,
+    `【已有长期记忆】\n${existingSummary}`,
+    recentRaids.length > 0 ? `【近期战报档案】\n${recentRaids.join('\n')}` : '',
+    recentDialogue.length > 0 ? `【近期对话片段】\n${recentDialogue.join('\n')}` : '',
+    '请提炼 0~2 条新的长期记忆 JSON：',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+
+  try {
+    const res = await runtimeBridge.chatWithHy4Flash({
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userPrompt },
+      ],
+      settings: {
+        llmBaseUrl: params.settings.llmBaseUrl,
+        llmApiKey: params.settings.llmApiKey,
+        llmModel: params.settings.llmModel,
+        disableThinking: true,
+        dashscopeApiKey: params.settings.dashscopeApiKey,
+        dashscopeRegion: params.settings.dashscopeRegion,
+        dashscopeCustomUrl: params.settings.dashscopeCustomUrl,
+      },
+      enableTools: false,
+    });
+
+    if (!res.ok || !res.message?.content) return [];
+    const raw = res.message.content.trim();
+    const cleaned = raw.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim();
+    const jsonMatch = cleaned.match(/(\{[\s\S]*\}|\[[\s\S]*\])/);
+    if (!jsonMatch) return [];
+
+    const parsed = JSON.parse(jsonMatch[1]) as unknown;
+    const rawItems: unknown[] = Array.isArray(parsed)
+      ? parsed
+      : parsed && typeof parsed === 'object' && Array.isArray((parsed as { items?: unknown[] }).items)
+        ? (parsed as { items: unknown[] }).items
+        : parsed && typeof parsed === 'object'
+          ? [parsed]
+          : [];
+
+    const out: Array<{ category: LongTermMemoryNote['category']; content: string }> = [];
+    for (const item of rawItems) {
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Record<string, unknown>;
+      const rawCat = typeof rec.category === 'string' ? rec.category.trim() : 'note';
+      const category: LongTermMemoryNote['category'] = VALID_MEMORY_CATEGORIES.has(
+        rawCat as LongTermMemoryNote['category'],
+      )
+        ? (rawCat as LongTermMemoryNote['category'])
+        : 'note';
+      const rawNote =
+        typeof rec.note === 'string'
+          ? rec.note
+          : typeof rec.content === 'string'
+            ? rec.content
+            : '';
+      const content = cleanReflectedNoteText(rawNote);
+      if (!content) continue;
+      if (!out.some((x) => x.content === content)) {
+        out.push({ category, content });
+      }
+      if (out.length >= 2) break;
+    }
+    return out;
+  } catch (err) {
+    console.warn('[Hackclaw] Long-term memory reflection skipped:', err);
+    return [];
+  }
+}
+

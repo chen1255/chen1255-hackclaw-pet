@@ -13,6 +13,7 @@ import type {
   MarketItemPrice,
   SlangEntry,
   StreamerQuoteEntry,
+  StructuredMatchRecord,
   UnknownSlangCandidate,
   UserSettings,
 } from '@shared/types';
@@ -32,6 +33,7 @@ interface CompanionDrawerProps {
   messages: ChatMessage[];
   battleMemory: DailyBattleMemory;
   battleHistory: BattleHistoryDay[];
+  matchArchive?: StructuredMatchRecord[];
   longTermNotes: LongTermMemoryNote[];
   unknownSlangQueue: UnknownSlangCandidate[];
   settings: UserSettings;
@@ -213,6 +215,7 @@ export const CompanionDrawer: React.FC<CompanionDrawerProps> = (props) => {
             enableStreamerQuotes={props.settings.enableStreamerQuotes !== false}
             battleMemory={props.battleMemory}
             battleHistory={props.battleHistory}
+            matchArchive={props.matchArchive}
             longTermNotes={props.longTermNotes}
             unknownSlangQueue={props.unknownSlangQueue}
             onAskExplain={props.onAskExplainSlang}
