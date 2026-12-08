@@ -21,7 +21,10 @@ import {
   sanitizeHistoryForLlm,
   type OrchestratorContext,
 } from '../src/services/orchestrator';
-import { splitIntoSpeakChunks } from '../src/services/voiceEngine';
+import {
+  extractNextStreamableSentence,
+  splitIntoSpeakChunks,
+} from '../src/services/voiceEngine';
 import { DEFAULT_SETTINGS, createEmptyDailyMemory } from '../src/services/defaults';
 import {
   META_GUN_BUILDS,
@@ -998,6 +1001,26 @@ describe('Step 2: Relative Cursor Look-At, Silent Mini-Theater & Daily Fortune (
     });
     expect(promptWithTimeline).toContain('【本局连麦画面脉络');
     expect(promptWithTimeline).toContain('101万+红底稀有滑膛枪');
+  });
+
+  it('extracts complete SSE streaming clauses incrementally without premature short fragments', () => {
+    // Interjection alone (<8 chars) waits for real substance
+    expect(extractNextStreamableSentence('哇靠！', 0)).toBeNull();
+    // Placeholder status stays silent
+    expect(extractNextStreamableSentence('破译器正在检索实时情报……', 0)).toBeNull();
+
+    // Terminal punctuation >= 8 chars flushes immediately
+    const first = extractNextStreamableSentence('哇靠！159万哈夫币！长官你太秀了吧，这把稳了！', 0);
+    expect(first).toEqual({ sentence: '哇靠！159万哈夫币！', nextConsumed: 11 });
+
+    // Comma pause >= 16 chars flushes long second clause
+    const full = '哇靠！159万哈夫币！长官你刚才行政楼这波操作太丝滑了，对面完全没反应过来！';
+    const second = extractNextStreamableSentence(full, first!.nextConsumed);
+    expect(second).toEqual({
+      sentence: '长官你刚才行政楼这波操作太丝滑了，',
+      nextConsumed: full.indexOf('对面'),
+    });
+    expect(full.slice(second!.nextConsumed)).toBe('对面完全没反应过来！');
   });
 });
 

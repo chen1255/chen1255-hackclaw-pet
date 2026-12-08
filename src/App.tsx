@@ -43,7 +43,7 @@ import {
   getTodayDateStr,
 } from './services/defaults';
 import { sendHackclawMessage } from './services/orchestrator';
-import { voiceEngine } from './services/voiceEngine';
+import { extractNextStreamableSentence, voiceEngine } from './services/voiceEngine';
 import { PetShell } from './components/PetShell';
 import type { DrawerTab } from './components/CompanionDrawer';
 import { PreviewToolbar } from './components/PreviewToolbar';
@@ -901,6 +901,15 @@ export const App: React.FC = () => {
       matchTimelineRef.current = matchTimelineRef.current.filter((e) => nowMs - e.at <= 15 * 60 * 1000);
       const currentMatchTimeline = matchTimelineRef.current.map((e) => e.note);
 
+      const streamSpeaker = voiceEngine.createStreamSpeaker({
+        emotion: activeEmotion,
+        voiceStyle: SCENE_MATRIX[activeScene]?.voiceStyle,
+        settings: nextSettingsForTurn,
+        isGameFullscreen: options?.forceVoice ? false : gameStatus.isForegroundFullscreen,
+        hasEnvDashscopeKey: envKeyStatus.hasEnvDashscopeKey,
+      });
+      let streamConsumedLen = 0;
+
       try {
         const reply = await sendHackclawMessage({
           userText,
@@ -927,6 +936,12 @@ export const App: React.FC = () => {
           onPartialText: (partial) => {
             setStreamingText(partial);
             setBubbleText(partial);
+            while (true) {
+              const next = extractNextStreamableSentence(partial, streamConsumedLen);
+              if (!next) break;
+              streamConsumedLen = next.nextConsumed;
+              streamSpeaker.pushChunk(next.sentence);
+            }
           },
         });
 
@@ -985,14 +1000,28 @@ export const App: React.FC = () => {
         setMessages((prev) => [...prev, botMsg]);
 
         if (reply.need_tts) {
-          speakLine(
-            reply.text,
-            nextEmotion,
-            SCENE_MATRIX[nextScene]?.voiceStyle,
-            false,
-            Boolean(options?.forceVoice),
-          );
+          void streamSpeaker
+            .finish(
+              reply.text,
+              streamConsumedLen,
+              nextEmotion,
+              SCENE_MATRIX[nextScene]?.voiceStyle,
+            )
+            .then((res) => {
+              if (res.trippedCircuit) {
+                showToast(
+                  res.mode === 'browser_tts'
+                    ? '千问语音额度已用完或受限，已自动熔断停止调用，并切至免费本地语音'
+                    : `千问语音已自动熔断（停止继续请求）：${res.error || '请检查额度/Key'}`,
+                );
+              }
+            });
+        } else {
+          streamSpeaker.cancel();
         }
+      } catch (err) {
+        streamSpeaker.cancel();
+        throw err;
       } finally {
         setStreamingText(null);
         isSendingRef.current = false;
@@ -1004,6 +1033,7 @@ export const App: React.FC = () => {
       settings,
       envKeyStatus.hasEnvLlmKey,
       envKeyStatus.hasEnvDashscopeKey,
+      gameStatus.isForegroundFullscreen,
       activeScene,
       activeEmotion,
       battleMemory,
@@ -1016,7 +1046,6 @@ export const App: React.FC = () => {
       messages,
       handleAddCraftTimer,
       recordBattleOutcome,
-      speakLine,
       showToast,
     ],
   );

@@ -46,6 +46,46 @@ export function splitIntoSpeakChunks(text: string): string[] {
   return merged.slice(0, 5);
 }
 
+/**
+ * Incrementally extracts the next naturally speakable Chinese clause/sentence from a streaming
+ * SSE partial string so TTS begins synthesizing sentence #1 while remaining tokens stream in.
+ */
+export function extractNextStreamableSentence(
+  fullPartialText: string,
+  consumedLength: number,
+): { sentence: string; nextConsumed: number } | null {
+  if (!fullPartialText || fullPartialText.startsWith('破译器正在检索')) {
+    return null;
+  }
+  const safeOffset = Math.max(0, Math.min(consumedLength, fullPartialText.length));
+  const remaining = fullPartialText.slice(safeOffset);
+  if (!remaining) return null;
+
+  for (let i = 0; i < remaining.length; i += 1) {
+    const ch = remaining[i];
+    const len = i + 1;
+    const isTerminal = /[。！？!?\n;；]/.test(ch);
+    const isCommaPause = /[，,]/.test(ch);
+    const isTilde = /[～~]/.test(ch);
+
+    if (
+      (isTerminal && len >= 8) ||
+      (isCommaPause && len >= 16) ||
+      (isTilde && len >= 12 && len < remaining.length)
+    ) {
+      const candidate = remaining.slice(0, len).trim();
+      if (sanitizeTextForNaturalTts(candidate).length >= 4) {
+        return {
+          sentence: candidate,
+          nextConsumed: safeOffset + len,
+        };
+      }
+    }
+  }
+
+  return null;
+}
+
 const PCM_CAPTURE_WORKLET_CODE = `
 class PcmCaptureProcessor extends AudioWorkletProcessor {
   process(inputs) {
@@ -544,6 +584,138 @@ class VoiceEngine {
   }
 
   /**
+   * Create a turn-scoped streaming speaker that starts synthesizing sentence #1 while SSE
+   * continues generating the remainder of the JSON reply, cutting voice latency ~50%.
+   */
+  createStreamSpeaker(params: {
+    emotion?: EmotionId;
+    voiceStyle?: string;
+    settings: UserSettings;
+    isGameFullscreen?: boolean;
+    hasEnvDashscopeKey?: boolean;
+  }) {
+    const { emotion, voiceStyle, settings, isGameFullscreen, hasEnvDashscopeKey } = params;
+    const muted = !settings.ttsEnabled || settings.ttsMuted || (isGameFullscreen && settings.muteInGame);
+    const hasQwenKey = Boolean(settings.dashscopeApiKey.trim() || hasEnvDashscopeKey);
+    const circuit = this.getQwenCircuitStatus(settings);
+    const canStreamQwen = !muted && hasQwenKey && !circuit.broken;
+
+    let started = false;
+    let cancelled = false;
+    let failedStream = false;
+    let sessionGen = -1;
+    let chunkCount = 0;
+    let playbackChain: Promise<void> = Promise.resolve();
+    let trippedCircuit = false;
+    let circuitError: string | undefined;
+
+    const pushChunk = (
+      chunkText: string,
+      overrideEmotion?: EmotionId,
+      overrideVoiceStyle?: string,
+    ) => {
+      if (!canStreamQwen || cancelled || failedStream || chunkCount >= 6) return;
+      const clean = sanitizeTextForNaturalTts(chunkText);
+      if (!clean) return;
+
+      if (!started) {
+        this.stopSpeaking();
+        sessionGen = this.speakGeneration;
+        started = true;
+      }
+
+      const currentIdx = chunkCount;
+      chunkCount += 1;
+
+      const fetchPromise = this.fetchOrCacheChunk(
+        clean,
+        overrideEmotion ?? emotion,
+        overrideVoiceStyle ?? voiceStyle,
+        false,
+        settings,
+      );
+
+      playbackChain = playbackChain.then(async () => {
+        if (cancelled || failedStream || sessionGen !== this.speakGeneration) return;
+        const res = await fetchPromise;
+        if (cancelled || sessionGen !== this.speakGeneration) return;
+        if (res.ok && res.audioDataUrl) {
+          await this.playAudioDataUrlWithLipSync(res.audioDataUrl, settings.ttsVolume, sessionGen);
+        } else {
+          if (res.trippedCircuit) {
+            trippedCircuit = true;
+            circuitError = res.error;
+          }
+          if (currentIdx === 0) {
+            failedStream = true;
+          }
+        }
+      });
+    };
+
+    const cancel = () => {
+      cancelled = true;
+      if (started && sessionGen === this.speakGeneration) {
+        this.stopSpeaking();
+      }
+    };
+
+    const finish = async (
+      finalFullText: string,
+      consumedLength: number,
+      finalEmotion?: EmotionId,
+      finalVoiceStyle?: string,
+    ): Promise<{
+      mode: 'qwen_cached' | 'qwen_live' | 'browser_tts' | 'visual_only' | 'muted';
+      error?: string;
+      trippedCircuit?: boolean;
+      circuitOpen?: boolean;
+    }> => {
+      if (muted || cancelled) {
+        return { mode: 'muted' };
+      }
+
+      if (!started || failedStream) {
+        return this.speak({
+          text: finalFullText,
+          emotion: finalEmotion ?? emotion,
+          voiceStyle: finalVoiceStyle ?? voiceStyle,
+          cacheable: false,
+          settings,
+          isGameFullscreen,
+        });
+      }
+
+      const safeConsumed = Math.max(0, Math.min(consumedLength, finalFullText.length));
+      const tail = finalFullText.slice(safeConsumed).trim();
+      if (sanitizeTextForNaturalTts(tail).length >= 2) {
+        pushChunk(tail, finalEmotion, finalVoiceStyle);
+      }
+
+      await playbackChain;
+
+      if (failedStream) {
+        return this.speak({
+          text: finalFullText,
+          emotion: finalEmotion ?? emotion,
+          voiceStyle: finalVoiceStyle ?? voiceStyle,
+          cacheable: false,
+          settings,
+          isGameFullscreen,
+        });
+      }
+
+      return {
+        mode: 'qwen_live',
+        trippedCircuit,
+        error: circuitError,
+      };
+    };
+
+    return { pushChunk, cancel, finish };
+  }
+
+  /**
    * Play speech using Qwen TTS with:
    * - Local preset audio cache (0ms playback for cached scenes)
    * - Automatic quota/auth circuit-breaker falling back to free local Windows/browser neural voice
@@ -687,6 +859,7 @@ class VoiceEngine {
 
         this.currentSource = source;
         const timeData = new Uint8Array(analyser.fftSize);
+        let smoothedAmp = 0;
 
         const updateMouth = () => {
           if (this.currentSource !== source || generation !== this.speakGeneration) return;
@@ -697,8 +870,9 @@ class VoiceEngine {
             sumSq += norm * norm;
           }
           const rms = Math.sqrt(sumSq / timeData.length);
-          const amp = Math.min(1, rms * 4.2);
-          this.emitLipSync(amp, true);
+          const rawAmp = Math.min(1, rms * 4.2);
+          smoothedAmp = smoothedAmp * 0.42 + rawAmp * 0.58;
+          this.emitLipSync(smoothedAmp, true);
           this.rafId = requestAnimationFrame(updateMouth);
         };
 

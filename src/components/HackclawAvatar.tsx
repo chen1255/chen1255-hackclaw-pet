@@ -846,11 +846,14 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
     const shouldFlipX =
       interaction === 'croc_ride' ? facingDir === 'right' : Boolean(baseSpec.flipX);
 
+    const speakGlowAlpha = isSpeaking ? Math.min(0.68, 0.24 + mouthOpen * 0.48) : 0;
     const stickerShadow = isDropTarget
       ? 'drop-shadow(0 0 10px rgba(251, 113, 133, 0.85)) drop-shadow(0 6px 14px rgba(0, 0, 0, 0.45))'
-      : isCursorNear
-        ? 'drop-shadow(0 0 1.5px rgba(255, 255, 255, 0.85)) drop-shadow(0 0 8px rgba(45, 212, 191, 0.35)) drop-shadow(0 7px 14px rgba(0, 0, 0, 0.42))'
-        : 'drop-shadow(0 0 1.2px rgba(255, 255, 255, 0.62)) drop-shadow(0 7px 13px rgba(0, 0, 0, 0.4))';
+      : isSpeaking && mouthOpen > 0.08
+        ? `drop-shadow(0 0 1.6px rgba(255, 255, 255, 0.92)) drop-shadow(0 0 ${Math.round(8 + mouthOpen * 7)}px rgba(45, 212, 191, ${speakGlowAlpha.toFixed(2)})) drop-shadow(0 7px 14px rgba(0, 0, 0, 0.42))`
+        : isCursorNear
+          ? 'drop-shadow(0 0 1.5px rgba(255, 255, 255, 0.85)) drop-shadow(0 0 8px rgba(45, 212, 191, 0.35)) drop-shadow(0 7px 14px rgba(0, 0, 0, 0.42))'
+          : 'drop-shadow(0 0 1.2px rgba(255, 255, 255, 0.62)) drop-shadow(0 7px 13px rgba(0, 0, 0, 0.4))';
     const effectiveFilter = baseSpec.filter ? `${baseSpec.filter} ${stickerShadow}` : stickerShadow;
 
     const spriteTransform = [
