@@ -449,8 +449,10 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
           />
         </label>
         <div style={{ fontSize: 11.5, lineHeight: 1.75, color: 'var(--text-secondary)' }}>
-          • <span className="mono">Alt + Shift + P</span>：游戏内不切窗直接语音播报今日密码
-          <br />• <span className="mono">Alt + Shift + V</span>：快速切到对话语音输入（配合按住说话）
+          • <span className="mono">Alt + Shift + S</span>：一键截取当前屏幕画面，让小麦立刻结合画面细节语音点评
+          <br />• <span className="mono">Alt + Shift + W</span>：开启 / 关闭「实时伴看」（每 12 秒检测画面变化自动点评，静止画面跳过）
+          <br />• <span className="mono">Alt + Shift + P</span>：游戏内不切窗直接语音播报今日密码
+          <br />• <span className="mono">Alt + Shift + V</span>：快速切到对话语音输入（配合按住说话） · 面板内支持 <span className="mono">Ctrl + V</span> 直接粘贴截图
           <br />• <span className="mono">Alt + Shift + H</span>：呼出 / 隐藏战术助手抽屉
           <br />• <span className="mono">Alt + Shift + M</span>：一键切换语音静音 ·{' '}
           <span className="mono">Alt + Shift + X</span>：一键点击穿透
@@ -516,7 +518,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         <div>
           • 本项目为<strong>非盈利免费粉丝二创作品</strong>，非《三角洲行动》官方产品；角色名称及原作版权归腾讯所有，2D 形象为原创矢量绘制，未使用任何官方拆包素材。
           <br />
-          • <strong>ACE 反作弊红线保障</strong>：仅执行只读进程名检测与前台状态判断，严禁内存读写、注入、Hook、宏及后台自动截屏；截图点评仅处理用户主动拖入的图片。
+          • <strong>安全与透明承诺</strong>：仅执行只读进程名检测、前台状态判断与操作系统标准画面捕获（仅在用户主动按 <span className="mono">Alt+Shift+S</span> / 粘贴截图 / 开启实时伴看时生效），严禁内存读写、注入、Hook 与任何宏操作。
           <br />
           • <strong>声音权与开源协议</strong>：自定义千问音色须确保来源合法（自录/授权/AI 设计，切勿克隆官方 CV）；适配开源项目 coolxi-tech/deltaforce（CC BY-NC-SA 4.0）、ThelevenFD/zhenxun_plugin_DFMInfo（Apache-2.0）、tooplick/nekro_delta_password（MIT）。
           <br />

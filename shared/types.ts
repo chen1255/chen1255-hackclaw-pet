@@ -192,6 +192,15 @@ export interface GameProcessStatus {
   mode: 'electron-windows' | 'web-simulation';
 }
 
+export interface ScreenCaptureResult {
+  ok: boolean;
+  dataUrl?: string;
+  width?: number;
+  height?: number;
+  lumaSamples?: number[];
+  error?: string;
+}
+
 export interface UserSettings {
   // Persona
   userTitle: string;

@@ -5,6 +5,7 @@ import type {
   DailyPasswordBundle,
   GameProcessStatus,
   MarketItemPrice,
+  ScreenCaptureResult,
   StreamChatEvent,
   TtsRequestPayload,
 } from '@shared/types';
@@ -16,6 +17,7 @@ interface ElectronBridgeApi {
   setManualClickThrough: (enabled: boolean) => Promise<boolean>;
   setAutoLaunch: (enabled: boolean) => Promise<boolean>;
   getGameStatus: () => Promise<GameProcessStatus>;
+  captureActiveScreen: () => Promise<ScreenCaptureResult>;
   fetchPasswords: (
     config: DataSourceConfig,
   ) => Promise<{ bundle: DailyPasswordBundle; liveProfits: BlackSiteProfit[] }>;
@@ -91,6 +93,64 @@ export const runtimeBridge = {
       checkedAt: Date.now(),
       mode: 'web-simulation',
     };
+  },
+
+  async captureActiveScreen(): Promise<ScreenCaptureResult> {
+    const eb = getElectronBridge();
+    if (eb && typeof eb.captureActiveScreen === 'function') {
+      return eb.captureActiveScreen();
+    }
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getDisplayMedia) {
+      return {
+        ok: false,
+        error: '当前浏览器不支持屏幕抓帧，请直接使用 Ctrl+V 粘贴截图或拖拽图片，或在 Windows 客户端使用 Alt+Shift+S。',
+      };
+    }
+    let stream: MediaStream | null = null;
+    try {
+      stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+      const video = document.createElement('video');
+      video.srcObject = stream;
+      video.muted = true;
+      await video.play();
+      await new Promise((r) => setTimeout(r, 120));
+      const maxW = 1280;
+      const scale = Math.min(1, maxW / Math.max(1, video.videoWidth));
+      const w = Math.max(1, Math.round(video.videoWidth * scale));
+      const h = Math.max(1, Math.round(video.videoHeight * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        return { ok: false, error: '无法初始化画布截取画面' };
+      }
+      ctx.drawImage(video, 0, 0, w, h);
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.84);
+
+      // Compute 16x9 luma fingerprint for consistency with Electron path
+      const mini = document.createElement('canvas');
+      mini.width = 16;
+      mini.height = 9;
+      const mctx = mini.getContext('2d');
+      let lumaSamples: number[] | undefined;
+      if (mctx) {
+        mctx.drawImage(video, 0, 0, 16, 9);
+        const pixels = mctx.getImageData(0, 0, 16, 9).data;
+        lumaSamples = [];
+        for (let i = 0; i < pixels.length; i += 4) {
+          lumaSamples.push(Math.round(0.299 * pixels[i] + 0.587 * pixels[i + 1] + 0.114 * pixels[i + 2]));
+        }
+      }
+      return { ok: true, dataUrl, width: w, height: h, lumaSamples };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return { ok: false, error: `已取消或无法截取画面：${msg}` };
+    } finally {
+      if (stream) {
+        for (const t of stream.getTracks()) t.stop();
+      }
+    }
   },
 
   async fetchPasswords(

@@ -1,8 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Camera,
+  Eye,
   Gem,
   Mic,
+  Radio,
   Send,
   ShieldCheck,
   Skull,
@@ -19,10 +21,14 @@ interface ChatPanelProps {
   settings: UserSettings;
   hasEnvLlmKey?: boolean;
   isSending: boolean;
+  isCapturingScreen?: boolean;
+  liveWatchEnabled?: boolean;
   streamingText?: string | null;
   dailyMessageCount: number;
   onSendMessage: (text: string, imageDataUrl?: string) => void;
   onBattleReport: (type: 'extract_success' | 'red_loot' | 'kia' | 'heavy_loss') => void;
+  onCaptureScreenReact?: () => void;
+  onToggleLiveWatch?: () => void;
   onReplayMessageVoice: (msg: ChatMessage) => void;
   onNotify: (msg: string) => void;
 }
@@ -43,10 +49,14 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
   settings,
   hasEnvLlmKey,
   isSending,
+  isCapturingScreen = false,
+  liveWatchEnabled = false,
   streamingText,
   dailyMessageCount,
   onSendMessage,
   onBattleReport,
+  onCaptureScreenReact,
+  onToggleLiveWatch,
   onReplayMessageVoice,
   onNotify,
 }) => {
@@ -145,8 +155,23 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
     }
   };
 
+  const handlePaste = (e: React.ClipboardEvent) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    for (const item of Array.from(items)) {
+      if (item.type.startsWith('image/')) {
+        const file = item.getAsFile();
+        if (file) {
+          e.preventDefault();
+          readImageFile(file);
+          return;
+        }
+      }
+    }
+  };
+
   return (
-    <div className="chat-panel">
+    <div className="chat-panel" onPaste={handlePaste}>
       {/* F-41 One-click Manual Battle Report Bar */}
       <div className="battle-report-bar">
         <button
@@ -194,6 +219,49 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
         </button>
       </div>
 
+      {/* Live Screen Reaction & Video Companion Watch Bar */}
+      {(onCaptureScreenReact || onToggleLiveWatch) && (
+        <div
+          style={{
+            display: 'flex',
+            gap: 6,
+            padding: '0 12px 6px',
+          }}
+        >
+          {onCaptureScreenReact && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={isSending || isCapturingScreen}
+              onClick={onCaptureScreenReact}
+              style={{ flex: 1, fontSize: 11.5, padding: '6px 9px' }}
+              title="一键截取当前视频/游戏画面让小麦立刻语音点评（全局快捷键 Alt+Shift+S）"
+            >
+              <Eye size={13} />
+              {isCapturingScreen ? '正在瞄一眼画面…' : '看当前画面 (Alt+Shift+S)'}
+            </button>
+          )}
+          {onToggleLiveWatch && (
+            <button
+              type="button"
+              className={`btn ${liveWatchEnabled ? 'btn-primary' : 'btn-ghost'}`}
+              onClick={onToggleLiveWatch}
+              style={{
+                fontSize: 11.5,
+                padding: '6px 9px',
+                borderColor: liveWatchEnabled ? '#34d399' : undefined,
+                background: liveWatchEnabled ? 'rgba(52, 211, 153, 0.2)' : undefined,
+                color: liveWatchEnabled ? '#6ee7b7' : undefined,
+              }}
+              title="开启后每 12 秒自动看画面变化并实时语音点评，暂停画面自动跳过不费额度（Alt+Shift+W）"
+            >
+              <Radio size={13} />
+              {liveWatchEnabled ? '● 伴看中' : '实时伴看'}
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Chat Transcript */}
       <div className="chat-messages">
         {messages.map((msg) => (
@@ -202,7 +270,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
               {msg.imagePreview && (
                 <img
                   src={msg.imagePreview}
-                  alt="用户主动上传的结算截图"
+                  alt="用户主动传入或截取的画面"
                   className="chat-img-preview"
                 />
               )}
@@ -260,7 +328,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
         ))}
       </div>
 
-      {/* Composer + Drag-and-drop Screenshot Zone (F-43) + Push-to-Talk (F-12) */}
+      {/* Composer + Drag-and-drop / Ctrl+V Screenshot Zone (F-43) + Push-to-Talk (F-12) */}
       <form
         className={`chat-composer ${isDragOver ? 'drag-over' : ''}`}
         onSubmit={handleSubmit}
@@ -278,7 +346,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
       >
         {stagedImage && (
           <div className="staged-image-bar">
-            <span>已附带结算截图：{stagedImage.name}（主动上传，绝无后台截屏）</span>
+            <span>已附带截图：{stagedImage.name}（点击发送或按回车交给小麦分析）</span>
             <button
               type="button"
               className="icon-mini-btn"
@@ -306,7 +374,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
           <button
             type="button"
             className="ptt-btn"
-            title="主动上传或拖入对局结算截图（Hy4 flash 多模态识别，绝不后台截屏）"
+            title="上传/拖入截图，或直接按 Ctrl+V 粘贴剪贴板截图"
             onClick={() => fileInputRef.current?.click()}
           >
             <Camera size={16} />
@@ -333,7 +401,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
             placeholder={
               isRecording
                 ? '正在听长官说话，松开自动识别…'
-                : '问密码、查物价、聊黑话，或直接拖入结算截图…'
+                : '问密码、聊黑话、Ctrl+V 粘贴截图，或 Alt+Shift+S 看画面…'
             }
           />
 

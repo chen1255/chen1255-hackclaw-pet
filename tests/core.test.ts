@@ -474,8 +474,32 @@ describe('Delta Force Streamer Catchphrases & Community Meme Quotes', () => {
   });
 });
 
+describe('Live Screen Watch Frame Diff Detection (shared/frameDiff)', () => {
+  it('extracts BT.601 grayscale luma from BGRA buffers and skips static or near-static frames', async () => {
+    const {
+      extractGrayscaleLumaFromBgra,
+      computeFrameDiffScore,
+      isFrameSignificantlyChanged,
+    } = await import('../shared/frameDiff');
 
+    // 2 BGRA pixels: pure red (B=0,G=0,R=255,A=255) and pure green (B=0,G=255,R=0,A=255)
+    const bgra = new Uint8Array([0, 0, 255, 255, 0, 255, 0, 255]);
+    const luma = extractGrayscaleLumaFromBgra(bgra, 144);
+    expect(luma).toEqual([76, 150]);
 
+    // First frame (prev is null) must always trigger
+    expect(computeFrameDiffScore(null, luma)).toBe(255);
+    expect(isFrameSignificantlyChanged(null, luma, 7)).toBe(true);
 
+    // Identical or slight compression noise stays below threshold
+    expect(computeFrameDiffScore([100, 120, 140], [100, 120, 140])).toBe(0);
+    expect(isFrameSignificantlyChanged([100, 120, 140], [102, 118, 143], 7)).toBe(false);
 
+    // Scene cut / new video frame exceeds threshold
+    expect(computeFrameDiffScore([40, 40, 40], [120, 100, 80])).toBe(60);
+    expect(isFrameSignificantlyChanged([40, 40, 40], [120, 100, 80], 7)).toBe(true);
 
+    // Mismatched lengths safely trigger refresh
+    expect(isFrameSignificantlyChanged([10, 20], [10, 20, 30], 7)).toBe(true);
+  });
+});

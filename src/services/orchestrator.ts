@@ -499,10 +499,10 @@ export function runOfflinePersonaReply(
   const title = ctx.settings.userTitle || '长官';
   const toxic = ctx.settings.toxicLevel;
 
-  // 1. Screenshot upload without Hy4 flash key
+  // 1. Screenshot / live screen capture without Hy4 flash key
   if (imageDataUrl) {
     return {
-      text: `${title}，结算截图我收到啦！不过当前处于离线演示模式，还没接入 Hy4 flash 多模态密钥——去「设置」里填上腾讯云 TokenHub Key，我就能精准读图分析你的撤离收益和大红战利品啦！现在也可以直接点下方战报按钮让我陪你庆祝或回血～`,
+      text: `${title}，画面截图我收到啦！不过当前处于离线演示模式，还没接入 Hy4 flash 多模态密钥——去「设置」里填上腾讯云 TokenHub Key，我就能实时看懂视频/对局画面、结算收益和大红战利品啦！现在也可以直接点下方战报按钮让我陪你庆祝或回血～`,
       emotion: 'expectant',
       action_id: 'decode',
       need_tts: true,
@@ -891,10 +891,11 @@ async function runStreamingRound(
 export async function sendHackclawMessage(params: {
   userText: string;
   imageDataUrl?: string;
+  visionMode?: 'screenshot' | 'live_screen' | 'live_watch';
   ctx: OrchestratorContext;
   onPartialText?: (partialText: string) => void;
 }): Promise<AssistantStructuredReply> {
-  const { userText, imageDataUrl, ctx, onPartialText } = params;
+  const { userText, imageDataUrl, visionMode = 'screenshot', ctx, onPartialText } = params;
 
   // Step 1: Input safety guard (PRD §11)
   const safety = filterInputSafety(userText);
@@ -924,6 +925,13 @@ export async function sendHackclawMessage(params: {
 
   const history = sanitizeHistoryForLlm(ctx.recentMessages, 8);
 
+  const defaultVisionPrompt =
+    visionMode === 'live_watch'
+      ? '这是伴看模式下刚截取的当前视频/游戏实时画面，请以麦晓雯口吻结合画面里的具体细节（地图点位、交火局势、搜刮物资、金图纸/大红/大沙匕、或搞笑失误）做 1~2 句简短有情绪的实时语音点评（控制在 48 字以内，避免重复你刚才说过的话）。仅当画面明确是战局结算页或背包出红界面时才填 battle_outcome，普通实况画面省略 battle_outcome。'
+      : visionMode === 'live_screen'
+        ? '这是我刚用快捷键截取的当前屏幕实时画面（可能是在看《三角洲行动》视频、正在搜刮/交火，或是结算界面）。请仔细看画面细节，用麦晓雯口吻立刻给出有画面感的实时点评与反应（遇到金图纸/大红/堵桥/撤离失败可自然接梗）。仅当画面明确为结算页或背包出大红时才填写 battle_outcome，普通视频/对局画面请省略 battle_outcome。'
+        : '这是我刚打完的《三角洲行动》结算截图，请用麦晓雯口吻帮我看看撤离结果、收益和大红/亮点并点评！同时在 JSON 中填写 battle_outcome（extract_success/red_loot/kia/heavy_loss）以便自动记入今日战况。';
+
   const userContent:
     | string
     | Array<{ type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } }> =
@@ -932,8 +940,11 @@ export async function sendHackclawMessage(params: {
           {
             type: 'text',
             text:
-              userText.trim() ||
-              '这是我刚打完的《三角洲行动》结算截图，请用麦晓雯口吻帮我看看撤离结果、收益和大红/亮点并点评！同时在 JSON 中填写 battle_outcome（extract_success/red_loot/kia/heavy_loss）以便自动记入今日战况。',
+              visionMode === 'screenshot'
+                ? userText.trim() || defaultVisionPrompt
+                : userText.trim()
+                  ? `${userText.trim()}\n（附加指令：${defaultVisionPrompt}）`
+                  : defaultVisionPrompt,
           },
           {
             type: 'image_url',

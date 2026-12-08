@@ -21,6 +21,7 @@ import type {
   UserSettings,
 } from '@shared/types';
 import { DELTA_MAPS } from '@shared/dataAggregator';
+import { isFrameSignificantlyChanged } from '@shared/frameDiff';
 import { SCENE_MATRIX, pickSceneLine } from './data/scenes';
 import { DEFAULT_SLANG_DICTIONARY } from './data/slang';
 import { DEFAULT_STREAMER_QUOTES, renderQuoteDelivery } from './data/streamerQuotes';
@@ -79,6 +80,8 @@ export const App: React.FC = () => {
   // Core data stores
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [isSending, setIsSending] = useState(false);
+  const [isCapturingScreen, setIsCapturingScreen] = useState(false);
+  const [liveWatchEnabled, setLiveWatchEnabled] = useState(false);
   const [streamingText, setStreamingText] = useState<string | null>(null);
   const [prewarmState, setPrewarmState] = useState<{
     running: boolean;
@@ -125,6 +128,12 @@ export const App: React.FC = () => {
   const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
   const isPointerDownInteractiveRef = useRef(false);
   const lastIgnoreMouseRef = useRef<boolean | null>(null);
+  const isSendingRef = useRef(false);
+  const isCapturingRef = useRef(false);
+  const liveWatchEnabledRef = useRef(false);
+  const lastWatchLumaRef = useRef<number[] | null>(null);
+  const captureScreenReactRef = useRef<(mode?: 'manual' | 'auto') => Promise<void>>(async () => {});
+  const toggleLiveWatchRef = useRef<() => void>(() => {});
 
   const slangDictionary = useMemo(
     () => [...customSlang, ...DEFAULT_SLANG_DICTIONARY],
@@ -729,6 +738,10 @@ export const App: React.FC = () => {
         setSettings((prev) => ({ ...prev, clickThrough: Boolean(cmd.value) }));
       } else if (cmd.type === 'toggle_mute') {
         setSettings((prev) => ({ ...prev, ttsMuted: !prev.ttsMuted }));
+      } else if (cmd.type === 'capture_screen_react') {
+        void captureScreenReactRef.current('manual');
+      } else if (cmd.type === 'toggle_live_watch') {
+        toggleLiveWatchRef.current();
       }
     });
     return () => {
@@ -854,9 +867,16 @@ export const App: React.FC = () => {
     [battleMemory.date, battleMemory.consecutiveDeaths, addBondXp],
   );
 
-  // Send chat message (Hy4 flash SSE Streaming + Function Calling + Multimodal Screenshot + Offline Fallback)
+  // Send chat message (Hy4 flash SSE Streaming + Function Calling + Multimodal Screenshot/Live Screen + Offline Fallback)
   const handleSendMessage = useCallback(
-    async (userText: string, imageDataUrl?: string) => {
+    async (
+      userText: string,
+      imageDataUrl?: string,
+      options?: {
+        visionMode?: 'screenshot' | 'live_screen' | 'live_watch';
+        forceVoice?: boolean;
+      },
+    ) => {
       lastActivityRef.current = Date.now();
       const today = getTodayDateStr();
       const currentCount = dailyUsage.date === today ? dailyUsage.count : 0;
@@ -869,46 +889,51 @@ export const App: React.FC = () => {
         return;
       }
 
-      // F-16: Auto-learn long-term user preferences from natural chat
-      const learned = extractLongTermMemoryFromText(userText);
-      let nextSettingsForTurn = settings;
-      if (Object.keys(learned.settingsPatch).length > 0) {
-        nextSettingsForTurn = { ...settings, ...learned.settingsPatch };
-        setSettings(nextSettingsForTurn);
-      }
-      if (learned.notes.length > 0) {
-        setLongTermNotes((prev) => {
-          const existingContents = new Set(prev.map((n) => n.content));
-          const fresh = learned.notes
-            .filter((n) => !existingContents.has(n.content))
-            .map((n) => ({ ...n, id: makeId('mem'), createdAt: Date.now() }));
-          if (fresh.length > 0) {
-            showToast(`小麦记住了：${fresh.map((f) => f.content).join('；')}`);
-          }
-          return [...fresh, ...prev].slice(0, 20);
-        });
-      }
+      const isSyntheticLiveCapture =
+        options?.visionMode === 'live_screen' || options?.visionMode === 'live_watch';
 
-      // F-34: Capture unknown slang candidates when opt-in toggle is enabled
-      if (settings.collectUnknownSlang) {
-        const candidate = detectUnknownSlangCandidate(userText, slangDictionary);
-        if (candidate) {
-          setUnknownSlangQueue((prev) => {
-            const idx = prev.findIndex((item) => item.term === candidate);
-            if (idx >= 0) {
-              const copy = [...prev];
-              copy[idx] = { ...copy[idx], count: copy[idx].count + 1 };
-              return copy;
+      // F-16: Auto-learn long-term user preferences from natural chat (skip synthetic capture prompts)
+      let nextSettingsForTurn = settings;
+      if (!isSyntheticLiveCapture) {
+        const learned = extractLongTermMemoryFromText(userText);
+        if (Object.keys(learned.settingsPatch).length > 0) {
+          nextSettingsForTurn = { ...settings, ...learned.settingsPatch };
+          setSettings(nextSettingsForTurn);
+        }
+        if (learned.notes.length > 0) {
+          setLongTermNotes((prev) => {
+            const existingContents = new Set(prev.map((n) => n.content));
+            const fresh = learned.notes
+              .filter((n) => !existingContents.has(n.content))
+              .map((n) => ({ ...n, id: makeId('mem'), createdAt: Date.now() }));
+            if (fresh.length > 0) {
+              showToast(`小麦记住了：${fresh.map((f) => f.content).join('；')}`);
             }
-            return [
-              { term: candidate, sampleQuery: userText.slice(0, 60), count: 1, firstSeenAt: Date.now() },
-              ...prev,
-            ].slice(0, 25);
+            return [...fresh, ...prev].slice(0, 20);
           });
+        }
+
+        // F-34: Capture unknown slang candidates when opt-in toggle is enabled
+        if (settings.collectUnknownSlang) {
+          const candidate = detectUnknownSlangCandidate(userText, slangDictionary);
+          if (candidate) {
+            setUnknownSlangQueue((prev) => {
+              const idx = prev.findIndex((item) => item.term === candidate);
+              if (idx >= 0) {
+                const copy = [...prev];
+                copy[idx] = { ...copy[idx], count: copy[idx].count + 1 };
+                return copy;
+              }
+              return [
+                { term: candidate, sampleQuery: userText.slice(0, 60), count: 1, firstSeenAt: Date.now() },
+                ...prev,
+              ].slice(0, 25);
+            });
+          }
         }
       }
 
-      addBondXp(5, { addInteraction: true });
+      addBondXp(isSyntheticLiveCapture ? 3 : 5, { addInteraction: true });
 
       const userMsg: ChatMessage = {
         id: makeId('u'),
@@ -918,6 +943,7 @@ export const App: React.FC = () => {
         timestamp: Date.now(),
       };
       setMessages((prev) => [...prev, userMsg]);
+      isSendingRef.current = true;
       setIsSending(true);
       setStreamingText(null);
       setDailyUsage({ date: today, count: currentCount + 1 });
@@ -926,6 +952,7 @@ export const App: React.FC = () => {
         const reply = await sendHackclawMessage({
           userText,
           imageDataUrl,
+          visionMode: options?.visionMode,
           ctx: {
             settings: nextSettingsForTurn,
             hasEnvLlmKey: envKeyStatus.hasEnvLlmKey,
@@ -988,10 +1015,17 @@ export const App: React.FC = () => {
         setMessages((prev) => [...prev, botMsg]);
 
         if (reply.need_tts) {
-          speakLine(reply.text, nextEmotion, SCENE_MATRIX[nextScene]?.voiceStyle, false);
+          speakLine(
+            reply.text,
+            nextEmotion,
+            SCENE_MATRIX[nextScene]?.voiceStyle,
+            false,
+            Boolean(options?.forceVoice),
+          );
         }
       } finally {
         setStreamingText(null);
+        isSendingRef.current = false;
         setIsSending(false);
       }
     },
@@ -1017,6 +1051,149 @@ export const App: React.FC = () => {
       showToast,
     ],
   );
+
+  // Capture current screen (manual Alt+Shift+S / button, or opt-in 12s live-watch polling)
+  const handleCaptureScreenReact = useCallback(
+    async (mode: 'manual' | 'auto' = 'manual') => {
+      if (isSendingRef.current || isCapturingRef.current) {
+        if (mode === 'manual') {
+          showToast('小麦还在回复上一条，稍等一下再看画面～');
+        }
+        return;
+      }
+
+      const hasLlmKey = Boolean(settings.llmApiKey.trim() || envKeyStatus.hasEnvLlmKey);
+      const today = getTodayDateStr();
+      const currentCount = dailyUsage.date === today ? dailyUsage.count : 0;
+
+      if (mode === 'auto') {
+        if (!hasLlmKey) {
+          liveWatchEnabledRef.current = false;
+          setLiveWatchEnabled(false);
+          showToast('实时伴看已停止：请先在「设置」中配置 Hy4 flash API Key');
+          return;
+        }
+        if (currentCount >= settings.dailyMessageLimit) {
+          liveWatchEnabledRef.current = false;
+          setLiveWatchEnabled(false);
+          showToast(`实时伴看已暂停：已达到今日对话额度上限 (${settings.dailyMessageLimit})`);
+          return;
+        }
+      } else if (hasLlmKey && currentCount >= settings.dailyMessageLimit) {
+        showToast(`已达到今日对话额度上限 (${settings.dailyMessageLimit})，可在设置中调整`);
+        return;
+      }
+
+      isCapturingRef.current = true;
+      if (mode === 'manual') {
+        setIsCapturingScreen(true);
+      }
+
+      try {
+        const cap = await runtimeBridge.captureActiveScreen();
+        if (!cap.ok || !cap.dataUrl) {
+          if (mode === 'manual') {
+            showToast(cap.error || '截取当前画面失败，请重试');
+          }
+          return;
+        }
+
+        if (mode === 'auto' && !liveWatchEnabledRef.current) {
+          return;
+        }
+
+        if (
+          mode === 'auto' &&
+          !isFrameSignificantlyChanged(lastWatchLumaRef.current, cap.lumaSamples, 7)
+        ) {
+          return;
+        }
+        lastWatchLumaRef.current = cap.lumaSamples ?? null;
+
+        if (mode === 'manual') {
+          setActiveAction('decode');
+          setBubbleText('正在瞄一眼当前画面……');
+        }
+
+        await handleSendMessage(
+          mode === 'auto'
+            ? '（伴看抓帧）看看当前画面里正在发生什么？'
+            : '看看当前画面，帮我点评一下！',
+          cap.dataUrl,
+          {
+            visionMode: mode === 'auto' ? 'live_watch' : 'live_screen',
+            forceVoice: true,
+          },
+        );
+      } finally {
+        isCapturingRef.current = false;
+        if (mode === 'manual') {
+          setIsCapturingScreen(false);
+        }
+      }
+    },
+    [
+      settings.llmApiKey,
+      settings.dailyMessageLimit,
+      envKeyStatus.hasEnvLlmKey,
+      dailyUsage,
+      handleSendMessage,
+      showToast,
+    ],
+  );
+
+  const handleToggleLiveWatch = useCallback(() => {
+    if (liveWatchEnabled) {
+      liveWatchEnabledRef.current = false;
+      setLiveWatchEnabled(false);
+      lastWatchLumaRef.current = null;
+      showToast('实时伴看已关闭');
+      return;
+    }
+
+    const hasLlmKey = Boolean(settings.llmApiKey.trim() || envKeyStatus.hasEnvLlmKey);
+    if (!hasLlmKey) {
+      showToast('开启实时伴看前，请先在「设置」中配置 Hy4 flash API Key');
+      setDrawerOpen(true);
+      setDrawerTab('settings');
+      return;
+    }
+
+    if (!inElectron) {
+      showToast('网页预览请用「看当前画面」或 Ctrl+V；自动轮询伴看请在 Windows 客户端使用');
+      return;
+    }
+
+    lastWatchLumaRef.current = null;
+    liveWatchEnabledRef.current = true;
+    setLiveWatchEnabled(true);
+    showToast('实时伴看已开启（每 12 秒检测画面变化并自动点评，暂停画面自动跳过；Alt+Shift+W 随时关闭）');
+    void handleCaptureScreenReact('auto');
+  }, [
+    liveWatchEnabled,
+    settings.llmApiKey,
+    envKeyStatus.hasEnvLlmKey,
+    inElectron,
+    handleCaptureScreenReact,
+    showToast,
+  ]);
+
+  useEffect(() => {
+    captureScreenReactRef.current = handleCaptureScreenReact;
+  }, [handleCaptureScreenReact]);
+
+  useEffect(() => {
+    toggleLiveWatchRef.current = handleToggleLiveWatch;
+  }, [handleToggleLiveWatch]);
+
+  useEffect(() => {
+    liveWatchEnabledRef.current = liveWatchEnabled;
+    if (!liveWatchEnabled) return;
+    const timer = window.setInterval(() => {
+      void captureScreenReactRef.current('auto');
+    }, 12000);
+    return () => window.clearInterval(timer);
+  }, [liveWatchEnabled]);
 
   // Manual battle report buttons (F-41 + F-15 short-term memory + >=3 consecutive deaths trigger)
   const handleBattleReport = useCallback(
@@ -1271,6 +1448,8 @@ export const App: React.FC = () => {
           settings={settings}
           envKeyStatus={envKeyStatus}
           isSending={isSending}
+          isCapturingScreen={isCapturingScreen}
+          liveWatchEnabled={liveWatchEnabled}
           streamingText={streamingText}
           prewarmState={prewarmState}
           dailyMessageCount={dailyUsage.date === getTodayDateStr() ? dailyUsage.count : 0}
@@ -1284,6 +1463,8 @@ export const App: React.FC = () => {
           streamerQuotes={streamerQuotes}
           onSendMessage={handleSendMessage}
           onBattleReport={handleBattleReport}
+          onCaptureScreenReact={() => void handleCaptureScreenReact('manual')}
+          onToggleLiveWatch={handleToggleLiveWatch}
           onReplayMessageVoice={(msg) =>
             speakLine(msg.text, msg.emotion || 'energetic', undefined, false)
           }
@@ -1396,6 +1577,8 @@ export const App: React.FC = () => {
         bondLevel={bondProgress.level}
         savedPosition={petPosition}
         isGameFullscreen={gameStatus.isForegroundFullscreen}
+        liveWatchEnabled={liveWatchEnabled}
+        isCapturingScreen={isCapturingScreen}
         drawerOpen={drawerOpen}
         onPositionChange={(nextPos) => setPetPosition(nextPos)}
         onPokeSpam={() => {
@@ -1406,6 +1589,7 @@ export const App: React.FC = () => {
           setDrawerOpen(true);
           if (tab) setDrawerTab(tab);
         }}
+        onCaptureScreenReact={() => void handleCaptureScreenReact('manual')}
         onToggleMute={() => {
           const nextMuted = !settings.ttsMuted;
           handleUpdateSettings({ ttsMuted: nextMuted });

@@ -4,6 +4,7 @@ import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, screen,
 import { aggregateDailyPasswords, fetchCoolxiMarketPrices } from '../shared/dataAggregator';
 import { callHy4FlashChat, callHy4FlashChatStream, callQwenAsr, callQwenTts } from '../shared/aiClient';
 import { checkDeltaForceProcess, disposeProcessMonitor } from './processMonitor';
+import { captureScreenFrame } from './screenCapture';
 import { LocalStorageManager } from './storage';
 import type { AsrRequestPayload, ChatRequestPayload, TtsRequestPayload } from '../shared/types';
 
@@ -123,6 +124,12 @@ function registerGlobalShortcuts() {
         value: manualClickThrough,
       });
     });
+    globalShortcut.register('Alt+Shift+S', () => {
+      mainWindow?.webContents.send('tray:command', { type: 'capture_screen_react' });
+    });
+    globalShortcut.register('Alt+Shift+W', () => {
+      mainWindow?.webContents.send('tray:command', { type: 'toggle_live_watch' });
+    });
   } catch {
     // Ignore shortcut registration failures on restricted OS environments
   }
@@ -150,6 +157,18 @@ function createSystemTray() {
           mainWindow.show();
           mainWindow.setAlwaysOnTop(true, 'screen-saver');
           mainWindow.webContents.send('tray:command', { type: 'toggle_drawer' });
+        },
+      },
+      {
+        label: '看一眼当前画面并点评 (Alt+Shift+S)',
+        click: () => {
+          mainWindow?.webContents.send('tray:command', { type: 'capture_screen_react' });
+        },
+      },
+      {
+        label: '开启 / 关闭实时画面伴看 (Alt+Shift+W)',
+        click: () => {
+          mainWindow?.webContents.send('tray:command', { type: 'toggle_live_watch' });
         },
       },
       {
@@ -236,6 +255,10 @@ function registerIpcHandlers() {
 
   ipcMain.handle('pet:get-game-status', async () => {
     return checkDeltaForceProcess();
+  });
+
+  ipcMain.handle('pet:capture-screen', async () => {
+    return captureScreenFrame(mainWindow, activeDisplayId);
   });
 
   ipcMain.handle('data:get-passwords', async (_event, config) => {

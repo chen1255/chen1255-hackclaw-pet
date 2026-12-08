@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Eye,
   KeyRound,
   MessageSquare,
   PanelRightClose,
@@ -20,10 +21,13 @@ interface PetShellProps {
   bondLevel?: number;
   savedPosition?: PetPositionState | null;
   isGameFullscreen: boolean;
+  liveWatchEnabled?: boolean;
+  isCapturingScreen?: boolean;
   drawerOpen: boolean;
   onPositionChange?: (pos: PetPositionState) => void;
   onPokeSpam: () => void;
   onOpenDrawer: (tab?: 'chat' | 'intel' | 'slang' | 'settings') => void;
+  onCaptureScreenReact?: () => void;
   onToggleMute: () => void;
   onReplayVoice: () => void;
   onDismissBubble: () => void;
@@ -40,10 +44,13 @@ export const PetShell: React.FC<PetShellProps> = ({
   bondLevel = 1,
   savedPosition,
   isGameFullscreen,
+  liveWatchEnabled = false,
+  isCapturingScreen = false,
   drawerOpen,
   onPositionChange,
   onPokeSpam,
   onOpenDrawer,
+  onCaptureScreenReact,
   onToggleMute,
   onReplayVoice,
   onDismissBubble,
@@ -232,7 +239,13 @@ export const PetShell: React.FC<PetShellProps> = ({
         <strong>骇爪小麦</strong>
         <span style={{ color: 'var(--accent-teal-text)', fontWeight: 600 }}>Lv.{bondLevel}</span>
         <span>·</span>
-        <span>{inGameCompact ? '对局免打扰静音' : sceneMeta.label}</span>
+        <span style={liveWatchEnabled ? { color: '#6ee7b7', fontWeight: 600 } : undefined}>
+          {inGameCompact
+            ? '对局免打扰静音'
+            : liveWatchEnabled
+              ? '● 实时伴看中'
+              : sceneMeta.label}
+        </span>
       </div>
 
       {/* Quick Hover Action Dock */}
@@ -250,6 +263,18 @@ export const PetShell: React.FC<PetShellProps> = ({
             <MessageSquare size={13} />
             对话
           </button>
+          {onCaptureScreenReact && (
+            <button
+              type="button"
+              className="pet-dock-btn"
+              disabled={isCapturingScreen}
+              onClick={onCaptureScreenReact}
+              title="看一眼当前屏幕/视频画面并语音点评 (Alt+Shift+S)"
+            >
+              <Eye size={13} />
+              {isCapturingScreen ? '瞄眼中' : '看画面'}
+            </button>
+          )}
           <button
             type="button"
             className="pet-dock-btn"
