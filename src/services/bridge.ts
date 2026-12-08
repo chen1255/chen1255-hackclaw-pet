@@ -5,6 +5,7 @@ import type {
   DailyPasswordBundle,
   GameProcessStatus,
   MarketItemPrice,
+  ScreenCaptureOptions,
   ScreenCaptureResult,
   StreamChatEvent,
   TtsRequestPayload,
@@ -17,7 +18,7 @@ interface ElectronBridgeApi {
   setManualClickThrough: (enabled: boolean) => Promise<boolean>;
   setAutoLaunch: (enabled: boolean) => Promise<boolean>;
   getGameStatus: () => Promise<GameProcessStatus>;
-  captureActiveScreen: () => Promise<ScreenCaptureResult>;
+  captureActiveScreen: (options?: ScreenCaptureOptions) => Promise<ScreenCaptureResult>;
   fetchPasswords: (
     config: DataSourceConfig,
   ) => Promise<{ bundle: DailyPasswordBundle; liveProfits: BlackSiteProfit[] }>;
@@ -95,10 +96,13 @@ export const runtimeBridge = {
     };
   },
 
-  async captureActiveScreen(): Promise<ScreenCaptureResult> {
+  async captureActiveScreen(options?: ScreenCaptureOptions): Promise<ScreenCaptureResult> {
     const eb = getElectronBridge();
     if (eb && typeof eb.captureActiveScreen === 'function') {
-      return eb.captureActiveScreen();
+      return eb.captureActiveScreen(options);
+    }
+    if (options?.lightOnly) {
+      return { ok: false, error: 'web_no_light_probe' };
     }
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getDisplayMedia) {
       return {

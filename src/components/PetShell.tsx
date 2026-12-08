@@ -10,6 +10,7 @@ import {
   KeyRound,
   Lock,
   MessageSquare,
+  Mic,
   MoreHorizontal,
   PanelRightClose,
   Sparkles,
@@ -21,6 +22,7 @@ import {
 import type { ActionId, EmotionId, PetPositionState, SceneId, UserSettings } from '@shared/types';
 import { SCENE_MATRIX } from '../data/scenes';
 import { voiceEngine } from '../services/voiceEngine';
+import type { HandsFreeStatus } from '../hooks/useHandsFreeVoice';
 import { HackclawAvatar, type PetInteractionAnim } from './HackclawAvatar';
 import { SpeechBubble } from './SpeechBubble';
 
@@ -42,6 +44,9 @@ interface PetShellProps {
   savedPosition?: PetPositionState | null;
   isGameFullscreen: boolean;
   liveWatchEnabled?: boolean;
+  combatQuietActive?: boolean;
+  handsFreeStatus?: HandsFreeStatus;
+  externalTag?: { id: number; text: string } | null;
   isCapturingScreen?: boolean;
   drawerOpen: boolean;
   onPositionChange?: (pos: PetPositionState) => void;
@@ -49,6 +54,7 @@ interface PetShellProps {
   onPetHeadpat?: () => void;
   onFeedRedLoot?: () => void;
   onTeaHeal?: () => void;
+  onToggleHandsFreeVoice?: () => void;
   onToggleClickThrough?: () => void;
   onOpenDrawer: (tab?: 'chat' | 'intel' | 'slang' | 'settings') => void;
   onCaptureScreenReact?: () => void;
@@ -76,6 +82,9 @@ export const PetShell: React.FC<PetShellProps> = ({
   savedPosition,
   isGameFullscreen,
   liveWatchEnabled = false,
+  combatQuietActive = false,
+  handsFreeStatus = 'off',
+  externalTag = null,
   isCapturingScreen = false,
   drawerOpen,
   onPositionChange,
@@ -83,6 +92,7 @@ export const PetShell: React.FC<PetShellProps> = ({
   onPetHeadpat,
   onFeedRedLoot,
   onTeaHeal,
+  onToggleHandsFreeVoice,
   onToggleClickThrough,
   onOpenDrawer,
   onCaptureScreenReact,
@@ -132,6 +142,11 @@ export const PetShell: React.FC<PetShellProps> = ({
       setFloatingTag((curr) => (curr?.id === id ? null : curr));
     }, 1200);
   }, []);
+
+  useEffect(() => {
+    if (!externalTag) return;
+    showFloatingTag(externalTag.text);
+  }, [externalTag, showFloatingTag]);
 
   const triggerTimedInteraction = useCallback((kind: PetInteractionAnim, durationMs: number) => {
     if (interactionTimerRef.current) {
@@ -470,13 +485,43 @@ export const PetShell: React.FC<PetShellProps> = ({
           onFallbackToChibi={onFallbackToChibi}
         />
 
-        {/* Ultra-minimal live-watch indicator dot (only visible when live watch is ON) */}
-        {minimalMode && liveWatchEnabled && !inGameCompact && (
-          <div className="pet-live-dot-badge" title="实时伴看中（按 Alt+Shift+W 关闭）">
-            <span className="live-dot-pulse" />
-            伴看
-          </div>
-        )}
+        {/* Ultra-minimal live-watch & hands-free voice indicator pills */}
+        {minimalMode &&
+          !inGameCompact &&
+          (liveWatchEnabled || (handsFreeStatus && handsFreeStatus !== 'off')) && (
+            <div className="pet-live-badges-row">
+              {liveWatchEnabled && (
+                <div
+                  className={`pet-live-dot-badge ${combatQuietActive ? 'quiet' : ''}`}
+                  title={
+                    combatQuietActive
+                      ? '交火保护静默中，暂不打扰听脚步声（按 Alt+Shift+W 关闭）'
+                      : '实时伴看中（按 Alt+Shift+W 关闭）'
+                  }
+                >
+                  <span className="live-dot-pulse" />
+                  {combatQuietActive ? '交火静默' : '伴看'}
+                </div>
+              )}
+              {handsFreeStatus && handsFreeStatus !== 'off' && (
+                <div
+                  className={`pet-live-dot-badge voice ${
+                    handsFreeStatus === 'hearing' || handsFreeStatus === 'transcribing'
+                      ? 'hearing'
+                      : ''
+                  }`}
+                  title="免按键自适应语音连麦已开启（按 Alt+Shift+L 开关）"
+                >
+                  <span className="live-dot-pulse" />
+                  {handsFreeStatus === 'hearing'
+                    ? '听你说…'
+                    : handsFreeStatus === 'transcribing'
+                      ? '识别中'
+                      : '连麦'}
+                </div>
+              )}
+            </div>
+          )}
 
         {/* Tiny unobtrusive hover trigger in minimal mode */}
         {minimalMode && dockVisible && !settings.clickThrough && !inGameCompact && (
@@ -624,6 +669,19 @@ export const PetShell: React.FC<PetShellProps> = ({
             >
               <Eye size={12} color="#5eead4" />
               <span>看当前画面</span>
+            </button>
+          )}
+          {onToggleHandsFreeVoice && (
+            <button
+              type="button"
+              className="pet-ctx-item"
+              onClick={() => {
+                setMenuOpen(false);
+                onToggleHandsFreeVoice();
+              }}
+            >
+              <Mic size={12} color={handsFreeStatus && handsFreeStatus !== 'off' ? '#fb7185' : '#38bdf8'} />
+              <span>{handsFreeStatus && handsFreeStatus !== 'off' ? '关闭连麦' : '免按键连麦'}</span>
             </button>
           )}
           {onToggleClickThrough && (

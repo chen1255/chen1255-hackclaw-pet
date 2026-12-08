@@ -1,0 +1,318 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
+import {
+  AdaptiveVoiceDetector,
+  matchesWakeWord,
+  shouldAttachScreenForUtterance,
+} from '@shared/vadDetector';
+import type { UserSettings } from '@shared/types';
+import { runtimeBridge } from '../services/bridge';
+import { voiceEngine } from '../services/voiceEngine';
+import type { DrawerTab } from '../components/CompanionDrawer';
+
+export type HandsFreeStatus = 'off' | 'listening' | 'hearing' | 'transcribing';
+
+const VAD_WORKLET_CODE = `
+class HackclawVadProcessor extends AudioWorkletProcessor {
+  process(inputs) {
+    const input = inputs[0];
+    if (input && input[0] && input[0].length > 0) {
+      this.port.postMessage(new Float32Array(input[0]));
+    }
+    return true;
+  }
+}
+registerProcessor('hackclaw-vad-capture', HackclawVadProcessor);
+`;
+
+interface UseHandsFreeVoiceParams {
+  hydrated: boolean;
+  inElectron: boolean;
+  settings: UserSettings;
+  envKeyStatus: { hasEnvLlmKey: boolean; hasEnvDashscopeKey: boolean };
+  liveWatchEnabled: boolean;
+  isSendingRef: MutableRefObject<boolean>;
+  handleSendMessage: (
+    userText: string,
+    imageDataUrl?: string,
+    options?: {
+      visionMode?: 'screenshot' | 'live_screen' | 'live_watch';
+      forceVoice?: boolean;
+    },
+  ) => Promise<void>;
+  onBargeIn?: () => void;
+  setDrawerOpen: Dispatch<SetStateAction<boolean>>;
+  setDrawerTab: Dispatch<SetStateAction<DrawerTab>>;
+  showToast: (msg: string) => void;
+}
+
+export function useHandsFreeVoice({
+  hydrated,
+  inElectron,
+  settings,
+  envKeyStatus,
+  liveWatchEnabled,
+  isSendingRef,
+  handleSendMessage,
+  onBargeIn,
+  setDrawerOpen,
+  setDrawerTab,
+  showToast,
+}: UseHandsFreeVoiceParams) {
+  const [handsFreeEnabled, setHandsFreeEnabled] = useState(false);
+  const [handsFreeStatus, setHandsFreeStatus] = useState<HandsFreeStatus>('off');
+
+  const detectorRef = useRef<AdaptiveVoiceDetector | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const workletNodeRef = useRef<AudioWorkletNode | null>(null);
+  const legacyNodeRef = useRef<ScriptProcessorNode | null>(null);
+  const muteGainRef = useRef<GainNode | null>(null);
+  const enabledRef = useRef(false);
+  const transcribingRef = useRef(false);
+  const toggleHandsFreeVoiceRef = useRef<() => void>(() => {});
+  const autoAppliedRef = useRef(false);
+
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const liveWatchRef = useRef(liveWatchEnabled);
+  liveWatchRef.current = liveWatchEnabled;
+  const handleSendRef = useRef(handleSendMessage);
+  handleSendRef.current = handleSendMessage;
+  const onBargeInRef = useRef(onBargeIn);
+  onBargeInRef.current = onBargeIn;
+
+  const hasDashscopeKey = Boolean(
+    settings.dashscopeApiKey.trim() || envKeyStatus.hasEnvDashscopeKey,
+  );
+
+  const stopMonitor = useCallback(async () => {
+    enabledRef.current = false;
+    setHandsFreeEnabled(false);
+    setHandsFreeStatus('off');
+    if (workletNodeRef.current) {
+      try {
+        workletNodeRef.current.disconnect();
+      } catch {
+        // ignore
+      }
+      workletNodeRef.current = null;
+    }
+    if (legacyNodeRef.current) {
+      try {
+        legacyNodeRef.current.disconnect();
+      } catch {
+        // ignore
+      }
+      legacyNodeRef.current = null;
+    }
+    if (muteGainRef.current) {
+      try {
+        muteGainRef.current.disconnect();
+      } catch {
+        // ignore
+      }
+      muteGainRef.current = null;
+    }
+    if (audioCtxRef.current) {
+      await audioCtxRef.current.close().catch(() => {});
+      audioCtxRef.current = null;
+    }
+    if (streamRef.current) {
+      for (const track of streamRef.current.getTracks()) track.stop();
+      streamRef.current = null;
+    }
+    detectorRef.current?.reset();
+    detectorRef.current = null;
+  }, []);
+
+  const processPcmFrame = useCallback(
+    (pcm: Float32Array, sampleRate: number) => {
+      if (!enabledRef.current || !detectorRef.current) return;
+      const isAssistantSpeaking = voiceEngine.isCurrentlySpeaking();
+      const events = detectorRef.current.push(pcm, isAssistantSpeaking);
+
+      for (const ev of events) {
+        if (ev.type === 'barge_in') {
+          voiceEngine.stopSpeaking();
+          onBargeInRef.current?.();
+          setHandsFreeStatus('hearing');
+        } else if (ev.type === 'speech_start') {
+          if (!transcribingRef.current) {
+            setHandsFreeStatus('hearing');
+          }
+        } else if (ev.type === 'speech_end') {
+          if (isSendingRef.current || transcribingRef.current) {
+            setHandsFreeStatus(enabledRef.current ? 'listening' : 'off');
+            continue;
+          }
+          transcribingRef.current = true;
+          setHandsFreeStatus('transcribing');
+          void (async () => {
+            try {
+              const curSettings = settingsRef.current;
+              const res = await voiceEngine.transcribePcmChunks(
+                ev.chunks,
+                sampleRate,
+                curSettings,
+              );
+              const transcript = res.text?.trim() || '';
+              if (res.ok && transcript) {
+                if (curSettings.handsFreeRequireWakeWord && !matchesWakeWord(transcript)) {
+                  return;
+                }
+                const wantsVision =
+                  inElectron &&
+                  (shouldAttachScreenForUtterance(transcript) || liveWatchRef.current);
+                if (wantsVision) {
+                  const cap = await runtimeBridge.captureActiveScreen();
+                  if (cap.ok && cap.dataUrl) {
+                    await handleSendRef.current(transcript, cap.dataUrl, {
+                      visionMode: 'live_screen',
+                      forceVoice: true,
+                    });
+                    return;
+                  }
+                }
+                await handleSendRef.current(transcript, undefined, { forceVoice: true });
+              }
+            } finally {
+              transcribingRef.current = false;
+              setHandsFreeStatus(enabledRef.current ? 'listening' : 'off');
+            }
+          })();
+        }
+      }
+    },
+    [inElectron, isSendingRef],
+  );
+
+  const startMonitor = useCallback(async (): Promise<boolean> => {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      showToast('当前环境不支持麦克风连麦，请改用按住说话或文字输入');
+      return false;
+    }
+
+    await stopMonitor();
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+      streamRef.current = stream;
+
+      const AudioContextCtor = window.AudioContext || (window as any).webkitAudioContext;
+      const ctx: AudioContext = new AudioContextCtor({ sampleRate: 16000 });
+      audioCtxRef.current = ctx;
+      if (ctx.state === 'suspended') {
+        await ctx.resume();
+      }
+      const sr = ctx.sampleRate || 16000;
+
+      detectorRef.current = new AdaptiveVoiceDetector(
+        sr,
+        settingsRef.current.handsFreeSensitivity ?? 'normal',
+      );
+      enabledRef.current = true;
+      setHandsFreeEnabled(true);
+      setHandsFreeStatus('listening');
+
+      const source = ctx.createMediaStreamSource(stream);
+      const silentSink = ctx.createGain();
+      silentSink.gain.value = 0;
+      silentSink.connect(ctx.destination);
+      muteGainRef.current = silentSink;
+
+      if (ctx.audioWorklet && typeof AudioWorkletNode !== 'undefined') {
+        const blob = new Blob([VAD_WORKLET_CODE], { type: 'application/javascript' });
+        const moduleUrl = URL.createObjectURL(blob);
+        try {
+          await ctx.audioWorklet.addModule(moduleUrl);
+          if (!enabledRef.current) return false;
+          const worklet = new AudioWorkletNode(ctx, 'hackclaw-vad-capture');
+          workletNodeRef.current = worklet;
+          worklet.port.onmessage = (ev: MessageEvent<Float32Array>) => {
+            if (ev.data && ev.data.length > 0) {
+              processPcmFrame(ev.data, sr);
+            }
+          };
+          source.connect(worklet);
+          worklet.connect(silentSink);
+          return true;
+        } finally {
+          URL.revokeObjectURL(moduleUrl);
+        }
+      }
+
+      const legacy = ctx.createScriptProcessor(2048, 1, 1);
+      legacyNodeRef.current = legacy;
+      legacy.onaudioprocess = (ev) => {
+        const ch = ev.inputBuffer.getChannelData(0);
+        if (ch && ch.length > 0) {
+          processPcmFrame(new Float32Array(ch), sr);
+        }
+      };
+      source.connect(legacy);
+      legacy.connect(silentSink);
+      return true;
+    } catch (err) {
+      await stopMonitor();
+      const reason = err instanceof Error ? err.message : String(err);
+      showToast(`无法开启免按键连麦：${reason}`);
+      return false;
+    }
+  }, [processPcmFrame, showToast, stopMonitor]);
+
+  const handleToggleHandsFreeVoice = useCallback(() => {
+    if (enabledRef.current || handsFreeEnabled) {
+      void stopMonitor();
+      showToast('免按键语音连麦已关闭');
+      return;
+    }
+
+    if (!hasDashscopeKey) {
+      showToast('免按键连麦需要千问百炼 API Key 做语音识别，请先在「设置」中填写');
+      setDrawerOpen(true);
+      setDrawerTab('settings');
+      return;
+    }
+
+    void startMonitor().then((ok) => {
+      if (ok) {
+        showToast('免按键连麦已开启（直接开口说话即可，Alt+Shift+L 随时关闭）');
+      }
+    });
+  }, [handsFreeEnabled, hasDashscopeKey, setDrawerOpen, setDrawerTab, showToast, startMonitor, stopMonitor]);
+
+  useEffect(() => {
+    detectorRef.current?.setSensitivity(settings.handsFreeSensitivity ?? 'normal');
+  }, [settings.handsFreeSensitivity]);
+
+  useEffect(() => {
+    toggleHandsFreeVoiceRef.current = handleToggleHandsFreeVoice;
+  }, [handleToggleHandsFreeVoice]);
+
+  useEffect(() => {
+    if (!hydrated || autoAppliedRef.current) return;
+    if (!settings.handsFreeVoiceEnabled || !hasDashscopeKey) return;
+    autoAppliedRef.current = true;
+    void startMonitor();
+  }, [hydrated, settings.handsFreeVoiceEnabled, hasDashscopeKey, startMonitor]);
+
+  useEffect(() => {
+    return () => {
+      void stopMonitor();
+    };
+  }, [stopMonitor]);
+
+  return {
+    handsFreeEnabled,
+    handsFreeStatus,
+    handleToggleHandsFreeVoice,
+    toggleHandsFreeVoiceRef,
+  };
+}

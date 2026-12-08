@@ -1,3 +1,6 @@
+import type { VisualTriggerSignal } from './visualTrigger';
+import type { VadSensitivity } from './vadDetector';
+
 export type SceneId =
   | 'greeting'
   | 'password_update'
@@ -192,12 +195,18 @@ export interface GameProcessStatus {
   mode: 'electron-windows' | 'web-simulation';
 }
 
+export interface ScreenCaptureOptions {
+  lightOnly?: boolean;
+  prevLuma?: number[] | null;
+}
+
 export interface ScreenCaptureResult {
   ok: boolean;
   dataUrl?: string;
   width?: number;
   height?: number;
   lumaSamples?: number[];
+  visualSignal?: VisualTriggerSignal;
   error?: string;
 }
 
@@ -257,6 +266,11 @@ export interface UserSettings {
   ttsSpeechRate: number;
   ttsPitch: number;
   ttsStylePreset: 'natural' | 'lively' | 'cool' | 'sweet';
+  enableEdgeFastTrigger: boolean;
+  enableCombatQuietMode: boolean;
+  handsFreeVoiceEnabled: boolean;
+  handsFreeRequireWakeWord: boolean;
+  handsFreeSensitivity: VadSensitivity;
 }
 
 export type OutfitId = UserSettings['outfit'];

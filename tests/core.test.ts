@@ -24,6 +24,12 @@ import {
   REFERENCE_MARKET_PRICES,
 } from '../src/data/gameKnowledge';
 import { buildQwenWsRunTaskPayload, shouldUseQwenWsTts } from '../shared/aiClient';
+import { analyzeDeltaForceFrameBgra } from '../shared/visualTrigger';
+import {
+  AdaptiveVoiceDetector,
+  matchesWakeWord,
+  shouldAttachScreenForUtterance,
+} from '../shared/vadDetector';
 
 describe('Multi-source Daily Password Cross-Validation (PRD §8.2)', () => {
   it('marks password verified when >= 2 sources agree and preserves door location hints', () => {
@@ -613,6 +619,134 @@ describe('Qwen TTS Quota & Auth Circuit-Breaker Classifier (shared/ttsError)', (
     }
   });
 });
+
+describe('Step 1: Edge Visual Trigger (PRD §Real-Time Step 1)', () => {
+  const makeBgra = (w: number, h: number, b: number, g: number, r: number): Uint8Array => {
+    const buf = new Uint8Array(w * h * 4);
+    for (let i = 0; i < w * h; i += 1) {
+      const off = i * 4;
+      buf[off] = b;
+      buf[off + 1] = g;
+      buf[off + 2] = r;
+      buf[off + 3] = 255;
+    }
+    return buf;
+  };
+
+  it('rejects orange/brown crate tones without false red_loot_flash triggers', () => {
+    const bgra = makeBgra(160, 90, 30, 85, 190); // |g - b| = 55 > 16
+    const sig = analyzeDeltaForceFrameBgra(bgra, 160, 90, 10);
+    expect(sig.event).toBe('none');
+    expect(sig.isInventoryOpen).toBe(false);
+  });
+
+  it('detects red_loot_flash when dark inventory ROI contains crimson loot pixels', () => {
+    const w = 160;
+    const h = 90;
+    const bgra = makeBgra(w, h, 35, 34, 34); // dark inventory slate UI
+    // Paint a 16x10 crimson loot card inside inventory ROI [58..131, 11..83]
+    for (let y = 30; y < 40; y += 1) {
+      for (let x = 70; x < 86; x += 1) {
+        const off = (y * w + x) * 4;
+        bgra[off] = 32;
+        bgra[off + 1] = 32;
+        bgra[off + 2] = 192;
+      }
+    }
+    const sig = analyzeDeltaForceFrameBgra(bgra, w, h, 5);
+    expect(sig.isInventoryOpen).toBe(true);
+    expect(sig.crimsonLootRatio).toBeGreaterThanOrEqual(0.0095);
+    expect(sig.event).toBe('red_loot_flash');
+    expect(sig.confidence).toBeGreaterThan(0);
+  });
+
+  it('detects low_hp_danger from red vignette border outside inventory', () => {
+    const w = 160;
+    const h = 90;
+    const bgra = makeBgra(w, h, 120, 128, 125); // bright normal scene center
+    for (let y = 0; y < h; y += 1) {
+      for (let x = 0; x < w; x += 1) {
+        if (y < 6 || y >= h - 6 || x < 8 || x >= w - 8) {
+          const off = (y * w + x) * 4;
+          bgra[off] = 20;
+          bgra[off + 1] = 20;
+          bgra[off + 2] = 185;
+        }
+      }
+    }
+    const sig = analyzeDeltaForceFrameBgra(bgra, w, h, 12);
+    expect(sig.isInventoryOpen).toBe(false);
+    expect(sig.edgeDangerRatio).toBeGreaterThanOrEqual(0.065);
+    expect(sig.event).toBe('low_hp_danger');
+  });
+
+  it('detects high_action_combat when non-inventory motionScore >= 34', () => {
+    const bgra = makeBgra(160, 90, 110, 115, 112);
+    const sig = analyzeDeltaForceFrameBgra(bgra, 160, 90, 40);
+    expect(sig.isInventoryOpen).toBe(false);
+    expect(sig.event).toBe('high_action_combat');
+  });
+});
+
+describe('Step 1: Adaptive VAD Voice Wake & Intent Heuristics', () => {
+  const makeTone = (samples: number, amp: number, freq = 333, sampleRate = 16000): Float32Array => {
+    const out = new Float32Array(samples);
+    for (let i = 0; i < samples; i += 1) {
+      out[i] = amp * Math.sin((2 * Math.PI * freq * i) / sampleRate);
+    }
+    return out;
+  };
+
+  it('rejects transient <100ms mechanical keyboard clicks without triggering speech_start', () => {
+    const vad = new AdaptiveVoiceDetector(16000, 'normal');
+    const click = makeTone(480 * 2, 0.25); // 60ms click
+    const silence = makeTone(480 * 30, 0.001);
+    const events = [
+      ...vad.push(click, false),
+      ...vad.push(silence, false),
+    ];
+    expect(events.some((e) => e.type === 'speech_start')).toBe(false);
+    expect(events.some((e) => e.type === 'speech_end')).toBe(false);
+  });
+
+  it('emits speech_start and speech_end for valid voiced utterance with hangover', () => {
+    const vad = new AdaptiveVoiceDetector(16000, 'normal');
+    const preSilence = makeTone(480 * 10, 0.002);
+    const speech = makeTone(480 * 24, 0.08); // 720ms
+    const postSilence = makeTone(480 * 30, 0.002); // 900ms hangover
+    const events = [
+      ...vad.push(preSilence, false),
+      ...vad.push(speech, false),
+      ...vad.push(postSilence, false),
+    ];
+    const starts = events.filter((e) => e.type === 'speech_start');
+    const ends = events.filter((e) => e.type === 'speech_end');
+    expect(starts.length).toBe(1);
+    expect(ends.length).toBe(1);
+    if (ends[0]?.type === 'speech_end') {
+      expect(ends[0].durationMs).toBeGreaterThanOrEqual(420);
+    }
+  });
+
+  it('emits barge_in and speech_start when loud speech interrupts active TTS playback', () => {
+    const vad = new AdaptiveVoiceDetector(16000, 'normal');
+    const bargeVoice = makeTone(480 * 10, 0.14); // 300ms > 240ms barge-in threshold
+    const events = vad.push(bargeVoice, true);
+    expect(events.some((e) => e.type === 'barge_in')).toBe(true);
+    expect(events.some((e) => e.type === 'speech_start')).toBe(true);
+  });
+
+  it('matches wake words and detects screen-context utterances accurately', () => {
+    expect(matchesWakeWord('小麦快看我包里是不是出红了')).toBe(true);
+    expect(matchesWakeWord('骇爪这波怎么打')).toBe(true);
+    expect(matchesWakeWord('前面房子里有脚步声')).toBe(false);
+
+    expect(shouldAttachScreenForUtterance('快看屏幕我好像出大红了')).toBe(true);
+    expect(shouldAttachScreenForUtterance('安全箱里这个金条值多少钱')).toBe(true);
+    expect(shouldAttachScreenForUtterance('辛苦了喝口水休息一下')).toBe(false);
+  });
+});
+
 
 
 

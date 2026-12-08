@@ -33,6 +33,7 @@ import {
   REFERENCE_MARKET_PRICES,
 } from './data/gameKnowledge';
 import { useBattleMemory } from './hooks/useBattleMemory';
+import { useHandsFreeVoice } from './hooks/useHandsFreeVoice';
 import { useLiveScreenWatch } from './hooks/useLiveScreenWatch';
 import { isElectronEnv, runtimeBridge } from './services/bridge';
 import {
@@ -714,6 +715,8 @@ export const App: React.FC = () => {
         void captureScreenReactRef.current('manual');
       } else if (cmd.type === 'toggle_live_watch') {
         toggleLiveWatchRef.current();
+      } else if (cmd.type === 'toggle_hands_free_voice') {
+        toggleHandsFreeVoiceRef.current();
       }
     });
     return () => {
@@ -985,9 +988,40 @@ export const App: React.FC = () => {
     ],
   );
 
+  const [externalFloatingTag, setExternalFloatingTag] = useState<{ id: number; text: string } | null>(null);
+
+  const handleFastReflex = useCallback(
+    (kind: 'red_loot_flash' | 'low_hp_danger') => {
+      if (kind === 'red_loot_flash') {
+        const line = '出大红啦！！快往安全箱塞！';
+        setActiveScene('red_loot');
+        setActiveEmotion('ecstatic');
+        setActiveAction('takeoff');
+        setBubbleText(line);
+        setExternalFloatingTag({ id: Date.now(), text: '🔴 出红预警!' });
+        void speakLine(line, 'ecstatic', SCENE_MATRIX.red_loot?.voiceStyle, true, true);
+      } else {
+        setActiveEmotion('worried');
+        setActiveAction('hold_head');
+        setBubbleText('血线见红了，快找掩体打药拉状态！');
+        setExternalFloatingTag({ id: Date.now(), text: '⚠️ 残血掩体!' });
+      }
+    },
+    [speakLine],
+  );
+
+  const handleBargeIn = useCallback(() => {
+    voiceEngine.stopSpeaking();
+    setActiveEmotion('energetic');
+    setActiveAction('wave');
+    setBubbleText('我在听，请讲～');
+    setExternalFloatingTag({ id: Date.now(), text: '🎙️ 听你说…' });
+  }, []);
+
   const {
     isCapturingScreen,
     liveWatchEnabled,
+    combatQuietActive,
     handleCaptureScreenReact,
     handleToggleLiveWatch,
     captureScreenReactRef,
@@ -1000,8 +1034,28 @@ export const App: React.FC = () => {
     dailyUsage,
     isSendingRef,
     handleSendMessage,
+    onFastReflexEvent: handleFastReflex,
     setActiveAction,
     setBubbleText,
+    setDrawerOpen,
+    setDrawerTab,
+    showToast,
+  });
+
+  const {
+    handsFreeEnabled,
+    handsFreeStatus,
+    handleToggleHandsFreeVoice,
+    toggleHandsFreeVoiceRef,
+  } = useHandsFreeVoice({
+    hydrated,
+    inElectron,
+    settings,
+    envKeyStatus,
+    liveWatchEnabled,
+    isSendingRef,
+    handleSendMessage,
+    onBargeIn: handleBargeIn,
     setDrawerOpen,
     setDrawerTab,
     showToast,
@@ -1258,6 +1312,9 @@ export const App: React.FC = () => {
             isSending={isSending}
             isCapturingScreen={isCapturingScreen}
             liveWatchEnabled={liveWatchEnabled}
+            combatQuietActive={combatQuietActive}
+            handsFreeEnabled={handsFreeEnabled}
+            handsFreeStatus={handsFreeStatus}
             streamingText={streamingText}
             prewarmState={prewarmState}
             dailyMessageCount={dailyUsage.date === getTodayDateStr() ? dailyUsage.count : 0}
@@ -1273,6 +1330,7 @@ export const App: React.FC = () => {
             onBattleReport={handleBattleReport}
             onCaptureScreenReact={() => void handleCaptureScreenReact('manual')}
             onToggleLiveWatch={handleToggleLiveWatch}
+            onToggleHandsFreeVoice={handleToggleHandsFreeVoice}
             onReplayMessageVoice={(msg) =>
               speakLine(msg.text, msg.emotion || 'energetic', undefined, false)
             }
@@ -1389,6 +1447,9 @@ export const App: React.FC = () => {
         savedPosition={petPosition}
         isGameFullscreen={gameStatus.isForegroundFullscreen}
         liveWatchEnabled={liveWatchEnabled}
+        combatQuietActive={combatQuietActive}
+        handsFreeStatus={handsFreeStatus}
+        externalTag={externalFloatingTag}
         isCapturingScreen={isCapturingScreen}
         drawerOpen={drawerOpen}
         onPositionChange={(nextPos) => setPetPosition(nextPos)}
@@ -1425,6 +1486,7 @@ export const App: React.FC = () => {
           if (tab) setDrawerTab(tab);
         }}
         onCaptureScreenReact={() => void handleCaptureScreenReact('manual')}
+        onToggleHandsFreeVoice={handleToggleHandsFreeVoice}
         onToggleMute={() => {
           const nextMuted = !settings.ttsMuted;
           handleUpdateSettings({ ttsMuted: nextMuted });

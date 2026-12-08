@@ -4,6 +4,7 @@ import { isFrameSignificantlyChanged } from '@shared/frameDiff';
 import type { ActionId, UserSettings } from '@shared/types';
 import { runtimeBridge } from '../services/bridge';
 import { getTodayDateStr } from '../services/defaults';
+import { voiceEngine } from '../services/voiceEngine';
 import type { DrawerTab } from '../components/CompanionDrawer';
 
 interface UseLiveScreenWatchParams {
@@ -21,6 +22,7 @@ interface UseLiveScreenWatchParams {
       forceVoice?: boolean;
     },
   ) => Promise<void>;
+  onFastReflexEvent?: (kind: 'red_loot_flash' | 'low_hp_danger') => void;
   setActiveAction: Dispatch<SetStateAction<ActionId>>;
   setBubbleText: Dispatch<SetStateAction<string | null>>;
   setDrawerOpen: Dispatch<SetStateAction<boolean>>;
@@ -36,6 +38,7 @@ export function useLiveScreenWatch({
   dailyUsage,
   isSendingRef,
   handleSendMessage,
+  onFastReflexEvent,
   setActiveAction,
   setBubbleText,
   setDrawerOpen,
@@ -44,13 +47,22 @@ export function useLiveScreenWatch({
 }: UseLiveScreenWatchParams) {
   const [isCapturingScreen, setIsCapturingScreen] = useState(false);
   const [liveWatchEnabled, setLiveWatchEnabled] = useState(false);
+  const [combatQuietActive, setCombatQuietActive] = useState(false);
 
   const isCapturingRef = useRef(false);
   const liveWatchEnabledRef = useRef(false);
   const lastWatchLumaRef = useRef<number[] | null>(null);
+  const lastEdgeLumaRef = useRef<number[] | null>(null);
+  const inCombatUntilRef = useRef(0);
+  const combatQuietRef = useRef(false);
+  const lastRedReflexAtRef = useRef(0);
+  const lastLowHpReflexAtRef = useRef(0);
+
   const captureScreenReactRef = useRef<(mode?: 'manual' | 'auto') => Promise<void>>(async () => {});
   const toggleLiveWatchRef = useRef<() => void>(() => {});
   const autoStartedWatchRef = useRef(false);
+  const onFastReflexRef = useRef(onFastReflexEvent);
+  onFastReflexRef.current = onFastReflexEvent;
 
   const hasAnyLlmKey = Boolean(
     settings.llmApiKey.trim() ||
@@ -61,6 +73,14 @@ export function useLiveScreenWatch({
 
   const handleCaptureScreenReact = useCallback(
     async (mode: 'manual' | 'auto' = 'manual') => {
+      if (
+        mode === 'auto' &&
+        settings.enableCombatQuietMode !== false &&
+        Date.now() < inCombatUntilRef.current
+      ) {
+        return;
+      }
+
       if (isSendingRef.current || isCapturingRef.current) {
         if (mode === 'manual') {
           showToast('小麦还在回复上一条，稍等一下再看画面～');
@@ -140,6 +160,7 @@ export function useLiveScreenWatch({
     [
       isSendingRef,
       hasAnyLlmKey,
+      settings.enableCombatQuietMode,
       settings.dailyMessageLimit,
       dailyUsage,
       handleSendMessage,
@@ -153,7 +174,11 @@ export function useLiveScreenWatch({
     if (liveWatchEnabled) {
       liveWatchEnabledRef.current = false;
       setLiveWatchEnabled(false);
+      setCombatQuietActive(false);
+      combatQuietRef.current = false;
+      inCombatUntilRef.current = 0;
       lastWatchLumaRef.current = null;
+      lastEdgeLumaRef.current = null;
       showToast('实时伴看已关闭');
       return;
     }
@@ -172,10 +197,11 @@ export function useLiveScreenWatch({
 
     const intervalSec = Math.max(6, Math.min(60, settings.liveWatchIntervalSec || 12));
     lastWatchLumaRef.current = null;
+    lastEdgeLumaRef.current = null;
     liveWatchEnabledRef.current = true;
     setLiveWatchEnabled(true);
     showToast(
-      `实时伴看已开启（每 ${intervalSec} 秒检测画面变化并自动点评，暂停画面自动跳过；Alt+Shift+W 随时关闭）`,
+      `实时伴看已开启（含出红秒级快触发 + 交火自动静默；每 ${intervalSec} 秒伴看巡检；Alt+Shift+W 关闭）`,
     );
     void handleCaptureScreenReact('auto');
   }, [
@@ -197,6 +223,7 @@ export function useLiveScreenWatch({
     toggleLiveWatchRef.current = handleToggleLiveWatch;
   }, [handleToggleLiveWatch]);
 
+  // Regular live-watch cloud narration interval
   useEffect(() => {
     liveWatchEnabledRef.current = liveWatchEnabled;
     if (!liveWatchEnabled) return;
@@ -207,12 +234,101 @@ export function useLiveScreenWatch({
     return () => window.clearInterval(timer);
   }, [liveWatchEnabled, settings.liveWatchIntervalSec]);
 
+  // High-frequency 2.5s zero-flicker edge ROI probe for <150ms red-loot reflex & combat quiet protection
+  useEffect(() => {
+    if (!liveWatchEnabled || !inElectron || settings.enableEdgeFastTrigger === false) {
+      if (combatQuietRef.current) {
+        combatQuietRef.current = false;
+        setCombatQuietActive(false);
+      }
+      return;
+    }
+
+    let cancelled = false;
+    let probing = false;
+
+    const probeTimer = window.setInterval(async () => {
+      if (cancelled || probing || !liveWatchEnabledRef.current) return;
+      probing = true;
+      try {
+        const res = await runtimeBridge.captureActiveScreen({
+          lightOnly: true,
+          prevLuma: lastEdgeLumaRef.current,
+        });
+        if (cancelled || !res.ok) return;
+        lastEdgeLumaRef.current = res.lumaSamples ?? null;
+
+        const sig = res.visualSignal;
+        const now = Date.now();
+        if (!sig) return;
+
+        if (sig.event === 'high_action_combat' && settings.enableCombatQuietMode !== false) {
+          inCombatUntilRef.current = now + 8000;
+          if (!combatQuietRef.current) {
+            combatQuietRef.current = true;
+            setCombatQuietActive(true);
+          }
+        } else if (combatQuietRef.current && now >= inCombatUntilRef.current) {
+          combatQuietRef.current = false;
+          setCombatQuietActive(false);
+        }
+
+        if (sig.event === 'red_loot_flash' && now - lastRedReflexAtRef.current >= 35000) {
+          lastRedReflexAtRef.current = now;
+          if (!settings.ttsMuted) {
+            voiceEngine.playRedLootChime(settings.ttsVolume);
+          }
+          onFastReflexRef.current?.('red_loot_flash');
+
+          // Follow up asynchronously with full 720p frame detail
+          if (hasAnyLlmKey && !isSendingRef.current && !isCapturingRef.current) {
+            isCapturingRef.current = true;
+            try {
+              const cap = await runtimeBridge.captureActiveScreen();
+              if (!cancelled && cap.ok && cap.dataUrl) {
+                lastWatchLumaRef.current = cap.lumaSamples ?? null;
+                await handleSendMessage(
+                  '（本地已秒级触发出大红提醒）请看清背包里具体是什么红色品质大红物资和大概价值，顺口补一句25字以内的具体夸夸或提醒撤离，不要重复说“出大红了”。',
+                  cap.dataUrl,
+                  { visionMode: 'live_watch', forceVoice: true },
+                );
+              }
+            } finally {
+              isCapturingRef.current = false;
+            }
+          }
+        } else if (sig.event === 'low_hp_danger' && now - lastLowHpReflexAtRef.current >= 25000) {
+          lastLowHpReflexAtRef.current = now;
+          onFastReflexRef.current?.('low_hp_danger');
+        }
+      } finally {
+        probing = false;
+      }
+    }, 2500);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(probeTimer);
+    };
+  }, [
+    liveWatchEnabled,
+    inElectron,
+    settings.enableEdgeFastTrigger,
+    settings.enableCombatQuietMode,
+    settings.ttsMuted,
+    settings.ttsVolume,
+    hasAnyLlmKey,
+    isSendingRef,
+    handleSendMessage,
+  ]);
+
   useEffect(() => {
     if (!hydrated || !inElectron || autoStartedWatchRef.current) return;
     if (!settings.autoStartLiveWatch) return;
     if (!hasAnyLlmKey) return;
     autoStartedWatchRef.current = true;
     lastWatchLumaRef.current = null;
+    lastEdgeLumaRef.current = null;
     liveWatchEnabledRef.current = true;
     setLiveWatchEnabled(true);
   }, [hydrated, inElectron, settings.autoStartLiveWatch, hasAnyLlmKey]);
@@ -220,6 +336,7 @@ export function useLiveScreenWatch({
   return {
     isCapturingScreen,
     liveWatchEnabled,
+    combatQuietActive,
     handleCaptureScreenReact,
     handleToggleLiveWatch,
     captureScreenReactRef,

@@ -99,6 +99,10 @@ class VoiceEngine {
     this.qwenCircuitReason = null;
   }
 
+  isCurrentlySpeaking(): boolean {
+    return Boolean(this.currentLipSync.isSpeaking || this.currentSource || this.currentAudioEl);
+  }
+
   /**
    * Play a crisp resonant wooden-fish "TOK!" percussion knock via Web Audio API (0ms, 0 API cost).
    */
@@ -128,6 +132,43 @@ class VoiceEngine {
       gain.connect(this.audioCtx.destination);
       osc.start(now);
       osc.stop(now + 0.16);
+    } catch {
+      // ignore audio context restrictions
+    }
+  }
+
+  /**
+   * Play a crisp 2-note crystalline chime (~220ms, 0 API cost) for instant red-loot reflex feedback.
+   */
+  playRedLootChime(volume = 0.65) {
+    try {
+      const AudioContextCtor = window.AudioContext || (window as any).webkitAudioContext;
+      if (!AudioContextCtor) return;
+      if (!this.audioCtx) {
+        this.audioCtx = new AudioContextCtor();
+      }
+      if (this.audioCtx.state === 'suspended') {
+        void this.audioCtx.resume();
+      }
+      const now = this.audioCtx.currentTime;
+      const peak = Math.max(0.04, Math.min(0.45, volume * 0.34));
+      const notes: Array<{ freq: number; start: number; dur: number }> = [
+        { freq: 880, start: now, dur: 0.11 },
+        { freq: 1318.5, start: now + 0.085, dur: 0.14 },
+      ];
+      for (const note of notes) {
+        const osc = this.audioCtx.createOscillator();
+        const gain = this.audioCtx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(note.freq, note.start);
+        gain.gain.setValueAtTime(0.001, note.start);
+        gain.gain.linearRampToValueAtTime(peak, note.start + 0.01);
+        gain.gain.exponentialRampToValueAtTime(0.0008, note.start + note.dur);
+        osc.connect(gain);
+        gain.connect(this.audioCtx.destination);
+        osc.start(note.start);
+        osc.stop(note.start + note.dur + 0.015);
+      }
     } catch {
       // ignore audio context restrictions
     }
@@ -643,7 +684,13 @@ class VoiceEngine {
     }
     await this.releaseRecordingResources();
     try {
-      this.mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      this.mediaStream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
       const AudioContextCtor = window.AudioContext || (window as any).webkitAudioContext;
       this.recAudioCtx = new AudioContextCtor({ sampleRate: 16000 });
       this.recSampleRate = this.recAudioCtx.sampleRate;
@@ -690,6 +737,35 @@ class VoiceEngine {
     }
   }
 
+  async transcribePcmChunks(
+    chunks: Float32Array[],
+    sampleRate: number,
+    settings: UserSettings,
+  ): Promise<{ ok: boolean; text?: string; error?: string }> {
+    if (!chunks || chunks.length === 0) {
+      return { ok: false, error: '未采集到有效语音' };
+    }
+    const wavBase64 = encodeFloat32ChunksToWavBase64(chunks, sampleRate);
+    const res = await runtimeBridge.transcribeQwenAsr({
+      audioBase64: wavBase64,
+      mimeType: 'audio/wav',
+      hotwords: DELTA_FORCE_ASR_HOTWORDS,
+      settings: {
+        dashscopeApiKey: settings.dashscopeApiKey,
+        dashscopeRegion: settings.dashscopeRegion,
+        dashscopeCustomUrl: settings.dashscopeCustomUrl,
+        asrModel: settings.asrModel,
+      },
+    });
+    if (!res.ok && res.error === 'NO_API_KEY') {
+      return {
+        ok: false,
+        error: '请先在「设置 → 千问语音」中填写百炼 API Key（或配置环境变量 DASHSCOPE_API_KEY）以启用 Qwen ASR。',
+      };
+    }
+    return res;
+  }
+
   async stopPttAndTranscribe(settings: UserSettings): Promise<{ ok: boolean; text?: string; error?: string }> {
     try {
       await this.releaseRecordingResources();
@@ -698,34 +774,16 @@ class VoiceEngine {
         return { ok: false, error: '未采集到有效语音，请按住按钮说话 1 秒以上。' };
       }
 
-      const wavBase64 = encodeFloat32ChunksToWavBase64(this.recChunks, this.recSampleRate);
+      const chunks = this.recChunks;
       this.recChunks = [];
-
-      const res = await runtimeBridge.transcribeQwenAsr({
-        audioBase64: wavBase64,
-        mimeType: 'audio/wav',
-        hotwords: DELTA_FORCE_ASR_HOTWORDS,
-        settings: {
-          dashscopeApiKey: settings.dashscopeApiKey,
-          dashscopeRegion: settings.dashscopeRegion,
-          dashscopeCustomUrl: settings.dashscopeCustomUrl,
-          asrModel: settings.asrModel,
-        },
-      });
-      if (!res.ok && res.error === 'NO_API_KEY') {
-        return {
-          ok: false,
-          error: '请先在「设置 → 千问语音」中填写百炼 API Key（或配置环境变量 DASHSCOPE_API_KEY）以启用 Qwen ASR。',
-        };
-      }
-      return res;
+      return await this.transcribePcmChunks(chunks, this.recSampleRate, settings);
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
   }
 }
 
-function encodeFloat32ChunksToWavBase64(chunks: Float32Array[], sampleRate: number): string {
+export function encodeFloat32ChunksToWavBase64(chunks: Float32Array[], sampleRate: number): string {
   const totalLen = chunks.reduce((acc, c) => acc + c.length, 0);
   const merged = new Float32Array(totalLen);
   let offset = 0;

@@ -560,13 +560,53 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             </select>
           </div>
           <label className="toggle-row">
-            <span>启动客户端时自动开启「实时伴看」（需已填 Hy4 Key；默认关闭防后台烧额度）</span>
+            <span>启动客户端时自动开启「实时伴看」（需已填混元或千问 Key；默认关闭防后台烧额度）</span>
             <input
               type="checkbox"
               checked={Boolean(settings.autoStartLiveWatch)}
               onChange={(e) => onUpdateSettings({ autoStartLiveWatch: e.target.checked })}
             />
           </label>
+          <label className="toggle-row">
+            <span>端侧出红 / 残血 150ms 秒级快触发（伴看期间零闪烁、不耗 Token）</span>
+            <input
+              type="checkbox"
+              checked={settings.enableEdgeFastTrigger !== false}
+              onChange={(e) => onUpdateSettings({ enableEdgeFastTrigger: e.target.checked })}
+            />
+          </label>
+          <label className="toggle-row">
+            <span>激烈交火自动防打扰静默（高动态战斗自动暂停伴看吐槽，防止盖过脚步声）</span>
+            <input
+              type="checkbox"
+              checked={settings.enableCombatQuietMode !== false}
+              onChange={(e) => onUpdateSettings({ enableCombatQuietMode: e.target.checked })}
+            />
+          </label>
+          <label className="toggle-row">
+            <span>免按键连麦仅在喊「小麦 / 骇爪」时回应（多人开黑语音防抢话）</span>
+            <input
+              type="checkbox"
+              checked={Boolean(settings.handsFreeRequireWakeWord)}
+              onChange={(e) => onUpdateSettings({ handsFreeRequireWakeWord: e.target.checked })}
+            />
+          </label>
+          <div className="field-row">
+            <label className="field-label">免按键连麦语音唤醒灵敏度（抗机械键盘杂音）</label>
+            <select
+              className="select"
+              value={settings.handsFreeSensitivity ?? 'normal'}
+              onChange={(e) =>
+                onUpdateSettings({
+                  handsFreeSensitivity: e.target.value as UserSettings['handsFreeSensitivity'],
+                })
+              }
+            >
+              <option value="low">低灵敏度（适合青轴机械键盘 / 网吧喧闹环境）</option>
+              <option value="normal">标准自适应（推荐 · 日常开黑滤除敲键盘）</option>
+              <option value="high">高灵敏度（夜深轻声耳语也能唤醒）</option>
+            </select>
+          </div>
         </div>
         <label className="toggle-row" style={{ marginBottom: 8 }}>
           <span>Windows 开机自动启动骇爪小麦桌宠</span>
@@ -578,7 +618,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         </label>
         <div style={{ fontSize: 11.5, lineHeight: 1.75, color: 'var(--text-secondary)' }}>
           • <span className="mono">Alt + Shift + S</span>：一键截取当前屏幕画面，让小麦立刻结合画面细节语音点评
-          <br />• <span className="mono">Alt + Shift + W</span>：开启 / 关闭「实时伴看」（按上方间隔检测画面变化，静止画面自动跳过）
+          <br />• <span className="mono">Alt + Shift + W</span>：开启 / 关闭「实时伴看」（端侧秒级出红快触发 + 交火静默 + 12 秒巡检）
+          <br />• <span className="mono">Alt + Shift + L</span>：开启 / 关闭「免按键语音连麦」（自适应 VAD 自动听话 + 随时开口打断 + 聊画面自动抓帧）
           <br />• <span className="mono">Alt + Shift + P</span>：游戏内不切窗直接语音播报今日密码
           <br />• <span className="mono">Alt + Shift + V</span>：快速切到对话语音输入（配合按住说话） · 面板内支持 <span className="mono">Ctrl + V</span> 直接粘贴截图
           <br />• <span className="mono">Alt + Shift + H</span>：呼出 / 隐藏战术助手抽屉

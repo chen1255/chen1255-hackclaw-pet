@@ -24,12 +24,16 @@ interface ChatPanelProps {
   isSending: boolean;
   isCapturingScreen?: boolean;
   liveWatchEnabled?: boolean;
+  combatQuietActive?: boolean;
+  handsFreeEnabled?: boolean;
+  handsFreeStatus?: 'off' | 'listening' | 'hearing' | 'transcribing';
   streamingText?: string | null;
   dailyMessageCount: number;
   onSendMessage: (text: string, imageDataUrl?: string) => void;
   onBattleReport: (type: 'extract_success' | 'red_loot' | 'kia' | 'heavy_loss') => void;
   onCaptureScreenReact?: () => void;
   onToggleLiveWatch?: () => void;
+  onToggleHandsFreeVoice?: () => void;
   onReplayMessageVoice: (msg: ChatMessage) => void;
   onNotify: (msg: string) => void;
 }
@@ -53,12 +57,16 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
   isSending,
   isCapturingScreen = false,
   liveWatchEnabled = false,
+  combatQuietActive = false,
+  handsFreeEnabled = false,
+  handsFreeStatus = 'off',
   streamingText,
   dailyMessageCount,
   onSendMessage,
   onBattleReport,
   onCaptureScreenReact,
   onToggleLiveWatch,
+  onToggleHandsFreeVoice,
   onReplayMessageVoice,
   onNotify,
 }) => {
@@ -222,7 +230,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
       </div>
 
       {/* Live Screen Reaction & Video Companion Watch Bar */}
-      {(onCaptureScreenReact || onToggleLiveWatch) && (
+      {(onCaptureScreenReact || onToggleLiveWatch || onToggleHandsFreeVoice) && (
         <div
           style={{
             display: 'flex',
@@ -251,14 +259,65 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
               style={{
                 fontSize: 11.5,
                 padding: '6px 9px',
-                borderColor: liveWatchEnabled ? '#34d399' : undefined,
-                background: liveWatchEnabled ? 'rgba(52, 211, 153, 0.2)' : undefined,
-                color: liveWatchEnabled ? '#6ee7b7' : undefined,
+                borderColor: combatQuietActive
+                  ? '#f59e0b'
+                  : liveWatchEnabled
+                    ? '#34d399'
+                    : undefined,
+                background: combatQuietActive
+                  ? 'rgba(245, 158, 11, 0.22)'
+                  : liveWatchEnabled
+                    ? 'rgba(52, 211, 153, 0.2)'
+                    : undefined,
+                color: combatQuietActive
+                  ? '#fcd34d'
+                  : liveWatchEnabled
+                    ? '#6ee7b7'
+                    : undefined,
               }}
-              title="开启后每 12 秒自动看画面变化并实时语音点评，暂停画面自动跳过不费额度（Alt+Shift+W）"
+              title="开启后每 12 秒自动看画面变化并实时语音点评，交火期自动静默护听脚步（Alt+Shift+W）"
             >
               <Radio size={13} />
-              {liveWatchEnabled ? '● 伴看中' : '实时伴看'}
+              {liveWatchEnabled ? (combatQuietActive ? '● 交火静默' : '● 伴看中') : '实时伴看'}
+            </button>
+          )}
+          {onToggleHandsFreeVoice && (
+            <button
+              type="button"
+              className={`btn ${handsFreeEnabled ? 'btn-primary' : 'btn-ghost'}`}
+              onClick={onToggleHandsFreeVoice}
+              style={{
+                fontSize: 11.5,
+                padding: '6px 9px',
+                borderColor:
+                  handsFreeStatus === 'hearing' || handsFreeStatus === 'transcribing'
+                    ? '#fb7185'
+                    : handsFreeEnabled
+                      ? '#38bdf8'
+                      : undefined,
+                background:
+                  handsFreeStatus === 'hearing' || handsFreeStatus === 'transcribing'
+                    ? 'rgba(251, 113, 133, 0.22)'
+                    : handsFreeEnabled
+                      ? 'rgba(56, 189, 248, 0.2)'
+                      : undefined,
+                color:
+                  handsFreeStatus === 'hearing' || handsFreeStatus === 'transcribing'
+                    ? '#fda4af'
+                    : handsFreeEnabled
+                      ? '#7dd3fc'
+                      : undefined,
+              }}
+              title="开启后免按键自动人声检测并打断播报对话，自动过滤机械键盘敲击声（Alt+Shift+L）"
+            >
+              <Mic size={13} />
+              {handsFreeStatus === 'hearing'
+                ? '● 听你说…'
+                : handsFreeStatus === 'transcribing'
+                  ? '● 识别中'
+                  : handsFreeEnabled
+                    ? '● 连麦中'
+                    : '免按键连麦'}
             </button>
           )}
         </div>

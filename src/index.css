@@ -1542,22 +1542,45 @@ body.electron-transparent .companion-drawer {
 }
 
 /* Minimal Pet UI Controls & Right-Click Glass Interaction Menu */
-.pet-live-dot-badge {
+.pet-live-badges-row {
   position: absolute;
-  right: 8px;
-  bottom: 10px;
+  right: 6px;
+  bottom: 8px;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
+  pointer-events: none;
+}
+
+.pet-live-dot-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   padding: 2px 7px;
   border-radius: 999px;
-  background: rgba(12, 18, 26, 0.74);
+  background: rgba(12, 18, 26, 0.78);
   border: 1px solid rgba(52, 211, 153, 0.45);
   color: #6ee7b7;
   font-size: 10px;
   font-weight: 600;
   backdrop-filter: blur(8px);
   pointer-events: none;
+  white-space: nowrap;
+}
+
+.pet-live-dot-badge.quiet {
+  border-color: rgba(251, 191, 36, 0.55);
+  color: #fcd34d;
+}
+
+.pet-live-dot-badge.voice {
+  border-color: rgba(56, 189, 248, 0.52);
+  color: #7dd3fc;
+}
+
+.pet-live-dot-badge.hearing {
+  border-color: rgba(251, 113, 133, 0.65);
+  color: #fda4af;
 }
 
 .live-dot-pulse {
@@ -1567,6 +1590,21 @@ body.electron-transparent .companion-drawer {
   background: #34d399;
   box-shadow: 0 0 8px #34d399;
   animation: hc-pulse-glow 1.2s ease-in-out infinite;
+}
+
+.pet-live-dot-badge.quiet .live-dot-pulse {
+  background: #f59e0b;
+  box-shadow: 0 0 8px #f59e0b;
+}
+
+.pet-live-dot-badge.voice .live-dot-pulse {
+  background: #38bdf8;
+  box-shadow: 0 0 8px #38bdf8;
+}
+
+.pet-live-dot-badge.hearing .live-dot-pulse {
+  background: #fb7185;
+  box-shadow: 0 0 8px #fb7185;
 }
 
 .pet-mini-trigger {

@@ -1,24 +1,28 @@
 import { desktopCapturer, type BrowserWindow } from 'electron';
-import type { ScreenCaptureResult } from '../shared/types';
+import type { ScreenCaptureOptions, ScreenCaptureResult } from '../shared/types';
 import {
   computeFrameDiffScore,
   extractGrayscaleLumaFromBgra,
   isFrameSignificantlyChanged,
 } from '../shared/frameDiff';
+import { analyzeDeltaForceFrameBgra } from '../shared/visualTrigger';
 
 export { computeFrameDiffScore, extractGrayscaleLumaFromBgra, isFrameSignificantlyChanged };
 
 /**
- * User-triggered capture of the active display using Electron's built-in desktopCapturer.
- * Temporarily drops pet window opacity to 0 so the pet overlay never occludes the captured frame
- * and window focus is never stolen from the video player or game.
+ * Capture active display using Electron's built-in desktopCapturer.
+ * - Full mode: temporarily drops pet opacity to 0 so the overlay never occludes the 1280x720 frame.
+ * - Light mode (`lightOnly: true`): runs at 320x180 without flickering pet opacity or encoding JPEG,
+ *   providing instant edge visual ROI detection (<1ms) at near-zero CPU.
  */
 export async function captureScreenFrame(
   mainWindow: BrowserWindow | null,
   targetDisplayId: number | null,
+  options?: ScreenCaptureOptions,
 ): Promise<ScreenCaptureResult> {
+  const lightOnly = Boolean(options?.lightOnly);
   let prevOpacity = 1;
-  const canFadeWindow = Boolean(mainWindow && !mainWindow.isDestroyed());
+  const canFadeWindow = !lightOnly && Boolean(mainWindow && !mainWindow.isDestroyed());
 
   if (canFadeWindow && mainWindow) {
     try {
@@ -33,7 +37,7 @@ export async function captureScreenFrame(
   try {
     const sources = await desktopCapturer.getSources({
       types: ['screen'],
-      thumbnailSize: { width: 1280, height: 720 },
+      thumbnailSize: lightOnly ? { width: 320, height: 180 } : { width: 1280, height: 720 },
     });
 
     if (!sources || sources.length === 0) {
@@ -51,16 +55,33 @@ export async function captureScreenFrame(
     }
 
     const size = thumb.getSize();
-    const jpegBuf = thumb.toJPEG(84);
-    const smallBmp = thumb.resize({ width: 16, height: 9 }).toBitmap();
-    const lumaSamples = extractGrayscaleLumaFromBgra(smallBmp, 16 * 9);
+    const lumaBmp = thumb.resize({ width: 16, height: 9 }).toBitmap();
+    const lumaSamples = extractGrayscaleLumaFromBgra(lumaBmp, 16 * 9);
+    const motionScore = options?.prevLuma
+      ? computeFrameDiffScore(options.prevLuma, lumaSamples)
+      : 0;
 
+    const roiBmp = thumb.resize({ width: 160, height: 90 }).toBitmap();
+    const visualSignal = analyzeDeltaForceFrameBgra(roiBmp, 160, 90, motionScore);
+
+    if (lightOnly) {
+      return {
+        ok: true,
+        width: size.width,
+        height: size.height,
+        lumaSamples,
+        visualSignal,
+      };
+    }
+
+    const jpegBuf = thumb.toJPEG(84);
     return {
       ok: true,
       dataUrl: `data:image/jpeg;base64,${jpegBuf.toString('base64')}`,
       width: size.width,
       height: size.height,
       lumaSamples,
+      visualSignal,
     };
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);

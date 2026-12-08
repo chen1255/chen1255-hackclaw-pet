@@ -59,6 +59,11 @@ export const DEFAULT_SETTINGS: UserSettings = {
   ttsSpeechRate: 1.0,
   ttsPitch: 1.0,
   ttsStylePreset: 'natural',
+  enableEdgeFastTrigger: true,
+  enableCombatQuietMode: true,
+  handsFreeVoiceEnabled: false,
+  handsFreeRequireWakeWord: false,
+  handsFreeSensitivity: 'normal',
 };
 
 export function createEmptyDailyMemory(date = getTodayDateStr()): DailyBattleMemory {

@@ -39,6 +39,9 @@ interface CompanionDrawerProps {
   isSending: boolean;
   isCapturingScreen?: boolean;
   liveWatchEnabled?: boolean;
+  combatQuietActive?: boolean;
+  handsFreeEnabled?: boolean;
+  handsFreeStatus?: 'off' | 'listening' | 'hearing' | 'transcribing';
   streamingText: string | null;
   prewarmState?: { running: boolean; done: number; total: number; summary?: string };
   dailyMessageCount: number;
@@ -56,6 +59,7 @@ interface CompanionDrawerProps {
   onBattleReport: (type: 'extract_success' | 'red_loot' | 'kia' | 'heavy_loss') => void;
   onCaptureScreenReact: () => void;
   onToggleLiveWatch: () => void;
+  onToggleHandsFreeVoice?: () => void;
   onReplayMessageVoice: (msg: ChatMessage) => void;
   onRefreshPasswords: () => void;
   onSaveManualPassword: (mapName: string, password: string) => void;
@@ -168,12 +172,16 @@ export const CompanionDrawer: React.FC<CompanionDrawerProps> = (props) => {
             isSending={props.isSending}
             isCapturingScreen={props.isCapturingScreen}
             liveWatchEnabled={props.liveWatchEnabled}
+            combatQuietActive={props.combatQuietActive}
+            handsFreeEnabled={props.handsFreeEnabled}
+            handsFreeStatus={props.handsFreeStatus}
             streamingText={props.streamingText}
             dailyMessageCount={props.dailyMessageCount}
             onSendMessage={props.onSendMessage}
             onBattleReport={props.onBattleReport}
             onCaptureScreenReact={props.onCaptureScreenReact}
             onToggleLiveWatch={props.onToggleLiveWatch}
+            onToggleHandsFreeVoice={props.onToggleHandsFreeVoice}
             onReplayMessageVoice={props.onReplayMessageVoice}
             onNotify={props.onNotify}
           />

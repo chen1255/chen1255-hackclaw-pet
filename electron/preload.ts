@@ -6,6 +6,7 @@ import type {
   DailyPasswordBundle,
   GameProcessStatus,
   MarketItemPrice,
+  ScreenCaptureOptions,
   ScreenCaptureResult,
   StreamChatEvent,
   TtsRequestPayload,
@@ -21,8 +22,8 @@ const hackclawBridge = {
   setAutoLaunch: (enabled: boolean): Promise<boolean> =>
     ipcRenderer.invoke('pet:set-auto-launch', enabled),
   getGameStatus: (): Promise<GameProcessStatus> => ipcRenderer.invoke('pet:get-game-status'),
-  captureActiveScreen: (): Promise<ScreenCaptureResult> =>
-    ipcRenderer.invoke('pet:capture-screen'),
+  captureActiveScreen: (options?: ScreenCaptureOptions): Promise<ScreenCaptureResult> =>
+    ipcRenderer.invoke('pet:capture-screen', options),
   fetchPasswords: (
     config: DataSourceConfig,
   ): Promise<{ bundle: DailyPasswordBundle; liveProfits: BlackSiteProfit[] }> =>

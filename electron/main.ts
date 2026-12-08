@@ -6,7 +6,12 @@ import { callHy4FlashChat, callHy4FlashChatStream, callQwenAsr, callQwenTts } fr
 import { checkDeltaForceProcess, disposeProcessMonitor } from './processMonitor';
 import { captureScreenFrame } from './screenCapture';
 import { LocalStorageManager } from './storage';
-import type { AsrRequestPayload, ChatRequestPayload, TtsRequestPayload } from '../shared/types';
+import type {
+  AsrRequestPayload,
+  ChatRequestPayload,
+  ScreenCaptureOptions,
+  TtsRequestPayload,
+} from '../shared/types';
 
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
@@ -130,6 +135,9 @@ function registerGlobalShortcuts() {
     globalShortcut.register('Alt+Shift+W', () => {
       mainWindow?.webContents.send('tray:command', { type: 'toggle_live_watch' });
     });
+    globalShortcut.register('Alt+Shift+L', () => {
+      mainWindow?.webContents.send('tray:command', { type: 'toggle_hands_free_voice' });
+    });
   } catch {
     // Ignore shortcut registration failures on restricted OS environments
   }
@@ -169,6 +177,12 @@ function createSystemTray() {
         label: '开启 / 关闭实时画面伴看 (Alt+Shift+W)',
         click: () => {
           mainWindow?.webContents.send('tray:command', { type: 'toggle_live_watch' });
+        },
+      },
+      {
+        label: '开启 / 关闭免按键语音连麦 (Alt+Shift+L)',
+        click: () => {
+          mainWindow?.webContents.send('tray:command', { type: 'toggle_hands_free_voice' });
         },
       },
       {
@@ -257,8 +271,8 @@ function registerIpcHandlers() {
     return checkDeltaForceProcess();
   });
 
-  ipcMain.handle('pet:capture-screen', async () => {
-    return captureScreenFrame(mainWindow, activeDisplayId);
+  ipcMain.handle('pet:capture-screen', async (_event, options?: ScreenCaptureOptions) => {
+    return captureScreenFrame(mainWindow, activeDisplayId, options);
   });
 
   ipcMain.handle('data:get-passwords', async (_event, config) => {
