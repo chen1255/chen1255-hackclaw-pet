@@ -51,6 +51,8 @@ export type ActionId =
 
 export type ToxicLevel = 'gentle' | 'normal' | 'spicy';
 
+export type QwenVoiceProfileId = 'train_30_plan' | 'prod_31_flash';
+
 export type VerificationStatus = 'verified' | 'unverified' | 'manual' | 'unavailable';
 
 export interface MapPasswordEntry {
@@ -240,13 +242,17 @@ export interface UserSettings {
   disableThinking: boolean;
   dailyMessageLimit: number;
 
-  // Qwen TTS & ASR (Alibaba Cloud DashScope)
+  // Qwen TTS & ASR (Alibaba Cloud DashScope / Qianwen Token Plan)
+  qwenVoiceProfile: QwenVoiceProfileId;
   dashscopeApiKey: string;
+  dashscopeTokenPlanApiKey: string;
   dashscopeRegion: 'beijing' | 'singapore' | 'custom';
   dashscopeCustomUrl: string;
   ttsWsUrl: string;
   ttsModel: string;
   ttsVoiceId: string;
+  ttsVoiceId30: string;
+  ttsVoiceId31: string;
   ttsEnableEmotionInstruction: boolean;
   asrModel: string;
   ttsEnabled: boolean;
@@ -387,7 +393,16 @@ export interface ChatRequestPayload {
     tool_calls?: unknown[];
   }>;
   settings: Pick<UserSettings, 'llmBaseUrl' | 'llmApiKey' | 'llmModel' | 'disableThinking'> &
-    Partial<Pick<UserSettings, 'dashscopeApiKey' | 'dashscopeRegion' | 'dashscopeCustomUrl'>>;
+    Partial<
+      Pick<
+        UserSettings,
+        | 'qwenVoiceProfile'
+        | 'dashscopeApiKey'
+        | 'dashscopeTokenPlanApiKey'
+        | 'dashscopeRegion'
+        | 'dashscopeCustomUrl'
+      >
+    >;
   tools?: unknown[];
   enableTools?: boolean;
 }
@@ -406,6 +421,8 @@ export interface TtsRequestPayload {
     | 'ttsVoiceId'
     | 'ttsEnableEmotionInstruction'
   > & {
+    qwenVoiceProfile?: QwenVoiceProfileId;
+    dashscopeTokenPlanApiKey?: string;
     ttsSpeechRate?: number;
     ttsPitch?: number;
     ttsStylePreset?: 'natural' | 'lively' | 'cool' | 'sweet';
@@ -416,5 +433,8 @@ export interface AsrRequestPayload {
   audioBase64: string;
   mimeType?: string;
   hotwords: string[];
-  settings: Pick<UserSettings, 'dashscopeApiKey' | 'dashscopeRegion' | 'dashscopeCustomUrl' | 'asrModel'>;
+  settings: Pick<UserSettings, 'dashscopeApiKey' | 'dashscopeRegion' | 'dashscopeCustomUrl' | 'asrModel'> & {
+    qwenVoiceProfile?: QwenVoiceProfileId;
+    dashscopeTokenPlanApiKey?: string;
+  };
 }

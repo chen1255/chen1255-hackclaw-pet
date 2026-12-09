@@ -1,7 +1,9 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { loadLocalEnvFiles } from '../shared/envLoader';
 import { DELTA_MAPS, crossValidatePasswords } from '../shared/dataAggregator';
 import { SCENE_LIST, SCENE_MATRIX, pickSceneLine } from '../src/data/scenes';
 import {
@@ -38,11 +40,21 @@ import {
   REFERENCE_MARKET_PRICES,
 } from '../src/data/gameKnowledge';
 import {
+  buildQwenAudioHttpTtsBody,
   buildQwenWsRunTaskPayload,
+  callQwenAsr,
+  callQwenAudioWsTtsStream,
+  callQwenTts,
   decorateTextWithQwenAudioTags,
   resolveDashScopeHosts,
   shouldUseQwenWsTts,
 } from '../shared/aiClient';
+import {
+  QWEN_VOICE_PROFILES,
+  buildQwenProfileSwitchPatch,
+  normalizeTtsVoiceForModel,
+  resolveActiveQwenApiKey,
+} from '../shared/qwenProfile';
 import { analyzeDeltaForceFrameBgra } from '../shared/visualTrigger';
 import {
   AdaptiveVoiceDetector,
@@ -652,12 +664,97 @@ describe('Qwen TTS Quota & Auth Circuit-Breaker Classifier (shared/ttsError)', (
     }
   });
 
-  it('defaults to qwen-audio-3.1-tts-flash (24kHz/128kbps) and routes sk-ws keys to qianwenaiapi.com', async () => {
+  it('defaults to 3.0 train_30_plan profile and switches cleanly to 3.1 prod_31_flash with independent keys', async () => {
     const { resolveEffectiveLlmConfig } = await import('../shared/aiClient');
 
-    expect(DEFAULT_SETTINGS.ttsModel).toBe('qwen-audio-3.1-tts-flash');
-    expect(DEFAULT_SETTINGS.ttsVoiceId).toBe('longanhuan_v3.1');
+    expect(DEFAULT_SETTINGS.qwenVoiceProfile).toBe('train_30_plan');
+    expect(DEFAULT_SETTINGS.ttsModel).toBe('qwen-audio-3.0-tts-plus');
+    expect(DEFAULT_SETTINGS.ttsVoiceId).toBe('longanlingxin');
+    expect(DEFAULT_SETTINGS.ttsVoiceId30).toBe('longanlingxin');
+    expect(DEFAULT_SETTINGS.ttsVoiceId31).toBe('longanhuan_v3.1');
+    expect(DEFAULT_SETTINGS.asrModel).toBe('qwen-audio-3.0-asr-flash');
     expect(DEFAULT_SETTINGS.ttsWsUrl).toBe('wss://cn-beijing.maas.qianwenaiapi.com/api-ws/v1/inference');
+
+    expect(QWEN_VOICE_PROFILES.train_30_plan.ttsModel).toBe('qwen-audio-3.0-tts-plus');
+    expect(QWEN_VOICE_PROFILES.prod_31_flash.ttsModel).toBe('qwen-audio-3.1-tts-flash');
+
+    const to31Patch = buildQwenProfileSwitchPatch(
+      {
+        qwenVoiceProfile: 'train_30_plan',
+        ttsVoiceId: 'longanlufeng',
+        ttsVoiceId30: 'longanlingxin',
+        ttsVoiceId31: 'longanhuan_v3.1',
+      },
+      'prod_31_flash',
+    );
+    expect(to31Patch.qwenVoiceProfile).toBe('prod_31_flash');
+    expect(to31Patch.ttsModel).toBe('qwen-audio-3.1-tts-flash');
+    expect(to31Patch.asrModel).toBe('qwen3-asr-flash');
+    expect(to31Patch.ttsVoiceId).toBe('longanhuan_v3.1');
+    expect(to31Patch.ttsVoiceId30).toBe('longanlufeng');
+    expect(to31Patch.ttsVoiceId31).toBe('longanhuan_v3.1');
+
+    const backTo30Patch = buildQwenProfileSwitchPatch(
+      {
+        qwenVoiceProfile: 'prod_31_flash',
+        ttsVoiceId: 'qiaoxiaojiao_v3.1',
+        ttsVoiceId30: to31Patch.ttsVoiceId30 ?? 'longanlufeng',
+        ttsVoiceId31: to31Patch.ttsVoiceId31 ?? 'longanhuan_v3.1',
+      },
+      'train_30_plan',
+    );
+    expect(backTo30Patch.qwenVoiceProfile).toBe('train_30_plan');
+    expect(backTo30Patch.ttsModel).toBe('qwen-audio-3.0-tts-plus');
+    expect(backTo30Patch.asrModel).toBe('qwen-audio-3.0-asr-flash');
+    expect(backTo30Patch.ttsVoiceId).toBe('longanlufeng');
+    expect(backTo30Patch.ttsVoiceId31).toBe('qiaoxiaojiao_v3.1');
+
+    expect(
+      normalizeTtsVoiceForModel('longanlingxi', 'qwen-audio-3.0-tts-plus'),
+    ).toBe('longanlingxin');
+    expect(
+      normalizeTtsVoiceForModel('longanhuan_v3.1', 'qwen-audio-3.0-tts-plus'),
+    ).toBe('longanlingxin');
+    expect(
+      normalizeTtsVoiceForModel('longanlufeng', 'qwen-audio-3.0-tts-plus'),
+    ).toBe('longanlufeng');
+    expect(
+      normalizeTtsVoiceForModel('longanhuan_v3.1', 'qwen-audio-3.0-tts-flash'),
+    ).toBe('longanhuan_v3.6');
+    expect(
+      normalizeTtsVoiceForModel('longanlingxin', 'qwen-audio-3.1-tts-flash'),
+    ).toBe('longanlingxin_v3.1');
+    expect(
+      normalizeTtsVoiceForModel('longanhuan_v3.6', 'qwen-audio-3.1-tts-flash'),
+    ).toBe('longanhuan_v3.1');
+    expect(
+      normalizeTtsVoiceForModel('longanlufeng', 'qwen-audio-3.1-tts-flash'),
+    ).toBe('longanhuan_v3.1');
+    expect(
+      normalizeTtsVoiceForModel('qiaoxiaojiao_v3.1', 'qwen-audio-3.1-tts-plus'),
+    ).toBe('longanhuan_v3.1');
+
+    expect(
+      resolveActiveQwenApiKey({
+        qwenVoiceProfile: 'prod_31_flash',
+        dashscopeApiKey: '',
+        dashscopeTokenPlanApiKey: 'sk-sp-only-train',
+      }),
+    ).toBe('');
+    expect(
+      resolveActiveQwenApiKey({
+        qwenVoiceProfile: 'train_30_plan',
+        dashscopeApiKey: 'sk-ws-only-prod',
+        dashscopeTokenPlanApiKey: '',
+      }),
+    ).toBe('');
+    expect(
+      resolveActiveQwenApiKey({
+        qwenVoiceProfile: 'train_30_plan',
+        dashscopeApiKey: 'sk-ws-only-prod',
+        dashscopeTokenPlanApiKey: 'sk-sp-only-train',
+      }),
+    ).toBe('sk-sp-only-train');
 
     const flashFrame = buildQwenWsRunTaskPayload({
       taskId: 'task-flash',
@@ -694,10 +791,73 @@ describe('Qwen TTS Quota & Auth Circuit-Breaker Classifier (shared/ttsError)', (
     );
     expect(sgWsHosts.defaultWsUrl).toBe('wss://maas.qwencloudapi.com/api-ws/v1/inference');
 
+    const bjTokenPlanHosts = resolveDashScopeHosts('beijing', '', 'sk-sp-test-key');
+    expect(bjTokenPlanHosts.compatibleChatUrl).toBe(
+      'https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1/chat/completions',
+    );
+    expect(bjTokenPlanHosts.qwenAudioHttpTtsUrl).toBe(
+      'https://token-plan.maas.qianwenaiapi.com/api/v1/services/audio/tts/SpeechSynthesizer',
+    );
+    expect(bjTokenPlanHosts.nativeTtsUrl).toBe(
+      'https://token-plan.maas.qianwenaiapi.com/api/v1/services/aigc/multimodal-generation/generation',
+    );
+
+    const sgTokenPlanHosts = resolveDashScopeHosts('singapore', '', 'sk-sp-test-key');
+    expect(sgTokenPlanHosts.compatibleChatUrl).toBe(
+      'https://token-plan.maas.qwencloudapi.com/compatible-mode/v1/chat/completions',
+    );
+    expect(sgTokenPlanHosts.qwenAudioHttpTtsUrl).toBe(
+      'https://token-plan.maas.qwencloudapi.com/api/v1/services/audio/tts/SpeechSynthesizer',
+    );
+
     const legacyHosts = resolveDashScopeHosts('beijing', '', 'sk-legacy');
     expect(legacyHosts.compatibleChatUrl).toBe(
       'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions',
     );
+
+    const tokenPlanLlm = resolveEffectiveLlmConfig({
+      messages: [{ role: 'user', content: '测试TokenPlan文本路由' }],
+      settings: {
+        llmBaseUrl: 'https://tokenhub.tencentmaas.com/v1',
+        llmApiKey: '',
+        llmModel: 'hy4-flash',
+        disableThinking: true,
+        qwenVoiceProfile: 'train_30_plan',
+        dashscopeTokenPlanApiKey: 'sk-sp-test-key',
+        dashscopeApiKey: 'sk-ws-test-key',
+        dashscopeRegion: 'beijing',
+        dashscopeCustomUrl: '',
+      },
+    });
+    expect(tokenPlanLlm?.provider).toBe('dashscope');
+    expect(tokenPlanLlm?.model).toBe('qwen3.8-flash');
+    expect(tokenPlanLlm?.baseUrl).toBe('https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1');
+
+    const tokenPlanVision = resolveEffectiveLlmConfig({
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: '看看结算图' },
+            { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,abc' } },
+          ],
+        },
+      ],
+      settings: {
+        llmBaseUrl: 'https://tokenhub.tencentmaas.com/v1',
+        llmApiKey: '',
+        llmModel: 'hy4-flash',
+        disableThinking: true,
+        qwenVoiceProfile: 'train_30_plan',
+        dashscopeTokenPlanApiKey: 'sk-sp-test-key',
+        dashscopeApiKey: '',
+        dashscopeRegion: 'beijing',
+        dashscopeCustomUrl: '',
+      },
+    });
+    expect(tokenPlanVision?.provider).toBe('dashscope');
+    expect(tokenPlanVision?.model).toBe('qwen3.8-flash');
+    expect(tokenPlanVision?.baseUrl).toBe('https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1');
 
     const wsLlm = resolveEffectiveLlmConfig({
       messages: [{ role: 'user', content: '测试路由' }],
@@ -706,6 +866,7 @@ describe('Qwen TTS Quota & Auth Circuit-Breaker Classifier (shared/ttsError)', (
         llmApiKey: '',
         llmModel: 'hy4-flash',
         disableThinking: true,
+        qwenVoiceProfile: 'prod_31_flash',
         dashscopeApiKey: 'sk-ws-test-key',
         dashscopeRegion: 'beijing',
         dashscopeCustomUrl: '',
@@ -729,6 +890,7 @@ describe('Qwen TTS Quota & Auth Circuit-Breaker Classifier (shared/ttsError)', (
         llmApiKey: '',
         llmModel: 'hy4-flash',
         disableThinking: true,
+        qwenVoiceProfile: 'prod_31_flash',
         dashscopeApiKey: 'sk-ws-test-key',
         dashscopeRegion: 'beijing',
         dashscopeCustomUrl: '',
@@ -736,6 +898,256 @@ describe('Qwen TTS Quota & Auth Circuit-Breaker Classifier (shared/ttsError)', (
     });
     expect(wsVision?.provider).toBe('dashscope');
     expect(wsVision?.model).toBe('qwen3-vl-plus');
+  });
+
+  it('builds Token Plan HTTP TTS payload and handles HTTP TTS 400 retry, SSE PCM streaming, sync URL PCM fallback, and 3.0 ASR', async () => {
+    const httpBody = buildQwenAudioHttpTtsBody({
+      model: 'qwen-audio-3.0-tts-plus',
+      text: '撤离点已开放，准备走。',
+      voice: 'longanlingxin',
+      format: 'pcm',
+      emotion: 'excited',
+      speechRateMultiplier: 1.08,
+      pitchMultiplier: 1.0,
+      enableInstruction: true,
+    });
+    expect(httpBody.model).toBe('qwen-audio-3.0-tts-plus');
+    expect(httpBody.input.voice).toBe('longanlingxin');
+    expect(httpBody.input.format).toBe('pcm');
+    expect(httpBody.input.sample_rate).toBe(24000);
+    expect(httpBody.input.instruction).toBeTruthy();
+
+    const baseSettings = {
+      qwenVoiceProfile: 'train_30_plan' as const,
+      dashscopeTokenPlanApiKey: 'sk-sp-test-key',
+      dashscopeApiKey: '',
+      dashscopeRegion: 'beijing' as const,
+      dashscopeCustomUrl: '',
+      ttsModel: 'qwen-audio-3.0-tts-plus',
+      ttsVoiceId: 'longanlingxin',
+      ttsEnableEmotionInstruction: true,
+      ttsSpeechRate: 1.05,
+      ttsPitch: 1.0,
+      ttsWsUrl: 'wss://cn-beijing.maas.qianwenaiapi.com/api-ws/v1/inference',
+      asrModel: 'qwen-audio-3.0-asr-flash',
+    };
+
+    const ttsCalls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const mockMp3Bytes = new Uint8Array([0x49, 0x44, 0x33, 0x04, 0x00, 0x01]);
+    const fetchMock1 = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/SpeechSynthesizer')) {
+        const parsed = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+        ttsCalls.push({ url, body: parsed });
+        if (ttsCalls.length === 1) {
+          return new Response(JSON.stringify({ code: 'InvalidParameter', message: 'instruction unsupported' }), {
+            status: 400,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        return new Response(
+          JSON.stringify({ output: { audio: { url: 'https://cdn.example.test/audio.mp3' } } }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      if (url === 'https://cdn.example.test/audio.mp3') {
+        return new Response(mockMp3Bytes, {
+          status: 200,
+          headers: { 'content-type': 'audio/mpeg' },
+        });
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    });
+
+    vi.stubGlobal('fetch', fetchMock1);
+    try {
+      const ttsRes = await callQwenTts({
+        text: '收到信号，先拉烟。',
+        emotion: 'excited',
+        settings: baseSettings,
+      });
+      expect(ttsRes.ok).toBe(true);
+      expect(ttsCalls).toHaveLength(2);
+      expect(ttsCalls[0].url).toBe(
+        'https://token-plan.maas.qianwenaiapi.com/api/v1/services/audio/tts/SpeechSynthesizer',
+      );
+      expect((ttsCalls[0].body.input as Record<string, unknown>).instruction).toBeTruthy();
+      expect((ttsCalls[1].body.input as Record<string, unknown>).instruction).toBeUndefined();
+      expect(ttsRes.audioDataUrl).toBe(
+        `data:audio/mpeg;base64,${Buffer.from(mockMp3Bytes).toString('base64')}`,
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+
+    const pcmChunk1 = Buffer.from([1, 2, 3, 4]).toString('base64');
+    const pcmChunk2 = Buffer.from([5, 6, 7, 8]).toString('base64');
+    let sseHeader = '';
+    let sseFormat = '';
+    const fetchMock2 = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      expect(url).toBe(
+        'https://token-plan.maas.qianwenaiapi.com/api/v1/services/audio/tts/SpeechSynthesizer',
+      );
+      const headers = new Headers(init?.headers);
+      sseHeader = headers.get('X-DashScope-SSE') ?? '';
+      const parsed = JSON.parse(String(init?.body ?? '{}')) as { input?: { format?: string } };
+      sseFormat = parsed.input?.format ?? '';
+
+      const sseText = [
+        `data: ${JSON.stringify({ output: { audio: { data: pcmChunk1 } } })}\n\n`,
+        `data: ${JSON.stringify({ output: { audio: { data: pcmChunk2 } } })}\n\n`,
+        `data: ${JSON.stringify({ output: { finish_reason: 'stop' } })}\n\n`,
+      ].join('');
+      const encoder = new TextEncoder();
+      const stream = new ReadableStream({
+        start(controller) {
+          controller.enqueue(encoder.encode(sseText));
+          controller.close();
+        },
+      });
+      return new Response(stream, {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream' },
+      });
+    });
+
+    vi.stubGlobal('fetch', fetchMock2);
+    try {
+      const events: Array<{ type: string; pcmBase64?: string; sampleRate?: number; ok?: boolean }> = [];
+      await callQwenAudioWsTtsStream(
+        {
+          text: '流式测试开始。',
+          emotion: 'caring',
+          settings: baseSettings,
+        },
+        (evt) => events.push(evt),
+      );
+      expect(sseHeader).toBe('enable');
+      expect(sseFormat).toBe('pcm');
+      const chunkEvents = events.filter((e) => e.type === 'chunk');
+      expect(chunkEvents).toEqual([
+        { type: 'chunk', pcmBase64: pcmChunk1, sampleRate: 24000 },
+        { type: 'chunk', pcmBase64: pcmChunk2, sampleRate: 24000 },
+      ]);
+      expect(events[events.length - 1]).toEqual({ type: 'done', ok: true });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+
+    const fallbackRawPcm = new Uint8Array([10, 20, 30, 40, 50, 60]);
+    const fetchMock2b = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/SpeechSynthesizer')) {
+        return new Response(
+          JSON.stringify({ output: { audio: { data: '', url: 'https://cdn.example.test/out.pcm' } } }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      if (url === 'https://cdn.example.test/out.pcm') {
+        return new Response(fallbackRawPcm, {
+          status: 200,
+          headers: { 'content-type': 'audio/pcm' },
+        });
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    });
+
+    vi.stubGlobal('fetch', fetchMock2b);
+    try {
+      const events: Array<{ type: string; pcmBase64?: string; sampleRate?: number; ok?: boolean }> = [];
+      await callQwenAudioWsTtsStream(
+        {
+          text: '同步JSON回退测试。',
+          emotion: 'happy',
+          settings: baseSettings,
+        },
+        (evt) => events.push(evt),
+      );
+      expect(events).toEqual([
+        { type: 'chunk', pcmBase64: Buffer.from(fallbackRawPcm).toString('base64'), sampleRate: 24000 },
+        { type: 'done', ok: true },
+      ]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+
+    let asrUrl = '';
+    let asrModelUsed = '';
+    const fetchMock3 = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      asrUrl = String(input);
+      const parsed = JSON.parse(String(init?.body ?? '{}')) as { model?: string };
+      asrModelUsed = parsed.model ?? '';
+      return new Response(
+        JSON.stringify({ output: { text: '海爪 跑到零号大坝 卡站备' } }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    });
+
+    vi.stubGlobal('fetch', fetchMock3);
+    try {
+      const asrRes = await callQwenAsr({
+        audioBase64: 'UklGRg==',
+        mimeType: 'audio/wav',
+        hotwords: ['骇爪', '跑刀'],
+        settings: baseSettings,
+      });
+      expect(asrUrl).toBe(
+        'https://token-plan.maas.qianwenaiapi.com/api/v1/services/aigc/multimodal-generation/generation',
+      );
+      expect(asrModelUsed).toBe('qwen-audio-3.0-asr-flash');
+      expect(asrRes.ok).toBe(true);
+      expect(asrRes.text).toBe('骇爪 跑刀零号大坝 卡战备');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('loads .env and .env.local with .env.local precedence and preserves pre-existing process.env vars', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hackclaw-env-'));
+    const envVarPre = 'HACKCLAW_TEST_PREEXISTING_ENV';
+    const envVarOverride = 'HACKCLAW_TEST_OVERRIDE_ENV';
+    const envVarQuoted = 'HACKCLAW_TEST_QUOTED_ENV';
+
+    const prevPre = process.env[envVarPre];
+    const prevOverride = process.env[envVarOverride];
+    const prevQuoted = process.env[envVarQuoted];
+
+    process.env[envVarPre] = 'keep-preexisting-value';
+    delete process.env[envVarOverride];
+    delete process.env[envVarQuoted];
+
+    try {
+      fs.writeFileSync(
+        path.join(tmpDir, '.env'),
+        [
+          '# comment line',
+          `${envVarPre}=should-not-overwrite`,
+          `${envVarOverride}=from-dotenv`,
+          `export ${envVarQuoted}="quoted-from-dotenv"`,
+        ].join('\n'),
+        'utf-8',
+      );
+      fs.writeFileSync(
+        path.join(tmpDir, '.env.local'),
+        `${envVarOverride}='from-dotenv-local'`,
+        'utf-8',
+      );
+
+      const loaded = loadLocalEnvFiles([tmpDir]);
+      expect(loaded).toHaveLength(2);
+      expect(process.env[envVarPre]).toBe('keep-preexisting-value');
+      expect(process.env[envVarOverride]).toBe('from-dotenv-local');
+      expect(process.env[envVarQuoted]).toBe('quoted-from-dotenv');
+    } finally {
+      if (prevPre === undefined) delete process.env[envVarPre];
+      else process.env[envVarPre] = prevPre;
+      if (prevOverride === undefined) delete process.env[envVarOverride];
+      else process.env[envVarOverride] = prevOverride;
+      if (prevQuoted === undefined) delete process.env[envVarQuoted];
+      else process.env[envVarQuoted] = prevQuoted;
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });
 

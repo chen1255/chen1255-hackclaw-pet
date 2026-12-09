@@ -17,6 +17,7 @@ import type {
   UserSettings,
 } from '@shared/types';
 import { DELTA_MAPS } from '@shared/dataAggregator';
+import { resolveActiveQwenApiKey } from '@shared/qwenProfile';
 import { buildHackclawSystemPrompt, filterInputSafety, filterOutputSafety } from '../data/persona';
 import { detectExplainIntent, detectSlangInText } from '../data/slang';
 import {
@@ -1137,7 +1138,9 @@ export async function sendHackclawMessage(params: {
         llmApiKey: ctx.settings.llmApiKey,
         llmModel: ctx.settings.llmModel,
         disableThinking: ctx.settings.disableThinking,
+        qwenVoiceProfile: ctx.settings.qwenVoiceProfile,
         dashscopeApiKey: ctx.settings.dashscopeApiKey,
+        dashscopeTokenPlanApiKey: ctx.settings.dashscopeTokenPlanApiKey,
         dashscopeRegion: ctx.settings.dashscopeRegion,
         dashscopeCustomUrl: ctx.settings.dashscopeCustomUrl,
       },
@@ -1186,7 +1189,9 @@ export async function sendHackclawMessage(params: {
           llmApiKey: ctx.settings.llmApiKey,
           llmModel: ctx.settings.llmModel,
           disableThinking: ctx.settings.disableThinking,
+          qwenVoiceProfile: ctx.settings.qwenVoiceProfile,
           dashscopeApiKey: ctx.settings.dashscopeApiKey,
+          dashscopeTokenPlanApiKey: ctx.settings.dashscopeTokenPlanApiKey,
           dashscopeRegion: ctx.settings.dashscopeRegion,
           dashscopeCustomUrl: ctx.settings.dashscopeCustomUrl,
         },
@@ -1224,7 +1229,7 @@ export async function sendHackclawMessage(params: {
     if (
       ctx.settings.llmApiKey.trim() ||
       ctx.hasEnvLlmKey ||
-      ctx.settings.dashscopeApiKey.trim() ||
+      resolveActiveQwenApiKey(ctx.settings) ||
       ctx.hasEnvDashscopeKey
     ) {
       return {
@@ -1278,7 +1283,7 @@ export async function reflectLongTermMemory(
   const hasCloudKey = Boolean(
     params.settings.llmApiKey?.trim() ||
       params.hasEnvLlmKey ||
-      params.settings.dashscopeApiKey?.trim() ||
+      resolveActiveQwenApiKey(params.settings) ||
       params.hasEnvDashscopeKey,
   );
   if (!hasCloudKey) return [];
@@ -1361,7 +1366,9 @@ export async function reflectLongTermMemory(
         llmApiKey: params.settings.llmApiKey,
         llmModel: params.settings.llmModel,
         disableThinking: true,
+        qwenVoiceProfile: params.settings.qwenVoiceProfile,
         dashscopeApiKey: params.settings.dashscopeApiKey,
+        dashscopeTokenPlanApiKey: params.settings.dashscopeTokenPlanApiKey,
         dashscopeRegion: params.settings.dashscopeRegion,
         dashscopeCustomUrl: params.settings.dashscopeCustomUrl,
       },

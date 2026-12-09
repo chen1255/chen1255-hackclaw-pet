@@ -12,7 +12,13 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
-import type { ChatMessage, DailyBattleMemory, UserSettings } from '@shared/types';
+import { resolveActiveQwenApiKey } from '@shared/qwenProfile';
+import type {
+  ChatMessage,
+  DailyBattleMemory,
+  QwenVoiceProfileId,
+  UserSettings,
+} from '@shared/types';
 import { voiceEngine } from '../services/voiceEngine';
 
 interface ChatPanelProps {
@@ -35,6 +41,7 @@ interface ChatPanelProps {
   onToggleLiveWatch?: () => void;
   onToggleHandsFreeVoice?: () => void;
   onReplayMessageVoice: (msg: ChatMessage) => void;
+  onSwitchVoiceProfile?: (profile: QwenVoiceProfileId) => void;
   onNotify: (msg: string) => void;
 }
 
@@ -68,6 +75,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
   onToggleLiveWatch,
   onToggleHandsFreeVoice,
   onReplayMessageVoice,
+  onSwitchVoiceProfile,
   onNotify,
 }) => {
   const [input, setInput] = useState('');
@@ -475,21 +483,49 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
           style={{
             display: 'flex',
             justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: 6,
             fontSize: 10.5,
             color: 'var(--text-muted)',
           }}
         >
-          <span>
-            模型：
-            {settings.llmApiKey
-              ? `${settings.llmModel}（已接入）`
-              : hasEnvLlmKey
-                ? `${settings.llmModel}（实时已就绪）`
-                : settings.dashscopeApiKey || hasEnvDashscopeKey
-                  ? '千问单 Key（qwen-plus / qwen3-vl-plus）'
-                  : '离线演示（设置填任意 Key 启用对话与看图）'}
-          </span>
-          <span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+            <span>
+              模型：
+              {settings.llmApiKey
+                ? `${settings.llmModel}（已接入）`
+                : hasEnvLlmKey
+                  ? `${settings.llmModel}（实时已就绪）`
+                  : resolveActiveQwenApiKey(settings) || hasEnvDashscopeKey
+                    ? (settings.qwenVoiceProfile || 'train_30_plan') === 'train_30_plan'
+                      ? '千问 3.0 套餐（qwen3.8-flash · 3.0-tts-plus）'
+                      : '千问 3.1 实测（qwen-plus · 3.1-tts-flash）'
+                    : '离线演示（设置填任意 Key 启用对话与看图）'}
+            </span>
+            {onSwitchVoiceProfile && (
+              <button
+                type="button"
+                className="profile-quick-chip"
+                title={
+                  (settings.qwenVoiceProfile || 'train_30_plan') === 'train_30_plan'
+                    ? '当前：3.0 套餐训练，点击切到 3.1 极速实测'
+                    : '当前：3.1 极速实测，点击切回 3.0 套餐训练'
+                }
+                onClick={() =>
+                  onSwitchVoiceProfile(
+                    (settings.qwenVoiceProfile || 'train_30_plan') === 'train_30_plan'
+                      ? 'prod_31_flash'
+                      : 'train_30_plan',
+                  )
+                }
+              >
+                {(settings.qwenVoiceProfile || 'train_30_plan') === 'train_30_plan'
+                  ? '切 3.1 实测'
+                  : '切 3.0 训练'}
+              </button>
+            )}
+          </div>
+          <span style={{ whiteSpace: 'nowrap' }}>
             今日对话 {dailyMessageCount}/{settings.dailyMessageLimit}
           </span>
         </div>

@@ -1,5 +1,6 @@
 import React from 'react';
 import { BookOpen, KeyRound, MessageSquare, Settings, X } from 'lucide-react';
+import { QWEN_VOICE_PROFILES, buildQwenProfileSwitchPatch } from '@shared/qwenProfile';
 import type {
   BattleHistoryDay,
   BlackSiteProfit,
@@ -11,6 +12,7 @@ import type {
   GunBuildCode,
   LongTermMemoryNote,
   MarketItemPrice,
+  QwenVoiceProfileId,
   SlangEntry,
   StreamerQuoteEntry,
   StructuredMatchRecord,
@@ -89,6 +91,13 @@ interface CompanionDrawerProps {
 
 export const CompanionDrawer: React.FC<CompanionDrawerProps> = (props) => {
   const { activeTab, onChangeTab, onClose } = props;
+
+  const handleQuickSwitchProfile = (profile: QwenVoiceProfileId) => {
+    const patch = buildQwenProfileSwitchPatch(props.settings, profile);
+    props.onUpdateSettings(patch);
+    const cfg = QWEN_VOICE_PROFILES[profile];
+    props.onNotify(`已切至「${cfg.label}」（${cfg.ttsModel} · ${patch.ttsVoiceId}）`);
+  };
 
   return (
     <aside
@@ -185,6 +194,7 @@ export const CompanionDrawer: React.FC<CompanionDrawerProps> = (props) => {
             onToggleLiveWatch={props.onToggleLiveWatch}
             onToggleHandsFreeVoice={props.onToggleHandsFreeVoice}
             onReplayMessageVoice={props.onReplayMessageVoice}
+            onSwitchVoiceProfile={handleQuickSwitchProfile}
             onNotify={props.onNotify}
           />
         )}

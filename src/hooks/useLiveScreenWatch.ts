@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import { isFrameSignificantlyChanged } from '@shared/frameDiff';
+import { resolveActiveQwenApiKey } from '@shared/qwenProfile';
 import type { ActionId, UserSettings } from '@shared/types';
 import { runtimeBridge } from '../services/bridge';
 import { getTodayDateStr } from '../services/defaults';
@@ -72,7 +73,7 @@ export function useLiveScreenWatch({
   const hasAnyLlmKey = Boolean(
     settings.llmApiKey.trim() ||
       envKeyStatus.hasEnvLlmKey ||
-      settings.dashscopeApiKey.trim() ||
+      resolveActiveQwenApiKey(settings) ||
       envKeyStatus.hasEnvDashscopeKey,
   );
 

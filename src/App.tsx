@@ -21,6 +21,13 @@ import type {
   UserSettings,
 } from '@shared/types';
 import { DELTA_MAPS } from '@shared/dataAggregator';
+import {
+  QWEN_VOICE_PROFILES,
+  buildQwenProfileSwitchPatch,
+  isTokenPlanApiKey,
+  normalizeTtsVoiceForModel,
+  resolveActiveQwenApiKey,
+} from '@shared/qwenProfile';
 import { SCENE_MATRIX, pickSceneLine } from './data/scenes';
 import { DEFAULT_SLANG_DICTIONARY } from './data/slang';
 import { DEFAULT_STREAMER_QUOTES, renderQuoteDelivery } from './data/streamerQuotes';
@@ -211,24 +218,56 @@ export const App: React.FC = () => {
       if (!mounted) return;
       setEnvKeyStatus(envStatus);
       const mergedSettings: UserSettings = { ...DEFAULT_SETTINGS, ...savedSettings };
-      if (
-        !savedSettings.dashscopeApiKey &&
-        savedSettings.ttsModel === 'qwen3-tts-flash' &&
-        savedSettings.ttsVoiceId === 'Cherry'
-      ) {
-        mergedSettings.ttsModel = DEFAULT_SETTINGS.ttsModel;
-        mergedSettings.ttsVoiceId = DEFAULT_SETTINGS.ttsVoiceId;
-        mergedSettings.ttsWsUrl = DEFAULT_SETTINGS.ttsWsUrl;
-        mergedSettings.ttsEnableEmotionInstruction = DEFAULT_SETTINGS.ttsEnableEmotionInstruction;
+      if (!savedSettings.qwenVoiceProfile) {
+        if (
+          savedSettings.dashscopeApiKey &&
+          isTokenPlanApiKey(savedSettings.dashscopeApiKey) &&
+          !savedSettings.dashscopeTokenPlanApiKey
+        ) {
+          mergedSettings.dashscopeTokenPlanApiKey = savedSettings.dashscopeApiKey.trim();
+          mergedSettings.dashscopeApiKey = '';
+          mergedSettings.qwenVoiceProfile = 'train_30_plan';
+          mergedSettings.ttsModel = QWEN_VOICE_PROFILES.train_30_plan.ttsModel;
+          mergedSettings.ttsVoiceId = normalizeTtsVoiceForModel(
+            savedSettings.ttsVoiceId || QWEN_VOICE_PROFILES.train_30_plan.defaultVoiceId,
+            mergedSettings.ttsModel,
+          );
+          mergedSettings.ttsVoiceId30 = mergedSettings.ttsVoiceId;
+          mergedSettings.asrModel = QWEN_VOICE_PROFILES.train_30_plan.asrModel;
+        } else if (
+          savedSettings.dashscopeApiKey?.trim() &&
+          savedSettings.ttsModel?.startsWith('qwen-audio-3.1-')
+        ) {
+          mergedSettings.qwenVoiceProfile = 'prod_31_flash';
+          mergedSettings.ttsModel = savedSettings.ttsModel;
+          mergedSettings.ttsVoiceId31 = normalizeTtsVoiceForModel(
+            savedSettings.ttsVoiceId || QWEN_VOICE_PROFILES.prod_31_flash.defaultVoiceId,
+            mergedSettings.ttsModel,
+          );
+          mergedSettings.ttsVoiceId = mergedSettings.ttsVoiceId31;
+          mergedSettings.asrModel =
+            savedSettings.asrModel || QWEN_VOICE_PROFILES.prod_31_flash.asrModel;
+        } else {
+          mergedSettings.qwenVoiceProfile = 'train_30_plan';
+          mergedSettings.ttsModel = DEFAULT_SETTINGS.ttsModel;
+          mergedSettings.ttsVoiceId = normalizeTtsVoiceForModel(
+            savedSettings.ttsVoiceId || DEFAULT_SETTINGS.ttsVoiceId,
+            mergedSettings.ttsModel,
+          );
+          mergedSettings.ttsVoiceId30 = mergedSettings.ttsVoiceId;
+          mergedSettings.asrModel = DEFAULT_SETTINGS.asrModel;
+        }
+      } else {
+        mergedSettings.ttsVoiceId = normalizeTtsVoiceForModel(
+          mergedSettings.ttsVoiceId,
+          mergedSettings.ttsModel,
+        );
+        mergedSettings.ttsVoiceId30 = normalizeTtsVoiceForModel(
+          mergedSettings.ttsVoiceId30 || QWEN_VOICE_PROFILES.train_30_plan.defaultVoiceId,
+          QWEN_VOICE_PROFILES.train_30_plan.ttsModel,
+        );
       }
       try {
-        if (
-          !localStorage.getItem('hackclaw_tts_31_flash_v1') &&
-          mergedSettings.ttsModel === 'qwen-audio-3.1-tts-plus'
-        ) {
-          mergedSettings.ttsModel = 'qwen-audio-3.1-tts-flash';
-          localStorage.setItem('hackclaw_tts_31_flash_v1', '1');
-        }
         if (!localStorage.getItem('hackclaw_photo_2d_v1') && savedSettings.avatarMode === 'chibi_svg') {
           mergedSettings.avatarMode = 'photo_scene';
           localStorage.setItem('hackclaw_photo_2d_v1', '1');
@@ -849,7 +888,7 @@ export const App: React.FC = () => {
       const hasCloudKey = Boolean(
         settings.llmApiKey.trim() ||
           envKeyStatus.hasEnvLlmKey ||
-          settings.dashscopeApiKey.trim() ||
+          resolveActiveQwenApiKey(settings) ||
           envKeyStatus.hasEnvDashscopeKey,
       );
       if (hasCloudKey && currentCount >= settings.dailyMessageLimit) {
@@ -1336,12 +1375,15 @@ export const App: React.FC = () => {
           voiceEngine.stopSpeaking();
         }
         if (
+          patch.qwenVoiceProfile !== undefined ||
           patch.dashscopeApiKey !== undefined ||
+          patch.dashscopeTokenPlanApiKey !== undefined ||
           patch.dashscopeRegion !== undefined ||
           patch.dashscopeCustomUrl !== undefined ||
           patch.ttsWsUrl !== undefined ||
           patch.ttsModel !== undefined ||
-          patch.ttsVoiceId !== undefined
+          patch.ttsVoiceId !== undefined ||
+          patch.asrModel !== undefined
         ) {
           voiceEngine.resetQwenCircuit();
         }
@@ -1608,6 +1650,8 @@ export const App: React.FC = () => {
             onUpdateSettings={handleUpdateSettings}
             onTestVoice={async (override) => {
               const effectiveSettings = override ? { ...settings, ...override } : settings;
+              const profileCfg =
+                QWEN_VOICE_PROFILES[effectiveSettings.qwenVoiceProfile || 'train_30_plan'];
               voiceEngine.resetQwenCircuit();
               const sample = `嘿嘿，通讯频道连接成功啦！${effectiveSettings.userTitle}，我是你的战术搭子骇爪小麦，今天也要把把出大红哦～`;
               setBubbleText(sample);
@@ -1619,17 +1663,23 @@ export const App: React.FC = () => {
                 settings: effectiveSettings,
               });
               if (res.error) {
-                showToast(`试听提示：${res.error}`);
+                showToast(`试听提示（${profileCfg.shortLabel}）：${res.error}`);
               } else if (res.mode === 'qwen_live' || res.mode === 'qwen_cached') {
                 showToast(
-                  `千问真音色 (${effectiveSettings.ttsModel} · ${effectiveSettings.ttsVoiceId}) 试听播放中`,
+                  `[${profileCfg.shortLabel}] 千问真音色 (${effectiveSettings.ttsModel} · ${effectiveSettings.ttsVoiceId}) 试听播放中`,
                 );
               } else if (res.mode === 'browser_tts') {
                 showToast('已使用本地免费语音（Windows/浏览器女声）播报');
               } else if (res.mode === 'muted') {
                 showToast('当前处于静音状态，请先取消静音');
               } else {
-                showToast('未填写千问 API Key，已触发口型演示（填 Key 或开启本地语音可出声）');
+                const keyBoxLabel =
+                  profileCfg.id === 'train_30_plan'
+                    ? '「3.0 套餐 API Key (sk-sp-...)」'
+                    : '「3.1 按量 API Key (sk-ws-...)」';
+                showToast(
+                  `未填写${keyBoxLabel}，已触发口型演示（填 Key 或开启本地语音可出声）`,
+                );
               }
             }}
             onPrewarmVoices={async () => {

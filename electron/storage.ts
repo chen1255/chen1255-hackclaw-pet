@@ -3,7 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { safeStorage } from 'electron';
 
-const SECRET_SETTINGS_FIELDS = ['llmApiKey', 'dashscopeApiKey'] as const;
+const SECRET_SETTINGS_FIELDS = ['llmApiKey', 'dashscopeApiKey', 'dashscopeTokenPlanApiKey'] as const;
 const ENC_PREFIX = 'enc_dpapi_v1:';
 
 function encryptSecret(val: string): string {

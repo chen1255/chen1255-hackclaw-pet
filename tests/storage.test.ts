@@ -35,6 +35,7 @@ describe('LocalStorageManager Atomic Persistence & Audio Cache Eviction', () => 
       userTitle: '指挥官',
       llmApiKey: 'sk-test-secret-123',
       dashscopeApiKey: 'ds-secret-456',
+      dashscopeTokenPlanApiKey: 'sk-sp-test-secret-789',
     });
     expect(ok).toBe(true);
 
@@ -45,15 +46,22 @@ describe('LocalStorageManager Atomic Persistence & Audio Cache Eviction', () => 
     const rawOnDisk = fs.readFileSync(path.join(dataDir, 'settings.json'), 'utf-8');
     expect(rawOnDisk).not.toContain('sk-test-secret-123');
     expect(rawOnDisk).not.toContain('ds-secret-456');
+    expect(rawOnDisk).not.toContain('sk-sp-test-secret-789');
     expect(rawOnDisk).toContain('enc_dpapi_v1:');
 
-    const loaded = mgr.readJson<{ userTitle: string; llmApiKey: string; dashscopeApiKey: string }>(
+    const loaded = mgr.readJson<{
+      userTitle: string;
+      llmApiKey: string;
+      dashscopeApiKey: string;
+      dashscopeTokenPlanApiKey: string;
+    }>(
       'settings',
-      { userTitle: '', llmApiKey: '', dashscopeApiKey: '' },
+      { userTitle: '', llmApiKey: '', dashscopeApiKey: '', dashscopeTokenPlanApiKey: '' },
     );
     expect(loaded.userTitle).toBe('指挥官');
     expect(loaded.llmApiKey).toBe('sk-test-secret-123');
     expect(loaded.dashscopeApiKey).toBe('ds-secret-456');
+    expect(loaded.dashscopeTokenPlanApiKey).toBe('sk-sp-test-secret-789');
   });
 
   it('evicts oldest audio cache entries when file count or byte budget is exceeded', () => {

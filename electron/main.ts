@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, screen, Tray } from 'electron';
 import { aggregateDailyPasswords, fetchCoolxiMarketPrices } from '../shared/dataAggregator';
+import { loadLocalEnvFiles } from '../shared/envLoader';
 import {
   callHy4FlashChat,
   callHy4FlashChatStream,
@@ -18,6 +19,8 @@ import type {
   ScreenCaptureOptions,
   TtsRequestPayload,
 } from '../shared/types';
+
+loadLocalEnvFiles([process.cwd(), path.resolve(__dirname, '../..')]);
 
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
@@ -291,7 +294,9 @@ function registerIpcHandlers() {
 
   ipcMain.handle('ai:env-status', () => ({
     hasEnvLlmKey: Boolean(process.env.TOKENHUB_API_KEY?.trim() || process.env.HY4_API_KEY?.trim()),
-    hasEnvDashscopeKey: Boolean(process.env.DASHSCOPE_API_KEY?.trim()),
+    hasEnvDashscopeKey: Boolean(
+      process.env.DASHSCOPE_API_KEY?.trim() || process.env.TOKEN_PLAN_API_KEY?.trim(),
+    ),
   }));
 
   ipcMain.handle('ai:chat', async (_event, payload: ChatRequestPayload) => {

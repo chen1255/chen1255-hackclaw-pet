@@ -7,16 +7,14 @@ import {
   Trash2,
   Volume2,
 } from 'lucide-react';
-import type { ToxicLevel, UserSettings } from '@shared/types';
-
-const CUTE_QWEN_VOICE_PRESETS: Array<{ id: string; name: string; tag: string }> = [
-  { id: 'longanlingxi_v3.1', name: '龙安灵希', tag: '可爱甜美 · 陪伴推荐' },
-  { id: 'qiaoxiaojiao_v3.1', name: '乔小娇', tag: '俏丽可爱 · 撒娇灵动' },
-  { id: 'anyuqing_v3.1', name: '安语晴', tag: '元气甜妹 · 少女感' },
-  { id: 'xuxiaoqiao_v3.1', name: '徐小俏', tag: '自然俏皮 · 开黑搭子' },
-  { id: 'longhua_v3.1', name: '龙华', tag: '元气甜美 · 陪伴感' },
-  { id: 'longanhuan_v3.1', name: '龙安欢', tag: '默认多语种 · 开朗' },
-];
+import {
+  QWEN_VOICE_PROFILES,
+  buildQwenProfileSwitchPatch,
+  isQianwenPaygApiKey,
+  isTokenPlanApiKey,
+  normalizeTtsVoiceForModel,
+} from '@shared/qwenProfile';
+import type { QwenVoiceProfileId, ToxicLevel, UserSettings } from '@shared/types';
 
 interface SettingsPanelProps {
   settings: UserSettings;
@@ -39,6 +37,15 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   onClearAudioCache,
   onClearAllLocalData,
 }) => {
+  const activeProfile: QwenVoiceProfileId = settings.qwenVoiceProfile || 'train_30_plan';
+  const activeProfileCfg = QWEN_VOICE_PROFILES[activeProfile];
+  const has30PlanKey = Boolean(settings.dashscopeTokenPlanApiKey?.trim());
+  const has31PaygKey = Boolean(settings.dashscopeApiKey?.trim());
+
+  const handleSelectProfile = (target: QwenVoiceProfileId) => {
+    onUpdateSettings(buildQwenProfileSwitchPatch(settings, target));
+  };
+
   return (
     <div className="panel-scroll">
       {/* Persona & Interaction */}
@@ -263,11 +270,13 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               lineHeight: 1.5,
             }}
           >
-            支持单 Key 通吃：不填混元 Key 时，只要下方填了阿里百炼 / 千问 AI 平台 Key（支持{' '}
-            <span className="mono">sk-ws-...</span> 自动直连{' '}
-            <span className="mono">cn-beijing.maas.qianwenaiapi.com</span>），也会自动用{' '}
-            <span className="mono">qwen-plus</span> / <span className="mono">qwen3-vl-plus</span>{' '}
-            完成对话 + 看画面 + 语音。
+            支持单 Key 通吃：不填混元 Key 时，只要下方切到对应模式并填入 Key 即可全能驱动对话 + 看画面 + 语音：
+            <br />• <strong>3.0 套餐训练</strong>（<span className="mono">sk-sp-...</span>）：自动走{' '}
+            <span className="mono">token-plan.maas.qianwenaiapi.com</span>，调用{' '}
+            <span className="mono">qwen3.8-flash</span> 扣套餐 Credits。
+            <br />• <strong>3.1 极速实测</strong>（<span className="mono">sk-ws-...</span>）：自动走{' '}
+            <span className="mono">cn-beijing.maas.qianwenaiapi.com</span>，调用{' '}
+            <span className="mono">qwen-plus</span> / <span className="mono">qwen3-vl-plus</span>。
           </div>
         </div>
       </div>
@@ -277,7 +286,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         <div className="section-header">
           <div className="section-title">
             <Volume2 size={14} color="var(--accent-teal)" />
-            <span>千问语音（专属音色 TTS + 热词 ASR）</span>
+            <span>千问语音（3.0 套餐训练 / 3.1 极速实测 · 双套一键切换）</span>
             {envKeyStatus?.hasEnvDashscopeKey && (
               <span className="status-badge verified">环境变量已就绪</span>
             )}
@@ -294,14 +303,92 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
 
         <div className="field-grid">
           <div className="field-row">
-            <label className="field-label">百炼 / 千问 API Key（仅存本机，留空也可读环境变量 DASHSCOPE_API_KEY）</label>
+            <label className="field-label">当前启用模式（训练用 3.0 套餐不花钱外账，最终实测一键切 3.1）</label>
+            <div className="voice-profile-grid">
+              <button
+                type="button"
+                className={`voice-profile-card ${activeProfile === 'train_30_plan' ? 'active' : ''}`}
+                onClick={() => handleSelectProfile('train_30_plan')}
+              >
+                <div className="voice-profile-card-head">
+                  <span className="voice-profile-title">
+                    🧪 日常训练 · 3.0 套餐 {activeProfile === 'train_30_plan' ? '✓' : ''}
+                  </span>
+                  <span className="voice-profile-badge">
+                    {has30PlanKey ? '已配 Key' : '待填 sk-sp-...'}
+                  </span>
+                </div>
+                <span className="voice-profile-meta">
+                  qwen-audio-3.0-tts-plus · 3.0 ASR · qwen3.8-flash（扣套餐 Credits）
+                </span>
+              </button>
+
+              <button
+                type="button"
+                className={`voice-profile-card ${activeProfile === 'prod_31_flash' ? 'active' : ''}`}
+                onClick={() => handleSelectProfile('prod_31_flash')}
+              >
+                <div className="voice-profile-card-head">
+                  <span className="voice-profile-title">
+                    🚀 最终实测 · 3.1 极速 {activeProfile === 'prod_31_flash' ? '✓' : ''}
+                  </span>
+                  <span className="voice-profile-badge">
+                    {has31PaygKey ? '已配 Key' : '待填 sk-ws-...'}
+                  </span>
+                </div>
+                <span className="voice-profile-meta">
+                  qwen-audio-3.1-tts-flash · WS 百毫秒流式 · 68+ 音色
+                </span>
+              </button>
+            </div>
+          </div>
+
+          <div className="field-row">
+            <label className="field-label">
+              <span>
+                3.0 套餐 API Key（<span className="mono">sk-sp-...</span> · 日常训练用，扣 Token Plan Credits）
+              </span>
+              {activeProfile === 'train_30_plan' && (
+                <span className="status-badge verified">当前使用中</span>
+              )}
+            </label>
+            <input
+              type="password"
+              className="input mono"
+              value={settings.dashscopeTokenPlanApiKey ?? ''}
+              onChange={(e) => onUpdateSettings({ dashscopeTokenPlanApiKey: e.target.value })}
+              placeholder="sk-sp-...（仅存本机 DPAPI 加密，也可写进 .env.local 的 TOKEN_PLAN_API_KEY）"
+            />
+            {isQianwenPaygApiKey(settings.dashscopeTokenPlanApiKey) && (
+              <div className="voice-key-warn">
+                检测到你输入的是按量 Key（<span className="mono">sk-ws-</span>），它应填在下方的「3.1 按量 API Key」框中；套餐框需填{' '}
+                <span className="mono">sk-sp-...</span>。
+              </div>
+            )}
+          </div>
+
+          <div className="field-row">
+            <label className="field-label">
+              <span>
+                3.1 按量 API Key（<span className="mono">sk-ws-... / sk-...</span> · 最终实测用）
+              </span>
+              {activeProfile === 'prod_31_flash' && (
+                <span className="status-badge verified">当前使用中</span>
+              )}
+            </label>
             <input
               type="password"
               className="input mono"
               value={settings.dashscopeApiKey}
               onChange={(e) => onUpdateSettings({ dashscopeApiKey: e.target.value })}
-              placeholder="sk-... 或 sk-ws-..."
+              placeholder="sk-ws-... 或 sk-...（也可写进 .env.local 的 DASHSCOPE_API_KEY）"
             />
+            {isTokenPlanApiKey(settings.dashscopeApiKey) && (
+              <div className="voice-key-warn">
+                检测到你输入的是 Token Plan 套餐 Key（<span className="mono">sk-sp-</span>），建议填到上方「3.0 套餐 API Key」框并切换到「3.0 套餐」模式；按量实测框应填{' '}
+                <span className="mono">sk-ws-...</span>。
+              </div>
+            )}
           </div>
 
           <div className="field-inline">
@@ -322,15 +409,28 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               </select>
             </div>
             <div className="field-row">
-              <label className="field-label">TTS 模型（自动匹配 WS / HTTP）</label>
+              <label className="field-label">TTS 模型（自动匹配套餐 HTTP SSE / 按量 WS）</label>
               <select
                 className="select"
                 value={settings.ttsModel}
-                onChange={(e) => onUpdateSettings({ ttsModel: e.target.value })}
+                onChange={(e) => {
+                  const nextModel = e.target.value;
+                  const normalizedVoice = normalizeTtsVoiceForModel(settings.ttsVoiceId, nextModel);
+                  const patch: Partial<UserSettings> = {
+                    ttsModel: nextModel,
+                    ttsVoiceId: normalizedVoice,
+                  };
+                  if (nextModel.startsWith('qwen-audio-3.0-')) {
+                    patch.ttsVoiceId30 = normalizedVoice;
+                  } else if (nextModel.startsWith('qwen-audio-3.1-')) {
+                    patch.ttsVoiceId31 = normalizedVoice;
+                  }
+                  onUpdateSettings(patch);
+                }}
               >
-                <option value="qwen-audio-3.1-tts-flash">qwen-audio-3.1-tts-flash（WS 极速推荐）</option>
+                <option value="qwen-audio-3.0-tts-plus">qwen-audio-3.0-tts-plus（3.0 套餐训练推荐）</option>
+                <option value="qwen-audio-3.1-tts-flash">qwen-audio-3.1-tts-flash（3.1 极速实测推荐）</option>
                 <option value="qwen-audio-3.1-tts-plus">qwen-audio-3.1-tts-plus（WS 高质）</option>
-                <option value="qwen-audio-3.0-tts-plus">qwen-audio-3.0-tts-plus（WS）</option>
                 <option value="cosyvoice-v3-plus">cosyvoice-v3-plus（WS 复刻兼容）</option>
                 <option value="qwen3-tts-flash">qwen3-tts-flash（HTTP）</option>
                 <option value="qwen3-tts-vc-flash">qwen3-tts-vc-flash（HTTP 复刻）</option>
@@ -341,7 +441,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
           </div>
 
           <div className="field-row">
-            <label className="field-label">WebSocket 推理地址（Qwen-Audio / CosyVoice `tts_v2` 协议）</label>
+            <label className="field-label">WebSocket 推理地址（3.1 按量模式使用；3.0 套餐自动走 Token Plan HTTPS SSE）</label>
             <input
               className="input mono"
               value={settings.ttsWsUrl}
@@ -363,9 +463,13 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
           )}
 
           <div className="field-row">
-            <label className="field-label">精选可爱女声音色快捷切换（千问 3.1 官方支持 · 点击即切并试听）</label>
+            <label className="field-label">
+              {activeProfile === 'train_30_plan'
+                ? '3.0 套餐（qwen-audio-3.0-tts-plus）官方系统音色（点击即切并试听）'
+                : '精选 3.1 极速可用女声音色（点击即切并试听）'}
+            </label>
             <div className="voice-preset-grid">
-              {CUTE_QWEN_VOICE_PRESETS.map((preset) => {
+              {activeProfileCfg.voicePresets.map((preset) => {
                 const isActive = settings.ttsVoiceId === preset.id;
                 return (
                   <button
@@ -373,7 +477,13 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     type="button"
                     className={`voice-preset-pill ${isActive ? 'active' : ''}`}
                     onClick={() => {
-                      onUpdateSettings({ ttsVoiceId: preset.id });
+                      const patch: Partial<UserSettings> = {
+                        ttsVoiceId: preset.id,
+                        ...(activeProfile === 'train_30_plan'
+                          ? { ttsVoiceId30: preset.id }
+                          : { ttsVoiceId31: preset.id }),
+                      };
+                      onUpdateSettings(patch);
                       onTestVoice({ ttsVoiceId: preset.id });
                     }}
                   >
@@ -389,12 +499,20 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
 
           <div className="field-inline">
             <div className="field-row">
-              <label className="field-label">音色 ID（专属音色 / 自定义 ID）</label>
+              <label className="field-label">音色 ID（自动按 3.0 / 3.1 分开记忆）</label>
               <input
                 className="input mono"
                 value={settings.ttsVoiceId}
-                onChange={(e) => onUpdateSettings({ ttsVoiceId: e.target.value })}
-                placeholder="longanlingxi_v3.1 或专属音色 ID"
+                onChange={(e) => {
+                  const val = e.target.value;
+                  onUpdateSettings({
+                    ttsVoiceId: val,
+                    ...(activeProfile === 'train_30_plan'
+                      ? { ttsVoiceId30: val }
+                      : { ttsVoiceId31: val }),
+                  });
+                }}
+                placeholder={activeProfileCfg.defaultVoiceId}
               />
             </div>
             <div className="field-row">
@@ -408,7 +526,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
           </div>
 
           <label className="toggle-row">
-            <span>随场景启用情绪指令与千问 3.1 拟声表达（[giggles] 轻笑 / 惊喜 / 悄悄话 / 傲娇哼声）</span>
+            <span>随场景启用情绪指令与千问 3.0/3.1 拟声表达（[giggles] 轻笑 / 惊喜 / 悄悄话 / 傲娇哼声）</span>
             <input
               type="checkbox"
               checked={settings.ttsEnableEmotionInstruction}

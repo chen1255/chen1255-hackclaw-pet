@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Plugin } from 'vite';
 import { aggregateDailyPasswords, fetchCoolxiMarketPrices } from '../shared/dataAggregator';
+import { loadLocalEnvFiles } from '../shared/envLoader';
 import {
   callHy4FlashChat,
   callHy4FlashChatStream,
@@ -32,6 +33,7 @@ export function hackclawDevApiPlugin(): Plugin {
   return {
     name: 'hackclaw-dev-api',
     configureServer(server) {
+      loadLocalEnvFiles([process.cwd()]);
       server.middlewares.use(async (req, res, next) => {
         if (!req.url?.startsWith('/api/')) {
           return next();
@@ -43,7 +45,9 @@ export function hackclawDevApiPlugin(): Plugin {
               hasEnvLlmKey: Boolean(
                 process.env.TOKENHUB_API_KEY?.trim() || process.env.HY4_API_KEY?.trim(),
               ),
-              hasEnvDashscopeKey: Boolean(process.env.DASHSCOPE_API_KEY?.trim()),
+              hasEnvDashscopeKey: Boolean(
+                process.env.DASHSCOPE_API_KEY?.trim() || process.env.TOKEN_PLAN_API_KEY?.trim(),
+              ),
             });
           }
 

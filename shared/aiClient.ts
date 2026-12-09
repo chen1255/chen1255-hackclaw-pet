@@ -4,10 +4,18 @@ import type {
   AsrRequestPayload,
   ChatRequestPayload,
   EmotionId,
+  QwenVoiceProfileId,
   StreamChatEvent,
   StreamTtsEvent,
   TtsRequestPayload,
 } from './types';
+import {
+  isQianwenPaygApiKey,
+  isTokenPlanApiKey,
+  normalizeTtsModelForKey,
+  normalizeTtsVoiceForModel,
+  resolveActiveQwenApiKey,
+} from './qwenProfile';
 import { isNonRetryableTtsError, shouldUseQwenWsTts } from './ttsError';
 export { shouldUseQwenWsTts };
 
@@ -19,6 +27,7 @@ export function resolveDashScopeHosts(
   apiKey?: string,
 ): {
   nativeTtsUrl: string;
+  qwenAudioHttpTtsUrl: string;
   compatibleChatUrl: string;
   defaultWsUrl: string;
 } {
@@ -27,19 +36,33 @@ export function resolveDashScopeHosts(
     const wsClean = clean.replace(/^https:\/\//i, 'wss://').replace(/^http:\/\//i, 'ws://');
     return {
       nativeTtsUrl: `${clean}/api/v1/services/aigc/multimodal-generation/generation`,
+      qwenAudioHttpTtsUrl: `${clean}/api/v1/services/audio/tts/SpeechSynthesizer`,
       compatibleChatUrl: `${clean}/compatible-mode/v1/chat/completions`,
       defaultWsUrl: wsClean.includes('/api-ws/') ? wsClean : `${wsClean}/api-ws/v1/inference`,
     };
   }
-  const isQianwenPlatformKey = Boolean(apiKey?.trim().startsWith('sk-ws-'));
-  const host = isQianwenPlatformKey
+  if (isTokenPlanApiKey(apiKey)) {
+    const host =
+      region === 'singapore'
+        ? 'https://token-plan.maas.qwencloudapi.com'
+        : 'https://token-plan.maas.qianwenaiapi.com';
+    const wsHost = `${host.replace(/^https:/i, 'wss:')}/api-ws/v1/inference`;
+    return {
+      nativeTtsUrl: `${host}/api/v1/services/aigc/multimodal-generation/generation`,
+      qwenAudioHttpTtsUrl: `${host}/api/v1/services/audio/tts/SpeechSynthesizer`,
+      compatibleChatUrl: `${host}/compatible-mode/v1/chat/completions`,
+      defaultWsUrl: wsHost,
+    };
+  }
+  const isPaygPlatformKey = isQianwenPaygApiKey(apiKey);
+  const host = isPaygPlatformKey
     ? region === 'singapore'
       ? 'https://maas.qwencloudapi.com'
       : 'https://cn-beijing.maas.qianwenaiapi.com'
     : region === 'singapore'
       ? 'https://dashscope-intl.aliyuncs.com'
       : 'https://dashscope.aliyuncs.com';
-  const wsHost = isQianwenPlatformKey
+  const wsHost = isPaygPlatformKey
     ? region === 'singapore'
       ? 'wss://maas.qwencloudapi.com/api-ws/v1/inference'
       : DEFAULT_QWEN_AUDIO_WS_URL
@@ -48,9 +71,30 @@ export function resolveDashScopeHosts(
       : DEFAULT_QWEN_AUDIO_WS_URL;
   return {
     nativeTtsUrl: `${host}/api/v1/services/aigc/multimodal-generation/generation`,
+    qwenAudioHttpTtsUrl: `${host}/api/v1/services/audio/tts/SpeechSynthesizer`,
     compatibleChatUrl: `${host}/compatible-mode/v1/chat/completions`,
     defaultWsUrl: wsHost,
   };
+}
+
+export function resolveQwenApiKeyWithEnv(settings: {
+  qwenVoiceProfile?: QwenVoiceProfileId;
+  dashscopeApiKey?: string;
+  dashscopeTokenPlanApiKey?: string;
+}): string {
+  const direct = resolveActiveQwenApiKey(settings);
+  if (direct) return direct;
+  if (settings.qwenVoiceProfile === 'train_30_plan') {
+    const envPlan = process.env.TOKEN_PLAN_API_KEY?.trim() || '';
+    if (envPlan) return envPlan;
+    const envDs = process.env.DASHSCOPE_API_KEY?.trim() || '';
+    return isTokenPlanApiKey(envDs) ? envDs : '';
+  }
+  if (settings.qwenVoiceProfile === 'prod_31_flash') {
+    const envDs = process.env.DASHSCOPE_API_KEY?.trim() || '';
+    return isTokenPlanApiKey(envDs) ? '' : envDs;
+  }
+  return process.env.DASHSCOPE_API_KEY?.trim() || process.env.TOKEN_PLAN_API_KEY?.trim() || '';
 }
 
 const EMOTION_VOICE_INSTRUCTIONS: Record<EmotionId, string> = {
@@ -128,19 +172,15 @@ export function decorateTextWithQwenAudioTags(
   return tag ? `${tag}${text}` : text;
 }
 
-export function buildQwenWsRunTaskPayload(params: {
-  taskId: string;
-  model: string;
-  voice: string;
+function resolveQwenTtsProsodyAndInstruction(params: {
   emotion?: EmotionId;
   voiceStyle?: string;
   enableInstruction?: boolean;
   speechRateMultiplier?: number;
   pitchMultiplier?: number;
   stylePreset?: 'natural' | 'lively' | 'cool' | 'sweet';
-  format?: 'mp3' | 'pcm';
 }) {
-  const prosody = params.emotion ? EMOTION_PROSODY[params.emotion] : { rate: 1, pitch: 1 };
+  const prosody = (params.emotion && EMOTION_PROSODY[params.emotion]) || { rate: 1, pitch: 1 };
   const userRateMul =
     typeof params.speechRateMultiplier === 'number' && Number.isFinite(params.speechRateMultiplier)
       ? Math.max(0.8, Math.min(1.2, params.speechRateMultiplier))
@@ -155,6 +195,31 @@ export function buildQwenWsRunTaskPayload(params: {
   const finalPitch = Number(
     Math.max(0.8, Math.min(1.2, prosody.pitch * userPitchMul * presetPitchBias)).toFixed(2),
   );
+  let instruction: string | undefined;
+  if (params.enableInstruction) {
+    const presetHint = VOICE_STYLE_PRESET_HINTS[params.stylePreset ?? 'natural'];
+    const emoHint = params.emotion ? EMOTION_VOICE_INSTRUCTIONS[params.emotion] : '';
+    const combined = [presetHint, params.voiceStyle, emoHint].filter(Boolean).join(' ');
+    if (combined) {
+      instruction = combined;
+    }
+  }
+  return { finalRate, finalPitch, instruction };
+}
+
+export function buildQwenWsRunTaskPayload(params: {
+  taskId: string;
+  model: string;
+  voice: string;
+  emotion?: EmotionId;
+  voiceStyle?: string;
+  enableInstruction?: boolean;
+  speechRateMultiplier?: number;
+  pitchMultiplier?: number;
+  stylePreset?: 'natural' | 'lively' | 'cool' | 'sweet';
+  format?: 'mp3' | 'pcm';
+}) {
+  const { finalRate, finalPitch, instruction } = resolveQwenTtsProsodyAndInstruction(params);
   const format = params.format ?? 'mp3';
   const isQwenAudioModel = params.model.trim().toLowerCase().startsWith('qwen-audio-');
   const parameters: Record<string, unknown> = {
@@ -176,13 +241,8 @@ export function buildQwenWsRunTaskPayload(params: {
     parameters.enable_markdown_filter = true;
   }
 
-  if (params.enableInstruction) {
-    const presetHint = VOICE_STYLE_PRESET_HINTS[params.stylePreset ?? 'natural'];
-    const emoHint = params.emotion ? EMOTION_VOICE_INSTRUCTIONS[params.emotion] : '';
-    const combined = [presetHint, params.voiceStyle, emoHint].filter(Boolean).join(' ');
-    if (combined) {
-      parameters.instruction = combined;
-    }
+  if (instruction) {
+    parameters.instruction = instruction;
   }
 
   return {
@@ -199,6 +259,46 @@ export function buildQwenWsRunTaskPayload(params: {
       parameters,
       input: {},
     },
+  };
+}
+
+export function buildQwenAudioHttpTtsBody(params: {
+  text: string;
+  model: string;
+  voice: string;
+  emotion?: EmotionId;
+  voiceStyle?: string;
+  enableInstruction?: boolean;
+  enableEmotionTags?: boolean;
+  speechRateMultiplier?: number;
+  pitchMultiplier?: number;
+  stylePreset?: 'natural' | 'lively' | 'cool' | 'sweet';
+  format?: 'mp3' | 'pcm';
+}) {
+  const { finalRate, finalPitch, instruction } = resolveQwenTtsProsodyAndInstruction(params);
+  const format = params.format ?? 'mp3';
+  const expressiveText = decorateTextWithQwenAudioTags(
+    params.text,
+    params.model,
+    params.emotion,
+    params.enableEmotionTags !== false,
+  );
+  const input: Record<string, unknown> = {
+    text: expressiveText,
+    voice: params.voice,
+    format,
+    sample_rate: 24000,
+    volume: 50,
+    rate: finalRate,
+    pitch: finalPitch,
+    enable_ssml: false,
+  };
+  if (instruction) {
+    input.instruction = instruction;
+  }
+  return {
+    model: params.model,
+    input,
   };
 }
 
@@ -229,20 +329,26 @@ export function resolveEffectiveLlmConfig(payload: ChatRequestPayload): Resolved
       hasImage,
     };
   }
-  const dsKey =
-    payload.settings.dashscopeApiKey?.trim() || process.env.DASHSCOPE_API_KEY?.trim();
+  const dsKey = resolveQwenApiKeyWithEnv(payload.settings);
   if (dsKey) {
     const hosts = resolveDashScopeHosts(
       payload.settings.dashscopeRegion || 'beijing',
       payload.settings.dashscopeCustomUrl,
       dsKey,
     );
-    const isQianwenPlatformKey = dsKey.startsWith('sk-ws-');
+    const isTokenPlan = isTokenPlanApiKey(dsKey);
+    const isPaygPlatform = isQianwenPaygApiKey(dsKey);
     return {
       provider: 'dashscope',
       apiKey: dsKey,
       baseUrl: hosts.compatibleChatUrl.replace(/\/chat\/completions$/, ''),
-      model: hasImage ? (isQianwenPlatformKey ? 'qwen3-vl-plus' : 'qwen-vl-plus') : 'qwen-plus',
+      model: isTokenPlan
+        ? 'qwen3.8-flash'
+        : hasImage
+          ? isPaygPlatform
+            ? 'qwen3-vl-plus'
+            : 'qwen-vl-plus'
+          : 'qwen-plus',
       hasImage,
     };
   }
@@ -327,14 +433,20 @@ export async function callHy4FlashChat(payload: ChatRequestPayload): Promise<{
         lastError = `${label} 调用失败: ${errMsg}`;
         if (
           activeConfig.provider === 'dashscope' &&
-          activeConfig.hasImage &&
           attempt === 0 &&
           isModelNotFoundError(resp.status, errMsg)
         ) {
-          const fallbackModel = activeConfig.model === 'qwen3-vl-plus' ? 'qwen3.5-flash' : 'qwen3-vl-plus';
-          activeConfig = { ...activeConfig, model: fallbackModel };
-          body = buildHy4RequestBody(payload, false, activeConfig);
-          continue;
+          if (activeConfig.model === 'qwen3.8-flash') {
+            activeConfig = { ...activeConfig, model: 'qwen3.6-flash' };
+            body = buildHy4RequestBody(payload, false, activeConfig);
+            continue;
+          }
+          if (activeConfig.hasImage) {
+            const fallbackModel = activeConfig.model === 'qwen3-vl-plus' ? 'qwen3.5-flash' : 'qwen3-vl-plus';
+            activeConfig = { ...activeConfig, model: fallbackModel };
+            body = buildHy4RequestBody(payload, false, activeConfig);
+            continue;
+          }
         }
         if ((resp.status === 429 || resp.status >= 500) && attempt === 0) {
           await new Promise((r) => setTimeout(r, 450));
@@ -406,14 +518,20 @@ export async function callHy4FlashChatStream(
         const errMsg = data?.error?.message || data?.message || `HTTP ${resp.status}`;
         if (
           activeConfig.provider === 'dashscope' &&
-          activeConfig.hasImage &&
           attempt === 0 &&
           isModelNotFoundError(resp.status, errMsg)
         ) {
-          const fallbackModel = activeConfig.model === 'qwen3-vl-plus' ? 'qwen3.5-flash' : 'qwen3-vl-plus';
-          activeConfig = { ...activeConfig, model: fallbackModel };
-          body = buildHy4RequestBody(payload, true, activeConfig);
-          continue;
+          if (activeConfig.model === 'qwen3.8-flash') {
+            activeConfig = { ...activeConfig, model: 'qwen3.6-flash' };
+            body = buildHy4RequestBody(payload, true, activeConfig);
+            continue;
+          }
+          if (activeConfig.hasImage) {
+            const fallbackModel = activeConfig.model === 'qwen3-vl-plus' ? 'qwen3.5-flash' : 'qwen3-vl-plus';
+            activeConfig = { ...activeConfig, model: fallbackModel };
+            body = buildHy4RequestBody(payload, true, activeConfig);
+            continue;
+          }
         }
         onEvent({ type: 'done', ok: false, error: `${label} 流式调用失败: ${errMsg}` });
         return;
@@ -643,7 +761,7 @@ export async function callQwenAudioWsTts(
   );
   const wsUrl = (payload.settings.ttsWsUrl || defaultWsUrl).trim();
   const model = (payload.settings.ttsModel || 'qwen-audio-3.1-tts-flash').trim();
-  const voice = (payload.settings.ttsVoiceId || 'longanhuan_v3.1').trim();
+  const voice = normalizeTtsVoiceForModel(payload.settings.ttsVoiceId || 'longanhuan_v3.1', model);
   const cleanText = payload.text.trim().slice(0, 600);
   const taskId = crypto.randomUUID();
 
@@ -847,6 +965,335 @@ export async function callQwenAudioWsTts(
   return attemptResult;
 }
 
+function detectAudioFormatFromMime(mime: string): string {
+  const clean = mime.split(';')[0].trim().toLowerCase();
+  if (clean.includes('wav')) return 'wav';
+  if (clean.includes('mpeg') || clean.includes('mp3')) return 'mp3';
+  if (clean.includes('ogg')) return 'ogg';
+  if (clean.includes('webm')) return 'webm';
+  if (clean.includes('opus')) return 'opus';
+  if (clean.includes('mp4') || clean.includes('m4a')) return 'm4a';
+  if (clean.includes('flac')) return 'flac';
+  return 'wav';
+}
+
+export async function callQwenAudioHttpTts(
+  payload: TtsRequestPayload,
+  apiKey: string,
+): Promise<{
+  ok: boolean;
+  audioDataUrl?: string;
+  mimeType?: string;
+  error?: string;
+}> {
+  const { qwenAudioHttpTtsUrl } = resolveDashScopeHosts(
+    payload.settings.dashscopeRegion || 'beijing',
+    payload.settings.dashscopeCustomUrl,
+    apiKey,
+  );
+  const model = normalizeTtsModelForKey(
+    payload.settings.ttsModel || 'qwen-audio-3.0-tts-plus',
+    apiKey,
+  );
+  const voice = normalizeTtsVoiceForModel(
+    payload.settings.ttsVoiceId || 'longanlingxin',
+    model,
+  );
+  const cleanText = payload.text.trim().slice(0, 600);
+  let reqBody = buildQwenAudioHttpTtsBody({
+    text: cleanText,
+    model,
+    voice,
+    emotion: payload.emotion,
+    voiceStyle: payload.voiceStyle,
+    enableInstruction: payload.settings.ttsEnableEmotionInstruction,
+    enableEmotionTags: payload.settings.ttsEnableEmotionInstruction !== false,
+    speechRateMultiplier: payload.settings.ttsSpeechRate,
+    pitchMultiplier: payload.settings.ttsPitch,
+    stylePreset: payload.settings.ttsStylePreset,
+    format: 'mp3',
+  });
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 20000);
+
+    try {
+      const resp = await fetch(qwenAudioHttpTtsUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify(reqBody),
+        signal: controller.signal,
+      });
+
+      const contentType = (resp.headers.get('content-type') || '').toLowerCase();
+      if (!resp.ok) {
+        const data = (await resp.json().catch(() => null)) as Record<string, any> | null;
+        if (resp.status === 400 && attempt === 0 && reqBody.input.instruction) {
+          const { instruction: _omit, ...restInput } = reqBody.input;
+          reqBody = { ...reqBody, input: restInput };
+          continue;
+        }
+        const code = data?.code ? `[${data.code}] ` : '';
+        const errMsg = data?.message || data?.error?.message || `HTTP ${resp.status}`;
+        return { ok: false, error: `千问 TTS 失败: ${code}${errMsg}` };
+      }
+
+      if (contentType.startsWith('audio/') || contentType.includes('octet-stream')) {
+        const mimeType = contentType.startsWith('audio/') ? contentType.split(';')[0] : 'audio/mpeg';
+        const arrayBuf = await resp.arrayBuffer();
+        if (arrayBuf.byteLength === 0) {
+          return { ok: false, error: '千问 TTS 返回空音频流' };
+        }
+        return {
+          ok: true,
+          mimeType,
+          audioDataUrl: `data:${mimeType};base64,${Buffer.from(arrayBuf).toString('base64')}`,
+        };
+      }
+
+      const data = (await resp.json().catch(() => null)) as Record<string, any> | null;
+      const audioObj = data?.output?.audio;
+      if (audioObj?.data && typeof audioObj.data === 'string' && audioObj.data.length > 0) {
+        return {
+          ok: true,
+          mimeType: 'audio/mpeg',
+          audioDataUrl: `data:audio/mpeg;base64,${audioObj.data}`,
+        };
+      }
+
+      if (audioObj?.url && typeof audioObj.url === 'string') {
+        const audioResp = await fetch(audioObj.url, { signal: controller.signal });
+        if (!audioResp.ok) {
+          return { ok: false, error: `下载合成音频失败: HTTP ${audioResp.status}` };
+        }
+        const dlType = audioResp.headers.get('content-type')?.split(';')[0] || 'audio/mpeg';
+        const arrayBuf = await audioResp.arrayBuffer();
+        return {
+          ok: true,
+          mimeType: dlType,
+          audioDataUrl: `data:${dlType};base64,${Buffer.from(arrayBuf).toString('base64')}`,
+        };
+      }
+
+      if (data?.code || data?.message) {
+        const code = data?.code ? `[${data.code}] ` : '';
+        return { ok: false, error: `千问 TTS 失败: ${code}${data.message || '未知错误'}` };
+      }
+
+      return { ok: false, error: '千问 TTS 未返回音频数据或 URL' };
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      return { ok: false, error: `千问 TTS 请求异常: ${reason}` };
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  return { ok: false, error: '千问 TTS 调用失败' };
+}
+
+export async function callQwenAudioHttpSseTtsStream(
+  payload: TtsRequestPayload,
+  apiKey: string,
+  onEvent: (ev: StreamTtsEvent) => void,
+): Promise<void> {
+  const { qwenAudioHttpTtsUrl } = resolveDashScopeHosts(
+    payload.settings.dashscopeRegion || 'beijing',
+    payload.settings.dashscopeCustomUrl,
+    apiKey,
+  );
+  const model = normalizeTtsModelForKey(
+    payload.settings.ttsModel || 'qwen-audio-3.0-tts-plus',
+    apiKey,
+  );
+  const voice = normalizeTtsVoiceForModel(
+    payload.settings.ttsVoiceId || 'longanlingxin',
+    model,
+  );
+  const cleanText = payload.text.trim().slice(0, 600);
+  let reqBody = buildQwenAudioHttpTtsBody({
+    text: cleanText,
+    model,
+    voice,
+    emotion: payload.emotion,
+    voiceStyle: payload.voiceStyle,
+    enableInstruction: payload.settings.ttsEnableEmotionInstruction,
+    enableEmotionTags: payload.settings.ttsEnableEmotionInstruction !== false,
+    speechRateMultiplier: payload.settings.ttsSpeechRate,
+    pitchMultiplier: payload.settings.ttsPitch,
+    stylePreset: payload.settings.ttsStylePreset,
+    format: 'pcm',
+  });
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 20000);
+
+    try {
+      const resp = await fetch(qwenAudioHttpTtsUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`,
+          'X-DashScope-SSE': 'enable',
+        },
+        body: JSON.stringify(reqBody),
+        signal: controller.signal,
+      });
+
+      if (!resp.ok || !resp.body) {
+        const data = (await resp.json().catch(() => null)) as Record<string, any> | null;
+        if (resp.status === 400 && attempt === 0 && reqBody.input.instruction) {
+          const { instruction: _omit, ...restInput } = reqBody.input;
+          reqBody = { ...reqBody, input: restInput };
+          continue;
+        }
+        const code = data?.code ? `[${data.code}] ` : '';
+        const errMsg = data?.message || data?.error?.message || `HTTP ${resp.status}`;
+        onEvent({ type: 'done', ok: false, error: `千问 TTS 失败: ${code}${errMsg}` });
+        return;
+      }
+
+      let gotAudio = false;
+      let streamError: string | undefined;
+      let carry: Buffer | null = null;
+      let fallbackAudioUrl = '';
+
+      const emitPcmBuffer = (rawBuf: Buffer) => {
+        let buf = rawBuf;
+        if (
+          !gotAudio &&
+          buf.length > 44 &&
+          buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+          buf.subarray(8, 12).toString('ascii') === 'WAVE'
+        ) {
+          buf = buf.subarray(44);
+        }
+        if (carry && carry.length > 0) {
+          buf = Buffer.concat([carry, buf]);
+          carry = null;
+        }
+        if (buf.length % 2 !== 0) {
+          carry = buf.subarray(buf.length - 1);
+          buf = buf.subarray(0, buf.length - 1);
+        }
+        if (buf.length > 0) {
+          gotAudio = true;
+          onEvent({
+            type: 'chunk',
+            pcmBase64: buf.toString('base64'),
+            sampleRate: 24000,
+          });
+        }
+      };
+
+      const emitPcmBase64 = (b64: string) => {
+        emitPcmBuffer(Buffer.from(b64, 'base64'));
+      };
+
+      const downloadFallbackAudioUrl = async (url: string) => {
+        const dlResp = await fetch(url, { signal: controller.signal });
+        if (!dlResp.ok) {
+          streamError = `下载流式回退音频失败: HTTP ${dlResp.status}`;
+          return;
+        }
+        const ab = await dlResp.arrayBuffer();
+        if (ab.byteLength === 0) {
+          streamError = '千问流式回退音频为空';
+          return;
+        }
+        emitPcmBuffer(Buffer.from(ab));
+      };
+
+      const contentType = (resp.headers.get('content-type') || '').toLowerCase();
+      if (contentType.includes('application/json') && !contentType.includes('event-stream')) {
+        const data = (await resp.json().catch(() => null)) as Record<string, any> | null;
+        const audioData = data?.output?.audio?.data;
+        const audioUrl = data?.output?.audio?.url;
+        if (typeof audioData === 'string' && audioData.length > 0) {
+          emitPcmBase64(audioData);
+        } else if (typeof audioUrl === 'string' && audioUrl) {
+          await downloadFallbackAudioUrl(audioUrl);
+        } else if (data?.code || data?.message) {
+          const code = data?.code ? `[${data.code}] ` : '';
+          streamError = `千问 TTS 失败: ${code}${data.message || '未知错误'}`;
+        }
+        onEvent({
+          type: 'done',
+          ok: gotAudio,
+          error: gotAudio ? undefined : streamError || '千问流式 TTS 未收到音频帧',
+        });
+        return;
+      }
+
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder('utf-8');
+      let buffer = '';
+
+      const processLine = (rawLine: string) => {
+        const line = rawLine.trim();
+        if (!line.startsWith('data:')) return;
+        const jsonStr = line.slice(5).trim();
+        if (!jsonStr || jsonStr === '[DONE]') return;
+        try {
+          const frame = JSON.parse(jsonStr) as Record<string, any>;
+          if (typeof frame?.output?.audio?.url === 'string' && frame.output.audio.url) {
+            fallbackAudioUrl = frame.output.audio.url;
+          }
+          const b64 = frame?.output?.audio?.data;
+          if (typeof b64 === 'string' && b64.length > 0) {
+            emitPcmBase64(b64);
+          } else if (frame?.code || frame?.error?.message) {
+            const code = frame?.code ? `[${frame.code}] ` : '';
+            streamError = `千问 TTS 失败: ${code}${frame?.message || frame?.error?.message || ''}`.trim();
+          }
+        } catch {
+          // Ignore malformed SSE keepalive/partial lines
+        }
+      };
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split(/\r?\n/);
+        buffer = lines.pop() ?? '';
+        for (const line of lines) {
+          processLine(line);
+        }
+      }
+
+      buffer += decoder.decode();
+      if (buffer.trim()) {
+        for (const line of buffer.split(/\r?\n/)) {
+          processLine(line);
+        }
+      }
+
+      if (!gotAudio && fallbackAudioUrl) {
+        await downloadFallbackAudioUrl(fallbackAudioUrl);
+      }
+
+      onEvent({
+        type: 'done',
+        ok: gotAudio,
+        error: gotAudio ? undefined : streamError || '千问流式 TTS 未收到音频帧',
+      });
+      return;
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      onEvent({ type: 'done', ok: false, error: `千问流式 TTS 请求异常: ${reason}` });
+      return;
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+}
+
 /**
  * Streaming DashScope WebSocket tts_v2 client yielding raw 24kHz signed 16-bit LE PCM chunks
  * as binary WebSocket frames arrive, cutting time-to-first-audio in half over waiting for task-finished.
@@ -856,10 +1303,14 @@ export async function callQwenAudioWsTtsStream(
   onEvent: (ev: StreamTtsEvent) => void,
   forceFresh = false,
 ): Promise<void> {
-  const apiKey = payload.settings.dashscopeApiKey?.trim() || process.env.DASHSCOPE_API_KEY?.trim();
+  const apiKey = resolveQwenApiKeyWithEnv(payload.settings);
   if (!apiKey) {
     onEvent({ type: 'done', ok: false, error: 'NO_API_KEY' });
     return;
+  }
+
+  if (isTokenPlanApiKey(apiKey)) {
+    return callQwenAudioHttpSseTtsStream(payload, apiKey, onEvent);
   }
 
   const { defaultWsUrl } = resolveDashScopeHosts(
@@ -869,7 +1320,7 @@ export async function callQwenAudioWsTtsStream(
   );
   const wsUrl = (payload.settings.ttsWsUrl || defaultWsUrl).trim();
   const model = (payload.settings.ttsModel || 'qwen-audio-3.1-tts-flash').trim();
-  const voice = (payload.settings.ttsVoiceId || 'longanhuan_v3.1').trim();
+  const voice = normalizeTtsVoiceForModel(payload.settings.ttsVoiceId || 'longanhuan_v3.1', model);
   const cleanText = payload.text.trim().slice(0, 600);
   const taskId = crypto.randomUUID();
 
@@ -1077,7 +1528,7 @@ export async function callQwenAudioWsTtsStream(
 }
 
 /**
- * Call Alibaba Cloud DashScope Qwen TTS (auto-routes WebSocket tts_v2 vs HTTP qwen3-tts).
+ * Call Alibaba Cloud DashScope Qwen TTS (auto-routes Token Plan HTTP vs PAYG WebSocket tts_v2 vs HTTP qwen3-tts).
  */
 export async function callQwenTts(payload: TtsRequestPayload): Promise<{
   ok: boolean;
@@ -1086,9 +1537,13 @@ export async function callQwenTts(payload: TtsRequestPayload): Promise<{
   reusedSocket?: boolean;
   error?: string;
 }> {
-  const apiKey = payload.settings.dashscopeApiKey?.trim() || process.env.DASHSCOPE_API_KEY?.trim();
+  const apiKey = resolveQwenApiKeyWithEnv(payload.settings);
   if (!apiKey) {
     return { ok: false, error: 'NO_API_KEY' };
+  }
+
+  if (isTokenPlanApiKey(apiKey)) {
+    return callQwenAudioHttpTts(payload, apiKey);
   }
 
   const model = (payload.settings.ttsModel || 'qwen-audio-3.1-tts-flash').trim();
@@ -1101,7 +1556,7 @@ export async function callQwenTts(payload: TtsRequestPayload): Promise<{
     payload.settings.dashscopeCustomUrl,
     apiKey,
   );
-  const voice = (payload.settings.ttsVoiceId || 'Cherry').trim();
+  const voice = normalizeTtsVoiceForModel(payload.settings.ttsVoiceId || 'Cherry', model);
   const cleanText = payload.text.trim().slice(0, 580);
 
   const inputObj: Record<string, unknown> = {
@@ -1177,36 +1632,102 @@ export async function callQwenTts(payload: TtsRequestPayload): Promise<{
 }
 
 /**
- * Call Alibaba Cloud DashScope Qwen ASR (`qwen3-asr-flash`) via OpenAI-compatible multimodal chat endpoint.
+ * Call Alibaba Cloud DashScope Qwen ASR (routes Token Plan `qwen-audio-3.0-asr-flash`
+ * multimodal-generation endpoint vs PAYG OpenAI-compatible `qwen3-asr-flash`).
  */
 export async function callQwenAsr(payload: AsrRequestPayload): Promise<{
   ok: boolean;
   text?: string;
   error?: string;
 }> {
-  const apiKey = payload.settings.dashscopeApiKey?.trim() || process.env.DASHSCOPE_API_KEY?.trim();
+  const apiKey = resolveQwenApiKeyWithEnv(payload.settings);
   if (!apiKey) {
     return { ok: false, error: 'NO_API_KEY' };
   }
 
-  const { compatibleChatUrl } = resolveDashScopeHosts(
+  const hosts = resolveDashScopeHosts(
     payload.settings.dashscopeRegion || 'beijing',
     payload.settings.dashscopeCustomUrl,
     apiKey,
   );
-  const model = (payload.settings.asrModel || 'qwen3-asr-flash').trim();
   const mime = payload.mimeType || 'audio/wav';
   const audioDataUri = payload.audioBase64.startsWith('data:')
     ? payload.audioBase64
     : `data:${mime};base64,${payload.audioBase64}`;
 
-  const hotwordsLine = (payload.hotwords ?? []).join('、');
-
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 20000);
 
   try {
-    const resp = await fetch(compatibleChatUrl, {
+    if (isTokenPlanApiKey(apiKey)) {
+      const configuredAsr = payload.settings.asrModel?.trim() || '';
+      const model =
+        configuredAsr && configuredAsr !== 'qwen3-asr-flash'
+          ? configuredAsr
+          : 'qwen-audio-3.0-asr-flash';
+      const audioFormat = detectAudioFormatFromMime(mime);
+      const resp = await fetch(hosts.nativeTtsUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          model,
+          input: {
+            messages: [
+              {
+                role: 'user',
+                content: [
+                  {
+                    type: 'input_audio',
+                    input_audio: {
+                      data: audioDataUri,
+                    },
+                  },
+                ],
+              },
+            ],
+          },
+          parameters: {
+            format: audioFormat,
+            sample_rate: 16000,
+            language_hints: ['zh'],
+          },
+        }),
+        signal: controller.signal,
+      });
+
+      const data = (await resp.json().catch(() => null)) as Record<string, any> | null;
+      if (!resp.ok) {
+        const errMsg = data?.message || data?.error?.message || `HTTP ${resp.status}`;
+        return { ok: false, error: `千问 ASR 调用失败: ${errMsg}` };
+      }
+
+      const choiceContent = data?.output?.choices?.[0]?.message?.content;
+      const choiceText = Array.isArray(choiceContent)
+        ? choiceContent
+            .map((p: any) => (typeof p?.text === 'string' ? p.text : ''))
+            .join('')
+            .trim()
+        : typeof choiceContent === 'string'
+          ? choiceContent.trim()
+          : '';
+      const rawTranscript =
+        (typeof data?.output?.text === 'string' && data.output.text.trim()) ||
+        (typeof data?.output?.sentence?.text === 'string' && data.output.sentence.text.trim()) ||
+        choiceText ||
+        '';
+      return {
+        ok: true,
+        text: normalizeDeltaForceAsrTranscript(rawTranscript),
+      };
+    }
+
+    const model = (payload.settings.asrModel || 'qwen3-asr-flash').trim();
+    const hotwordsLine = (payload.hotwords ?? []).join('、');
+
+    const resp = await fetch(hosts.compatibleChatUrl, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

@@ -1,4 +1,5 @@
 import type { EmotionId, SceneId, StreamTtsEvent, UserSettings } from '@shared/types';
+import { resolveActiveQwenApiKey } from '@shared/qwenProfile';
 import { isNonRetryableTtsError, shouldUseQwenWsTts } from '@shared/ttsError';
 import { DELTA_FORCE_ASR_HOTWORDS } from '../data/gameKnowledge';
 import { SCENE_MATRIX, pickSceneLine } from '../data/scenes';
@@ -138,7 +139,7 @@ class VoiceEngine {
   private recSampleRate = 16000;
 
   private getQwenKeySig(settings: UserSettings): string {
-    return `${settings.dashscopeApiKey.trim()}|${settings.ttsWsUrl.trim()}|${settings.ttsModel.trim()}|${settings.ttsVoiceId.trim()}`;
+    return `${settings.qwenVoiceProfile ?? 'train_30_plan'}|${resolveActiveQwenApiKey(settings)}|${settings.ttsWsUrl.trim()}|${settings.ttsModel.trim()}|${settings.ttsVoiceId.trim()}`;
   }
 
   getQwenCircuitStatus(settings: UserSettings): { broken: boolean; reason: string | null } {
@@ -508,7 +509,9 @@ class VoiceEngine {
       emotion,
       voiceStyle,
       settings: {
+        qwenVoiceProfile: settings.qwenVoiceProfile,
         dashscopeApiKey: settings.dashscopeApiKey,
+        dashscopeTokenPlanApiKey: settings.dashscopeTokenPlanApiKey,
         dashscopeRegion: settings.dashscopeRegion,
         dashscopeCustomUrl: settings.dashscopeCustomUrl,
         ttsWsUrl: settings.ttsWsUrl,
@@ -629,7 +632,9 @@ class VoiceEngine {
 
   private buildTtsSettingsPayload(settings: UserSettings) {
     return {
+      qwenVoiceProfile: settings.qwenVoiceProfile,
       dashscopeApiKey: settings.dashscopeApiKey,
+      dashscopeTokenPlanApiKey: settings.dashscopeTokenPlanApiKey,
       dashscopeRegion: settings.dashscopeRegion,
       dashscopeCustomUrl: settings.dashscopeCustomUrl,
       ttsWsUrl: settings.ttsWsUrl,
@@ -751,7 +756,7 @@ class VoiceEngine {
 
   /**
    * Create a turn-scoped streaming speaker that starts synthesizing & playing sentence #1
-   * over WebSocket 24kHz PCM while LLM tokens are still streaming in.
+   * over WebSocket / Token Plan SSE 24kHz PCM while LLM tokens are still streaming in.
    */
   createStreamSpeaker(params: {
     emotion?: EmotionId;
@@ -762,7 +767,7 @@ class VoiceEngine {
   }) {
     const { emotion, voiceStyle, settings, isGameFullscreen, hasEnvDashscopeKey } = params;
     const muted = !settings.ttsEnabled || settings.ttsMuted || (isGameFullscreen && settings.muteInGame);
-    const hasQwenKey = Boolean(settings.dashscopeApiKey.trim() || hasEnvDashscopeKey);
+    const hasQwenKey = Boolean(resolveActiveQwenApiKey(settings) || hasEnvDashscopeKey);
     const circuit = this.getQwenCircuitStatus(settings);
     const canStreamQwen = !muted && hasQwenKey && !circuit.broken;
     const useWsPcm = canStreamQwen && shouldUseQwenWsTts(settings.ttsModel);
@@ -1411,16 +1416,22 @@ class VoiceEngine {
       mimeType: 'audio/wav',
       hotwords: DELTA_FORCE_ASR_HOTWORDS,
       settings: {
+        qwenVoiceProfile: settings.qwenVoiceProfile,
         dashscopeApiKey: settings.dashscopeApiKey,
+        dashscopeTokenPlanApiKey: settings.dashscopeTokenPlanApiKey,
         dashscopeRegion: settings.dashscopeRegion,
         dashscopeCustomUrl: settings.dashscopeCustomUrl,
         asrModel: settings.asrModel,
       },
     });
     if (!res.ok && res.error === 'NO_API_KEY') {
+      const targetHint =
+        (settings.qwenVoiceProfile || 'train_30_plan') === 'train_30_plan'
+          ? '3.0 套餐 Key (sk-sp-...)'
+          : '3.1 按量 Key (sk-ws-...)';
       return {
         ok: false,
-        error: '请先在「设置 → 千问语音」中填写百炼 API Key（或配置环境变量 DASHSCOPE_API_KEY）以启用 Qwen ASR。',
+        error: `请先在「设置 → 千问语音」中填写${targetHint}（或配置环境变量）以启用 Qwen ASR。`,
       };
     }
     return res;

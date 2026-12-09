@@ -5,6 +5,7 @@ import {
   matchesWakeWord,
   shouldAttachScreenForUtterance,
 } from '@shared/vadDetector';
+import { resolveActiveQwenApiKey } from '@shared/qwenProfile';
 import type { UserSettings } from '@shared/types';
 import { runtimeBridge } from '../services/bridge';
 import { voiceEngine } from '../services/voiceEngine';
@@ -83,7 +84,7 @@ export function useHandsFreeVoice({
   onBargeInRef.current = onBargeIn;
 
   const hasDashscopeKey = Boolean(
-    settings.dashscopeApiKey.trim() || envKeyStatus.hasEnvDashscopeKey,
+    resolveActiveQwenApiKey(settings) || envKeyStatus.hasEnvDashscopeKey,
   );
 
   const stopMonitor = useCallback(async () => {
