@@ -647,9 +647,11 @@ describe('Qwen TTS Quota & Auth Circuit-Breaker Classifier (shared/ttsError)', (
     const prevTokenhub = process.env.TOKENHUB_API_KEY;
     const prevHy4 = process.env.HY4_API_KEY;
     const prevDash = process.env.DASHSCOPE_API_KEY;
+    const prevTokenPlan = process.env.TOKEN_PLAN_API_KEY;
     delete process.env.TOKENHUB_API_KEY;
     delete process.env.HY4_API_KEY;
     delete process.env.DASHSCOPE_API_KEY;
+    delete process.env.TOKEN_PLAN_API_KEY;
     try {
       expect(
         resolveEffectiveLlmConfig({
@@ -661,6 +663,7 @@ describe('Qwen TTS Quota & Auth Circuit-Breaker Classifier (shared/ttsError)', (
       if (prevTokenhub !== undefined) process.env.TOKENHUB_API_KEY = prevTokenhub;
       if (prevHy4 !== undefined) process.env.HY4_API_KEY = prevHy4;
       if (prevDash !== undefined) process.env.DASHSCOPE_API_KEY = prevDash;
+      if (prevTokenPlan !== undefined) process.env.TOKEN_PLAN_API_KEY = prevTokenPlan;
     }
   });
 
