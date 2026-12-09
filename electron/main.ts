@@ -18,6 +18,7 @@ import { LocalStorageManager } from './storage';
 import type {
   AsrRequestPayload,
   ChatRequestPayload,
+  DisplayInfo,
   QwenTtsDuplexStartPayload,
   ScreenCaptureOptions,
   TtsRequestPayload,
@@ -269,6 +270,22 @@ function createSystemTray() {
   });
 }
 
+function listDisplays(): DisplayInfo[] {
+  const primaryId = screen.getPrimaryDisplay().id;
+  return screen.getAllDisplays().map((d, idx) => {
+    const isPrimary = d.id === primaryId;
+    const isPetDisplay = d.id === activeDisplayId;
+    return {
+      id: d.id,
+      label: `屏幕 ${idx + 1}（${d.bounds.width}×${d.bounds.height}${isPrimary ? ' 主屏' : ' 副屏'}）`,
+      width: d.bounds.width,
+      height: d.bounds.height,
+      isPrimary,
+      isPetDisplay,
+    };
+  });
+}
+
 function registerIpcHandlers() {
   ipcMain.handle('pet:set-ignore-mouse', (_event, ignore: boolean) => {
     if (!mainWindow) return false;
@@ -299,8 +316,14 @@ function registerIpcHandlers() {
     return checkDeltaForceProcess();
   });
 
+  ipcMain.handle('pet:list-displays', () => {
+    return listDisplays();
+  });
+
   ipcMain.handle('pet:capture-screen', async (_event, options?: ScreenCaptureOptions) => {
-    return captureScreenFrame(mainWindow, activeDisplayId, options, windowCaptureProtected);
+    const targetDisplayId = options?.displayId ?? activeDisplayId;
+    const skipFade = windowCaptureProtected || targetDisplayId !== activeDisplayId;
+    return captureScreenFrame(mainWindow, targetDisplayId, options, skipFade);
   });
 
   ipcMain.handle('data:get-passwords', async (_event, config) => {

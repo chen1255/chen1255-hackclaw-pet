@@ -1,7 +1,10 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Cpu,
   Database,
+  Mic,
+  Monitor,
+  RefreshCw,
   ShieldAlert,
   Sliders,
   Trash2,
@@ -15,7 +18,17 @@ import {
   isTokenPlanApiKey,
   normalizeTtsVoiceForModel,
 } from '@shared/qwenProfile';
-import type { EnvKeyStatus, QwenVoiceProfileId, ToxicLevel, UserSettings } from '@shared/types';
+import type {
+  DisplayInfo,
+  EnvKeyStatus,
+  QwenVoiceProfileId,
+  ToxicLevel,
+  UserSettings,
+  VadTelemetry,
+} from '@shared/types';
+import { AdaptiveVoiceDetector } from '@shared/vadDetector';
+import { isElectronEnv, runtimeBridge } from '../services/bridge';
+import { voiceEngine } from '../services/voiceEngine';
 
 interface SettingsPanelProps {
   settings: UserSettings;
@@ -47,6 +60,172 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
     settings.dashscopeApiKey?.trim() || envKeyStatus?.hasEnvPaygKey,
   );
   const activeProfileEnvReady = hasActiveQwenEnvKey(activeProfile, envKeyStatus);
+
+  const inElectron = isElectronEnv();
+  const [displays, setDisplays] = useState<DisplayInfo[]>([]);
+  const [micDevices, setMicDevices] = useState<Array<{ deviceId: string; label: string }>>([]);
+  const [vadTelemetry, setVadTelemetry] = useState<VadTelemetry | null>(null);
+  const [micTesting, setMicTesting] = useState(false);
+  const [calibrating, setCalibrating] = useState(false);
+  const [calibrationMsg, setCalibrationMsg] = useState<string | null>(null);
+
+  const micTestCleanupRef = useRef<(() => void) | null>(null);
+  const micTestDetectorRef = useRef<AdaptiveVoiceDetector | null>(null);
+
+  const refreshDisplays = async () => {
+    if (!inElectron) return;
+    try {
+      const list = await runtimeBridge.listDisplays();
+      setDisplays(list);
+    } catch {
+      // ignore
+    }
+  };
+
+  const refreshMics = async () => {
+    if (!navigator.mediaDevices?.enumerateDevices) return;
+    try {
+      const all = await navigator.mediaDevices.enumerateDevices();
+      const inputs = all
+        .filter((d) => d.kind === 'audioinput')
+        .map((d, idx) => ({
+          deviceId: d.deviceId,
+          label: d.label?.trim() || `麦克风设备 ${idx + 1}`,
+        }));
+      setMicDevices(inputs);
+    } catch {
+      // ignore
+    }
+  };
+
+  useEffect(() => {
+    void refreshDisplays();
+    void refreshMics();
+    const unsub = voiceEngine.subscribeVadTelemetry((t) => {
+      setVadTelemetry(t);
+    });
+    return () => {
+      unsub();
+      micTestCleanupRef.current?.();
+      micTestCleanupRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    micTestDetectorRef.current?.setSensitivity(settings.handsFreeSensitivity ?? 'normal');
+    micTestDetectorRef.current?.setThresholdScale(settings.handsFreeThresholdScale ?? 1.0);
+  }, [settings.handsFreeSensitivity, settings.handsFreeThresholdScale]);
+
+  const stopMicTest = () => {
+    micTestCleanupRef.current?.();
+    micTestCleanupRef.current = null;
+    micTestDetectorRef.current = null;
+    setMicTesting(false);
+    setCalibrating(false);
+    setVadTelemetry((cur) => (cur?.source === 'mic_test' ? null : cur));
+  };
+
+  const startMicProbe = async (calibrateAmbient = false) => {
+    stopMicTest();
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setCalibrationMsg('当前环境不支持读取麦克风电平');
+      return;
+    }
+
+    try {
+      const preferredMic = settings.preferredMicDeviceId?.trim();
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+          ...(preferredMic ? { deviceId: { ideal: preferredMic } } : {}),
+        },
+      });
+      void refreshMics();
+
+      const AudioContextCtor = window.AudioContext || (window as any).webkitAudioContext;
+      const ctx: AudioContext = new AudioContextCtor({ sampleRate: 16000 });
+      if (ctx.state === 'suspended') {
+        await ctx.resume();
+      }
+      const sr = ctx.sampleRate || 16000;
+      const source = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 1024;
+      source.connect(analyser);
+
+      const detector = new AdaptiveVoiceDetector(
+        sr,
+        settings.handsFreeSensitivity ?? 'normal',
+        settings.handsFreeAllowBargeIn !== false,
+        settings.handsFreeThresholdScale ?? 1.0,
+      );
+      micTestDetectorRef.current = detector;
+
+      const sampleBuf = new Float32Array(analyser.fftSize);
+      const collectedRms: number[] = [];
+      let stopped = false;
+
+      if (calibrateAmbient) {
+        setCalibrating(true);
+        setCalibrationMsg('请保持环境安静 1.5 秒，正在采样底噪…');
+      } else {
+        setMicTesting(true);
+        setCalibrationMsg(null);
+      }
+
+      const timer = window.setInterval(() => {
+        if (stopped) return;
+        analyser.getFloatTimeDomainData(sampleBuf);
+        detector.push(sampleBuf.slice(0, Math.round(sr * 0.03)), false);
+        const telemetry = detector.getTelemetry('mic_test');
+        if (calibrateAmbient) {
+          collectedRms.push(telemetry.rms);
+        }
+        setVadTelemetry(telemetry);
+      }, 60);
+
+      let calTimer = 0;
+      const cleanup = () => {
+        if (stopped) return;
+        stopped = true;
+        window.clearInterval(timer);
+        if (calTimer) window.clearTimeout(calTimer);
+        try {
+          source.disconnect();
+          analyser.disconnect();
+        } catch {
+          // ignore
+        }
+        void ctx.close().catch(() => {});
+        for (const track of stream.getTracks()) track.stop();
+      };
+
+      micTestCleanupRef.current = cleanup;
+
+      if (calibrateAmbient) {
+        calTimer = window.setTimeout(() => {
+          const sorted = [...collectedRms].sort((a, b) => a - b);
+          const midIdx = Math.min(sorted.length - 1, Math.floor(sorted.length * 0.65));
+          const ambient = sorted.length > 0 ? sorted[midIdx] : 0.008;
+          detector.calibrateNoiseFloor(ambient);
+          const recommendedScale =
+            ambient < 0.008 ? 0.9 : ambient < 0.015 ? 1.0 : ambient < 0.024 ? 1.25 : 1.45;
+          onUpdateSettings({ handsFreeThresholdScale: recommendedScale });
+          setCalibrating(false);
+          setMicTesting(true);
+          setCalibrationMsg(
+            `底噪采样 ${ambient.toFixed(4)}，阈值倍率已自动校准为 ${recommendedScale.toFixed(2)}×`,
+          );
+        }, 1500);
+      }
+    } catch (err) {
+      stopMicTest();
+      const reason = err instanceof Error ? err.message : String(err);
+      setCalibrationMsg(`麦克风测试启动失败：${reason}`);
+    }
+  };
 
   const handleSelectProfile = (target: QwenVoiceProfileId) => {
     onUpdateSettings(buildQwenProfileSwitchPatch(settings, target));
@@ -697,6 +876,14 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               onChange={(e) => onUpdateSettings({ enableAutoRoam: e.target.checked })}
             />
           </label>
+          <label className="toggle-row">
+            <span>低功耗精简动效模式（关闭呼吸缩放、残影叠帧与鼠标 3D 视差，省 GPU 降帧耗）</span>
+            <input
+              type="checkbox"
+              checked={Boolean(settings.reducedMotion)}
+              onChange={(e) => onUpdateSettings({ reducedMotion: e.target.checked })}
+            />
+          </label>
           <div className="field-row">
             <label className="field-label">
               <span>桌宠平时透明度（越低越不挡视线）</span>
@@ -740,6 +927,42 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               onChange={(e) => onUpdateSettings({ liveWatchOnlyInGame: e.target.checked })}
             />
           </label>
+          {inElectron && displays.length > 0 && (
+            <div className="field-row">
+              <label className="field-label">
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                  <Monitor size={12} color="var(--accent-teal)" />
+                  伴看与截屏目标显示器
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  style={{ padding: '2px 7px', fontSize: 11 }}
+                  onClick={() => void refreshDisplays()}
+                >
+                  <RefreshCw size={11} />
+                  刷新屏幕
+                </button>
+              </label>
+              <select
+                className="select"
+                value={settings.liveWatchDisplayId ?? ''}
+                onChange={(e) =>
+                  onUpdateSettings({
+                    liveWatchDisplayId: e.target.value === '' ? null : Number(e.target.value),
+                  })
+                }
+              >
+                <option value="">跟随桌宠所在屏幕（默认）</option>
+                {displays.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.label}
+                    {d.isPetDisplay ? ' · 当前桌宠屏' : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
           <label className="toggle-row">
             <span>端侧出红 / 残血 150ms 秒级快触发（伴看期间零闪烁、不耗 Token）</span>
             <input
@@ -795,6 +1018,161 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               <option value="normal">标准自适应（推荐 · 日常开黑滤除敲键盘）</option>
               <option value="high">高灵敏度（夜深轻声耳语也能唤醒）</option>
             </select>
+          </div>
+          <div className="field-row">
+            <label className="field-label">
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                <Mic size={12} color="var(--accent-teal)" />
+                连麦 / 按住说话麦克风设备
+              </span>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                style={{ padding: '2px 7px', fontSize: 11 }}
+                onClick={() => void refreshMics()}
+              >
+                <RefreshCw size={11} />
+                刷新设备
+              </button>
+            </label>
+            <select
+              className="select"
+              value={settings.preferredMicDeviceId ?? ''}
+              onChange={(e) => onUpdateSettings({ preferredMicDeviceId: e.target.value })}
+            >
+              <option value="">系统默认麦克风</option>
+              {micDevices.map((m) => (
+                <option key={m.deviceId} value={m.deviceId}>
+                  {m.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="field-row">
+            <label className="field-label">自定义连麦唤醒词（逗号/空格分隔，默认含 小麦/骇爪）</label>
+            <input
+              type="text"
+              className="input"
+              value={settings.customWakeWords ?? ''}
+              onChange={(e) => onUpdateSettings({ customWakeWords: e.target.value })}
+              placeholder="例如：晓雯, 鼠鼠, 麦子"
+            />
+          </div>
+          <div className="field-row">
+            <label className="field-label">
+              <span>VAD 触发阈值微调倍率（越高越抗背景噪音）</span>
+              <span className="mono">{(settings.handsFreeThresholdScale ?? 1.0).toFixed(2)}×</span>
+            </label>
+            <input
+              type="range"
+              min={0.65}
+              max={1.8}
+              step={0.05}
+              value={settings.handsFreeThresholdScale ?? 1.0}
+              onChange={(e) =>
+                onUpdateSettings({ handsFreeThresholdScale: Number(e.target.value) })
+              }
+            />
+          </div>
+          <div
+            style={{
+              padding: '8px 10px',
+              borderRadius: 8,
+              background: 'rgba(15, 23, 32, 0.55)',
+              border: '1px solid rgba(148, 163, 184, 0.16)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 6,
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: 8,
+              }}
+            >
+              <span style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
+                实时麦克风电平与 VAD 阈值校准
+              </span>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  style={{ padding: '3px 8px', fontSize: 11 }}
+                  onClick={() => (micTesting ? stopMicTest() : void startMicProbe(false))}
+                >
+                  {micTesting ? '停止测麦' : '开始测麦'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  style={{ padding: '3px 8px', fontSize: 11 }}
+                  disabled={calibrating}
+                  onClick={() => void startMicProbe(true)}
+                >
+                  {calibrating ? '采集中…' : '1.5s 环境底噪校准'}
+                </button>
+              </div>
+            </div>
+            <div
+              style={{
+                position: 'relative',
+                height: 10,
+                borderRadius: 999,
+                background: 'rgba(30, 41, 59, 0.9)',
+                overflow: 'hidden',
+              }}
+            >
+              <div
+                style={{
+                  width: `${Math.min(100, ((vadTelemetry?.rms ?? 0) / 0.12) * 100).toFixed(1)}%`,
+                  height: '100%',
+                  background: vadTelemetry?.isSpeaking ? 'var(--accent-emerald)' : 'var(--accent-teal)',
+                  transition: 'width 60ms linear',
+                }}
+              />
+              <div
+                title="VAD 触发阈值线"
+                style={{
+                  position: 'absolute',
+                  top: 0,
+                  bottom: 0,
+                  left: `${Math.min(99, ((vadTelemetry?.speechThreshold ?? 0.025) / 0.12) * 100).toFixed(1)}%`,
+                  width: 2,
+                  background: '#facc15',
+                }}
+              />
+            </div>
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                fontSize: 10.5,
+                color: 'var(--text-muted)',
+              }}
+            >
+              <span className="mono">
+                RMS {(vadTelemetry?.rms ?? 0).toFixed(4)} · 底噪{' '}
+                {(vadTelemetry?.noiseFloor ?? 0.008).toFixed(4)} · 阈值{' '}
+                {(vadTelemetry?.speechThreshold ?? 0.021).toFixed(4)}
+              </span>
+              <span
+                style={{
+                  color: vadTelemetry?.isSpeaking ? 'var(--accent-emerald)' : 'var(--text-secondary)',
+                }}
+              >
+                {vadTelemetry
+                  ? vadTelemetry.isSpeaking
+                    ? '● 触发收音'
+                    : '○ 静默监听'
+                  : '未监测'}
+              </span>
+            </div>
+            {calibrationMsg && (
+              <div style={{ fontSize: 11, color: 'var(--accent-teal)' }}>{calibrationMsg}</div>
+            )}
           </div>
         </div>
         <label className="toggle-row" style={{ marginBottom: 8 }}>

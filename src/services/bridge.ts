@@ -3,6 +3,7 @@ import type {
   BlackSiteProfit,
   ChatRequestPayload,
   DailyPasswordBundle,
+  DisplayInfo,
   EnvKeyStatus,
   GameProcessStatus,
   MarketItemPrice,
@@ -21,6 +22,7 @@ interface ElectronBridgeApi {
   setManualClickThrough: (enabled: boolean) => Promise<boolean>;
   setAutoLaunch: (enabled: boolean) => Promise<boolean>;
   getGameStatus: () => Promise<GameProcessStatus>;
+  listDisplays?: () => Promise<DisplayInfo[]>;
   captureActiveScreen: (options?: ScreenCaptureOptions) => Promise<ScreenCaptureResult>;
   fetchPasswords: (
     config: DataSourceConfig,
@@ -110,6 +112,14 @@ export const runtimeBridge = {
       checkedAt: Date.now(),
       mode: 'web-simulation',
     };
+  },
+
+  async listDisplays(): Promise<DisplayInfo[]> {
+    const eb = getElectronBridge();
+    if (eb && typeof eb.listDisplays === 'function') {
+      return eb.listDisplays();
+    }
+    return [];
   },
 
   async captureActiveScreen(options?: ScreenCaptureOptions): Promise<ScreenCaptureResult> {

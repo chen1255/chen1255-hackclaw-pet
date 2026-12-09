@@ -23,7 +23,7 @@ export const OUTFIT_LIST: OutfitMeta[] = [
     id: 'ai_unified',
     label: '麦小鼠萌化版（无口罩 · 真口型 · 全套精绘）',
     shortLabel: '麦小鼠萌版',
-    tagline: '无口罩软萌麦小鼠 · 粉嫩圆鼠耳与泪痣 · 60fps 音频驱动真嘴型',
+    tagline: '无口罩软萌麦小鼠 · 精致小鼠耳 · 干净无面斑 · 60fps 音频驱动真嘴型',
     accentColor: '#34d399',
   },
   {
@@ -66,9 +66,9 @@ function sprite(
 }
 
 export const INTERACTION_SPRITES = {
-  tactical_main: './sprites/chibi_tactical_main.png',
-  red_loot_hug: './sprites/chibi_red_loot_hug.png',
-  croc_ride: './sprites/chibi_croc_ride.png',
+  tactical_main: './sprites/anim/idle_0.webp',
+  red_loot_hug: './sprites/anim/red_loot_0.webp',
+  croc_ride: './sprites/anim/croc_ride_0.webp',
 } as const;
 
 /**
@@ -78,7 +78,7 @@ export const INTERACTION_SPRITES = {
  */
 export const OUTFIT_SCENE_SPRITES: Record<OutfitId, Record<ActionId, SceneSpriteSpec>> = {
   ai_unified: {
-    wave: sprite('chibi_tactical_main.png', 'rgba(45, 212, 191, 0.36)', { scale: 1.06 }),
+    wave: sprite('anim/idle_0.webp', 'rgba(45, 212, 191, 0.36)', { scale: 1.06 }),
     decode: sprite('ms_decode.webp', 'rgba(45, 212, 191, 0.52)', {
       scale: 1.06,
       filter: 'drop-shadow(0 0 12px rgba(45, 212, 191, 0.44))',
@@ -109,7 +109,7 @@ export const OUTFIT_SCENE_SPRITES: Record<OutfitId, Record<ActionId, SceneSprite
       scale: 1.06,
       filter: 'drop-shadow(0 0 10px rgba(251, 191, 36, 0.32))',
     }),
-    empty_pockets: sprite('ms_empty_pockets.webp', 'rgba(148, 163, 184, 0.3)', {
+    empty_pockets: sprite('anim/empty_pockets_0.webp', 'rgba(148, 163, 184, 0.3)', {
       scale: 1.04,
       offsetY: 4,
     }),
@@ -130,7 +130,7 @@ export const OUTFIT_SCENE_SPRITES: Record<OutfitId, Record<ActionId, SceneSprite
       scale: 1.06,
       filter: 'drop-shadow(0 0 12px rgba(244, 114, 182, 0.4))',
     }),
-    unbox: sprite('ms_unbox.webp', 'rgba(52, 211, 153, 0.56)', {
+    unbox: sprite('anim/unbox_0.webp', 'rgba(52, 211, 153, 0.56)', {
       scale: 1.08,
       filter: 'drop-shadow(0 0 16px rgba(52, 211, 153, 0.48))',
     }),

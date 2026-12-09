@@ -25,7 +25,9 @@ export type PetInteractionAnim =
   | 'wooden_fish'
   | 'dagger_trick'
   | 'bush_peek'
-  | 'safebox_stuff';
+  | 'safebox_stuff'
+  | 'show_chess'
+  | 'show_ventilator';
 
 const preloadedOutfits = new Set<OutfitId>();
 let sharedInteractionSpritesPreloaded = false;
@@ -81,6 +83,7 @@ interface HackclawAvatarProps {
   facingDir?: 'left' | 'right';
   dragTiltDeg?: number;
   justLanded?: boolean;
+  reducedMotion?: boolean;
   onFallbackToChibi?: () => void;
 }
 
@@ -89,13 +92,45 @@ export const LIP_SYNC_TALK_ACTIONS = new Set<ActionId>([
   'decode',
   'headphones',
   'stretch',
-  'unbox',
 ]);
 
 export function resolveSpeakingMouthFrame(mouthOpen: number): 0 | 1 | 2 | 3 {
   if (!Number.isFinite(mouthOpen) || mouthOpen < 0.11) return 0;
   if (mouthOpen < 0.28) return 1;
   if (mouthOpen < 0.52) return 2;
+  return 3;
+}
+
+export function resolveSpeakingMouthFrameWithHysteresis(
+  mouthOpen: number,
+  prevFrame: 0 | 1 | 2 | 3,
+): 0 | 1 | 2 | 3 {
+  if (!Number.isFinite(mouthOpen) || mouthOpen <= 0.02) return 0;
+  const H = 0.035;
+  const t1 = 0.11;
+  const t2 = 0.28;
+  const t3 = 0.52;
+  if (prevFrame === 0) {
+    if (mouthOpen >= t3) return 3;
+    if (mouthOpen >= t2) return 2;
+    if (mouthOpen >= t1 + H) return 1;
+    return 0;
+  }
+  if (prevFrame === 1) {
+    if (mouthOpen < t1 - H) return 0;
+    if (mouthOpen >= t3) return 3;
+    if (mouthOpen >= t2 + H) return 2;
+    return 1;
+  }
+  if (prevFrame === 2) {
+    if (mouthOpen < t1 - H) return 0;
+    if (mouthOpen < t2 - H) return 1;
+    if (mouthOpen >= t3 + H) return 3;
+    return 2;
+  }
+  if (mouthOpen < t1 - H) return 0;
+  if (mouthOpen < t2 - H) return 1;
+  if (mouthOpen < t3 - H) return 2;
   return 3;
 }
 
@@ -115,6 +150,7 @@ const PhotoSceneFxOverlay: React.FC<{
   isNightSleepy?: boolean;
   isDropTarget?: boolean;
   isCursorNear?: boolean;
+  forceShowProps?: boolean;
 }> = ({
   actionId,
   emotion,
@@ -127,6 +163,7 @@ const PhotoSceneFxOverlay: React.FC<{
   isNightSleepy = false,
   isDropTarget = false,
   isCursorNear = false,
+  forceShowProps = false,
 }) => {
   const accent =
     outfit === 'crimson_horn'
@@ -137,9 +174,9 @@ const PhotoSceneFxOverlay: React.FC<{
           ? '#34d399'
           : '#2dd4bf';
 
-  // The 14 bespoke AI-unified sprites already include hand-drawn scene props (decoder, headset,
-  // Heart of Africa, medkit, tea cup, Mandelbrick, etc.), so only render the live voice arc!
-  const showBuiltInProps = outfit !== 'ai_unified';
+  // The 14 bespoke AI-unified bitmaps already include hand-drawn scene props (decoder, headset,
+  // Heart of Africa, medkit, tea cup, Mandelbrick, etc.), unless vector chibi mode requests props!
+  const showBuiltInProps = forceShowProps || outfit !== 'ai_unified';
 
   return (
     <svg
@@ -684,24 +721,70 @@ const PhotoSceneFxOverlay: React.FC<{
         </g>
       )}
 
-      {/* 14. Season Event: Glowing Supply Crate + Festive Sparkles */}
-      {actionId === 'unbox' && (
-        <g>
-          <g transform="translate(48 164)" className="hc-float-particle">
-            <rect x="-18" y="-12" width="36" height="26" rx="5" fill="#1e293b" stroke="#facc15" strokeWidth="2.2" />
-            <line x1="-18" y1="-2" x2="18" y2="-2" stroke="#2dd4bf" strokeWidth="2" />
-            <rect x="-5" y="-6" width="10" height="8" rx="2" fill="#facc15" />
+      {/* 14. Season Event / Safebox Stuff: Delta Force 3x3 Tactical Safebox + Red Loot Sparkle */}
+      {(actionId === 'unbox' || interaction === 'safebox_stuff') && (() => {
+        const isSeasonalMint = outfit === 'ai_unified';
+        const shellFill = isSeasonalMint ? '#f8fafc' : '#1e293b';
+        const trimStroke = isSeasonalMint ? '#2dd4bf' : '#facc15';
+        const innerFill = isSeasonalMint ? '#0f172a' : '#090d16';
+        const beamFill = isSeasonalMint ? 'rgba(94, 234, 212, 0.28)' : 'rgba(250, 204, 21, 0.25)';
+        return (
+          <g>
+            <g transform="translate(46 164)" className="hc-float-particle">
+              {/* Opened angled lid + celebratory loot glow beam */}
+              <polygon points="-17,-10 -12,-24 12,-24 17,-10" fill={beamFill} />
+              <path
+                d="M-19 -8 L-14 -19 L14 -19 L19 -8 Z"
+                fill={shellFill}
+                stroke="#3d3835"
+                strokeWidth="1.8"
+                strokeLinejoin="round"
+              />
+              {/* Safebox 3x3 body + inner grid tray */}
+              <rect x="-19" y="-9" width="38" height="27" rx="4.5" fill={innerFill} stroke="#3d3835" strokeWidth="2" />
+              {/* Corner brackets */}
+              <path
+                d="M-18 -2 L-18 -8 L-11 -8 M11 -8 L18 -8 L18 -2 M-18 11 L-18 17 L-11 17 M11 17 L18 17 L18 11"
+                fill="none"
+                stroke={trimStroke}
+                strokeWidth="2.4"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+              {/* 3x3 inner grid cells */}
+              {[0, 1, 2].map((row) =>
+                [0, 1, 2].map((col) => {
+                  const isRedGlint = row === 0 && col === 1;
+                  return (
+                    <rect
+                      key={`${row}-${col}`}
+                      x={-13.5 + col * 9.5}
+                      y={-4.5 + row * 7}
+                      width="7.8"
+                      height="5.4"
+                      rx="1.2"
+                      fill={isRedGlint ? 'rgba(239, 68, 68, 0.45)' : 'rgba(255, 255, 255, 0.1)'}
+                      stroke={isRedGlint ? '#f87171' : trimStroke}
+                      strokeWidth="0.9"
+                    />
+                  );
+                })
+              )}
+              {/* Red collectible diamond glint + status LED */}
+              <polygon points="0,-17 5,-11 0,-5 -5,-11" fill="#ef4444" stroke="#fecaca" strokeWidth="1" />
+              <circle cx="13" cy="-5" r="1.5" fill={isSeasonalMint ? '#facc15' : '#2dd4bf'} />
+            </g>
+            <path
+              className="hc-float-particle"
+              d="M192 42 L195 34 L198 42 L206 45 L198 48 L195 56 L192 48 L184 45 Z"
+              fill="#facc15"
+              stroke="#3d3835"
+              strokeWidth="1.2"
+            />
+            <circle cx="44" cy="54" r="4" fill="#2dd4bf" className="hc-float-particle" />
           </g>
-          <path
-            className="hc-float-particle"
-            d="M192 42 L195 34 L198 42 L206 45 L198 48 L195 56 L192 48 L184 45 Z"
-            fill="#facc15"
-            stroke="#3d3835"
-            strokeWidth="1.2"
-          />
-          <circle cx="44" cy="54" r="4" fill="#2dd4bf" className="hc-float-particle" />
-        </g>
-      )}
+        );
+      })()}
 
       {/* Subtle mood tag badge if ecstatic without explicit takeoff */}
       {emotion === 'ecstatic' && actionId !== 'takeoff' && (
@@ -745,12 +828,15 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
   facingDir = 'left',
   dragTiltDeg = 0,
   justLanded = false,
+  reducedMotion = false,
   onFallbackToChibi,
 }) => {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const isAnimeMode = avatarMode !== 'chibi_svg';
   const [mouthOpen, setMouthOpen] = useState(0);
   const [mouthFrame, setMouthFrame] = useState<0 | 1 | 2 | 3>(0);
+  const mouthFrameRef = useRef<0 | 1 | 2 | 3>(0);
+  const lastMouthSwitchAtRef = useRef(0);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [isBlinking, setIsBlinking] = useState(false);
   const [isSquishing, setIsSquishing] = useState(false);
@@ -772,7 +858,7 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
     };
   }, [squishPulseId]);
 
-  // Subscribe to real-time 60fps lip-sync directly via CSS vars in anime mode so parent & sprite re-renders stay minimal
+  // Subscribe to real-time 60fps lip-sync directly via CSS vars in anime mode with hysteresis + 55ms dwell
   useEffect(() => {
     return voiceEngine.subscribeLipSync((amp, speaking) => {
       setIsSpeaking((prev) => (prev === speaking ? prev : speaking));
@@ -792,8 +878,20 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
         el.style.setProperty('--hc-aura-opacity', auraOpacity.toFixed(3));
       }
       if (isAnimeMode) {
-        const nextFrame = resolveSpeakingMouthFrame(amp);
-        setMouthFrame((prev) => (prev === nextFrame ? prev : nextFrame));
+        if (!speaking) {
+          if (mouthFrameRef.current !== 0) {
+            mouthFrameRef.current = 0;
+            setMouthFrame(0);
+          }
+          return;
+        }
+        const candidate = resolveSpeakingMouthFrameWithHysteresis(amp, mouthFrameRef.current);
+        const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        if (candidate !== mouthFrameRef.current && now - lastMouthSwitchAtRef.current >= 55) {
+          mouthFrameRef.current = candidate;
+          lastMouthSwitchAtRef.current = now;
+          setMouthFrame(candidate);
+        }
       } else {
         setMouthOpen(amp);
       }
@@ -825,6 +923,16 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
 
   // Subtle eye gaze + 3D look-at tilt throttled by rAF and written directly to CSS vars in anime mode
   useEffect(() => {
+    if (reducedMotion) {
+      const el = stageRef.current;
+      if (el) {
+        el.style.setProperty('--hc-tilt-rx', '0deg');
+        el.style.setProperty('--hc-tilt-ry', '0deg');
+        el.style.setProperty('--hc-lean-deg', '0deg');
+      }
+      return;
+    }
+
     let pendingEvent: { x: number; y: number } | null = null;
     let rafId: number | null = null;
 
@@ -865,7 +973,46 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
       window.removeEventListener('mousemove', handleMove);
       if (rafId !== null) window.cancelAnimationFrame(rafId);
     };
-  }, [isAnimeMode]);
+  }, [isAnimeMode, reducedMotion]);
+
+  // Subtle autonomous idle head glance every 9–15s when resting
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!isAnimeMode || reducedMotion || isSpeaking || combatQuietActive || interaction !== 'none') {
+      if (el) el.style.setProperty('--hc-idle-glance', '0deg');
+      return;
+    }
+
+    let cancelled = false;
+    let waitTimer = 0;
+    let resetTimer = 0;
+    let dir = 1;
+
+    const scheduleGlance = () => {
+      const waitMs = 9000 + Math.random() * 6000;
+      waitTimer = window.setTimeout(() => {
+        if (cancelled) return;
+        const target = stageRef.current;
+        if (target) {
+          target.style.setProperty('--hc-idle-glance', `${(dir * 2.4).toFixed(1)}deg`);
+        }
+        dir *= -1;
+        resetTimer = window.setTimeout(() => {
+          if (cancelled) return;
+          stageRef.current?.style.setProperty('--hc-idle-glance', '0deg');
+          scheduleGlance();
+        }, 1500);
+      }, waitMs);
+    };
+
+    scheduleGlance();
+    return () => {
+      cancelled = true;
+      window.clearTimeout(waitTimer);
+      window.clearTimeout(resetTimer);
+      stageRef.current?.style.setProperty('--hc-idle-glance', '0deg');
+    };
+  }, [isAnimeMode, reducedMotion, isSpeaking, combatQuietActive, interaction]);
 
   useEffect(() => {
     if (isAnimeMode) {
@@ -882,10 +1029,11 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
         interaction === 'wooden_fish' ||
         interaction === 'dagger_trick' ||
         interaction === 'bush_peek' ||
-        interaction === 'safebox_stuff';
+        interaction === 'safebox_stuff' ||
+        interaction === 'show_chess' ||
+        interaction === 'show_ventilator';
       return standaloneMeme ? interaction : null;
     }
-    if (interaction === 'cheek_pinch') return 'headpat';
     if (interaction === 'sleepy_doze') return 'sleepy_doze';
     if (interaction !== 'none') return interaction;
     if (isSpeaking && LIP_SYNC_TALK_ACTIONS.has(actionId)) return 'talk';
@@ -896,6 +1044,8 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
     if (actionId === 'cheer_coins') return 'cheer_coins';
     if (actionId === 'hold_head') return 'hold_head';
     if (actionId === 'pass_water') return 'pass_water';
+    if (actionId === 'unbox') return 'unbox';
+    if (actionId === 'empty_pockets') return 'empty_pockets';
     return null;
   })();
 
@@ -944,7 +1094,8 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
   const [ghostLayer, setGhostLayer] = useState<{ id: number; src: string } | null>(null);
 
   useEffect(() => {
-    if (!isAnimeMode) {
+    if (!isAnimeMode || reducedMotion) {
+      setGhostLayer(null);
       lastClipGroupRef.current = clipGroupKey;
       lastSrcRef.current = activeSrc;
       return;
@@ -961,7 +1112,7 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
     }
     lastClipGroupRef.current = clipGroupKey;
     lastSrcRef.current = activeSrc;
-  }, [isAnimeMode, clipGroupKey, activeSrc]);
+  }, [isAnimeMode, reducedMotion, clipGroupKey, activeSrc]);
 
   // ==================== MODE 1: Multi-Frame Animated 2D Chibi Sprite Engine (Default) ====================
   if (isAnimeMode) {
@@ -987,7 +1138,11 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
                         ? 'rgba(74, 222, 128, 0.3)'
                         : interaction === 'safebox_stuff'
                           ? 'rgba(52, 211, 153, 0.4)'
-                          : baseSpec.auraColor;
+                          : interaction === 'show_chess'
+                            ? 'rgba(250, 204, 21, 0.44)'
+                            : interaction === 'show_ventilator'
+                              ? 'rgba(56, 189, 248, 0.42)'
+                              : baseSpec.auraColor;
 
     const proximityScale = isDropTarget ? 1.05 : isCursorNear ? 1.02 : 1;
     // Croc sprite naturally faces LEFT, so flip horizontally when walking RIGHT
@@ -1028,6 +1183,7 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
       interaction !== 'none' ? `hc-interact-${interaction}` : '',
       justLanded ? 'hc-just-landed' : '',
       isSpeaking ? 'hc-speaking' : '',
+      reducedMotion ? 'hc-reduced-motion' : '',
     ]
       .filter(Boolean)
       .join(' ');
@@ -1104,12 +1260,13 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
   // ==================== MODE 2: Maskless Mai Xiaoshu 2D Vector Chibi Rig ====================
   const isInkCloud = outfit === 'ink_cloud';
   const isCrimson = outfit === 'crimson_horn';
+  const isAiUnified = outfit === 'ai_unified';
 
   const outlineColor = '#3c3633';
   const accentPrimary = isCrimson ? '#ef4444' : isInkCloud ? '#f59e0b' : '#2dd4bf';
   const eyeIris = isCrimson ? '#9e6b78' : isInkCloud ? '#8d7cb2' : '#a47ec4';
-  const topMain = isCrimson ? '#c94c42' : isInkCloud ? '#23242b' : '#6d745a';
-  const topSecondary = isCrimson ? '#2d282b' : isInkCloud ? '#ebe6dc' : '#586772';
+  const topMain = isAiUnified ? '#f3f6f4' : isCrimson ? '#c94c42' : isInkCloud ? '#23242b' : '#6d745a';
+  const topSecondary = isAiUnified ? '#99f6e4' : isCrimson ? '#2d282b' : isInkCloud ? '#ebe6dc' : '#586772';
 
   const isStarryEyes = actionId === 'takeoff' || emotion === 'ecstatic';
   const isHappyCrescent =
@@ -1226,10 +1383,10 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
               strokeLinecap="round"
             />
             <g transform={`translate(0 ${isSpeaking ? (-mouthOpen * 3.5).toFixed(1) : '0'})`}>
-              <circle cx="64" cy="48" r="24" fill="url(#hc-hair-silver)" stroke={outlineColor} strokeWidth="3.8" />
-              <ellipse cx="66" cy="50" rx="14" ry="13" fill="#fbcfe8" />
-              <circle cx="176" cy="48" r="24" fill="url(#hc-hair-silver)" stroke={outlineColor} strokeWidth="3.8" />
-              <ellipse cx="174" cy="50" rx="14" ry="13" fill="#fbcfe8" />
+              <circle cx="74" cy="48" r="15.5" fill="url(#hc-hair-silver)" stroke={outlineColor} strokeWidth="3.4" />
+              <ellipse cx="75.5" cy="49.5" rx="8.8" ry="8.2" fill="#fbcfe8" />
+              <circle cx="166" cy="48" r="15.5" fill="url(#hc-hair-silver)" stroke={outlineColor} strokeWidth="3.4" />
+              <ellipse cx="164.5" cy="49.5" rx="8.8" ry="8.2" fill="#fbcfe8" />
             </g>
           </g>
         )}
@@ -1245,13 +1402,13 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
 
         {/* Legs & Boots */}
         <g>
-          <path d="M95 198 L94 222 C94 226 111 226 111 222 L112 198 Z" fill="#2e2d32" stroke={outlineColor} strokeWidth="3.5" />
-          <path d="M128 198 L129 222 C129 226 146 226 146 222 L145 198 Z" fill="#2e2d32" stroke={outlineColor} strokeWidth="3.5" />
-          <rect x="92" y="216" width="21" height="10" rx="4" fill="#3f3b3a" stroke={outlineColor} strokeWidth="3" />
-          <rect x="127" y="216" width="21" height="10" rx="4" fill="#3f3b3a" stroke={outlineColor} strokeWidth="3" />
+          <path d="M95 198 L94 222 C94 226 111 226 111 222 L112 198 Z" fill={isAiUnified ? '#f8fafc' : '#2e2d32'} stroke={outlineColor} strokeWidth="3.5" />
+          <path d="M128 198 L129 222 C129 226 146 226 146 222 L145 198 Z" fill={isAiUnified ? '#f8fafc' : '#2e2d32'} stroke={outlineColor} strokeWidth="3.5" />
+          <rect x="92" y="216" width="21" height="10" rx="4" fill={isAiUnified ? '#5eead4' : '#3f3b3a'} stroke={outlineColor} strokeWidth="3" />
+          <rect x="127" y="216" width="21" height="10" rx="4" fill={isAiUnified ? '#5eead4' : '#3f3b3a'} stroke={outlineColor} strokeWidth="3" />
         </g>
 
-        {/* Torso & Outfit (strictly matched to user's 3 reference outfits!) */}
+        {/* Torso & Outfit */}
         <g>
           {/* Base shirt/sleeves */}
           <path
@@ -1260,6 +1417,42 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
             stroke={outlineColor}
             strokeWidth="3.8"
           />
+
+          {/* Cute V2 Ai-Unified: Cream Cropped Hoodie + Mint Bow + Dark Pleated Mini Skirt */}
+          {isAiUnified && (
+            <g>
+              <path
+                d="M84 154 C84 148 156 148 156 154 L158 186 Q120 191 82 186 Z"
+                fill="#f8fafc"
+                stroke={outlineColor}
+                strokeWidth="3.4"
+                strokeLinejoin="round"
+              />
+              <path
+                d="M83 180 Q120 185 157 180 L158 187 Q120 192 82 187 Z"
+                fill="#5eead4"
+                stroke={outlineColor}
+                strokeWidth="2.2"
+              />
+              {/* Collar mint ribbon bow + twin drawstrings + tiny gold star charm */}
+              <path d="M104 154 Q120 163 136 154 L130 168 L110 168 Z" fill="#2dd4bf" stroke={outlineColor} strokeWidth="2.4" strokeLinejoin="round" />
+              <line x1="115" y1="167" x2="112" y2="180" stroke="#5eead4" strokeWidth="2.8" strokeLinecap="round" />
+              <line x1="125" y1="167" x2="128" y2="180" stroke="#5eead4" strokeWidth="2.8" strokeLinecap="round" />
+              <circle cx="120" cy="160" r="3.4" fill="#fde047" stroke={outlineColor} strokeWidth="1.5" />
+              {/* Pleated mini skirt */}
+              <path
+                d="M82 186 L158 186 L166 206 L74 206 Z"
+                fill="#334155"
+                stroke={outlineColor}
+                strokeWidth="3.2"
+                strokeLinejoin="round"
+              />
+              <path d="M96 187 L92 205 M112 187 L110 206 M128 187 L130 206 M144 187 L148 205" stroke="#1e293b" strokeWidth="2.2" strokeLinecap="round" />
+              {/* Mini glowing cyan data-dagger charm pinned to right skirt waistband */}
+              <path d="M150 189 L157 201 L146 202 Z" fill="#2dd4bf" stroke={outlineColor} strokeWidth="1.8" strokeLinejoin="round" />
+              <circle cx="150" cy="188" r="2.6" fill="#fde047" stroke={outlineColor} strokeWidth="1.2" />
+            </g>
+          )}
 
           {/* Tactical: Striped Gray Scarf + Olive Chest Rig with 2 Tucked Knives */}
           {outfit === 'tactical' && (
@@ -1324,17 +1517,17 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
         {/* Left & Right Arms + Scene Props */}
         {actionId === 'hold_head' ? (
           <g>
-            <path d="M84 166 C66 146 66 112 84 96" fill="none" stroke="#f9e3da" strokeWidth="13" strokeLinecap="round" />
-            <path d="M156 166 C174 146 174 112 156 96" fill="none" stroke="#f9e3da" strokeWidth="13" strokeLinecap="round" />
-            <circle cx="84" cy="96" r="8" fill="#454347" stroke={outlineColor} strokeWidth="2.6" />
-            <circle cx="156" cy="96" r="8" fill="#454347" stroke={outlineColor} strokeWidth="2.6" />
+            <path d="M84 166 C66 146 66 112 84 96" fill="none" stroke={isAiUnified ? '#f8fafc' : '#f9e3da'} strokeWidth="13" strokeLinecap="round" />
+            <path d="M156 166 C174 146 174 112 156 96" fill="none" stroke={isAiUnified ? '#f8fafc' : '#f9e3da'} strokeWidth="13" strokeLinecap="round" />
+            <circle cx="84" cy="96" r="8" fill={isAiUnified ? '#fde4da' : '#454347'} stroke={outlineColor} strokeWidth="2.6" />
+            <circle cx="156" cy="96" r="8" fill={isAiUnified ? '#fde4da' : '#454347'} stroke={outlineColor} strokeWidth="2.6" />
           </g>
         ) : actionId === 'stretch' ? (
           <g>
-            <path d="M84 164 C66 132 64 98 80 76" fill="none" stroke="#f9e3da" strokeWidth="12" strokeLinecap="round" />
-            <path d="M156 164 C174 132 176 98 160 76" fill="none" stroke="#f9e3da" strokeWidth="12" strokeLinecap="round" />
-            <circle cx="80" cy="76" r="7.5" fill="#454347" stroke={outlineColor} strokeWidth="2.4" />
-            <circle cx="160" cy="76" r="7.5" fill="#454347" stroke={outlineColor} strokeWidth="2.4" />
+            <path d="M84 164 C66 132 64 98 80 76" fill="none" stroke={isAiUnified ? '#f8fafc' : '#f9e3da'} strokeWidth="12" strokeLinecap="round" />
+            <path d="M156 164 C174 132 176 98 160 76" fill="none" stroke={isAiUnified ? '#f8fafc' : '#f9e3da'} strokeWidth="12" strokeLinecap="round" />
+            <circle cx="80" cy="76" r="7.5" fill={isAiUnified ? '#fde4da' : '#454347'} stroke={outlineColor} strokeWidth="2.4" />
+            <circle cx="160" cy="76" r="7.5" fill={isAiUnified ? '#fde4da' : '#454347'} stroke={outlineColor} strokeWidth="2.4" />
           </g>
         ) : (
           <g>
@@ -1342,11 +1535,11 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
             <path
               d="M84 166 C70 176 68 188 76 194"
               fill="none"
-              stroke={topSecondary}
+              stroke={isAiUnified ? '#f8fafc' : topSecondary}
               strokeWidth="12"
               strokeLinecap="round"
             />
-            <circle cx="76" cy="194" r="8" fill="#454347" stroke={outlineColor} strokeWidth="2.6" />
+            <circle cx="76" cy="194" r="8" fill={isAiUnified ? '#fde4da' : '#454347'} stroke={outlineColor} strokeWidth="2.6" />
 
             {/* Right arm (raised for wave/cheer/takeoff/decode/pass_water) */}
             <g className={actionId === 'wave' ? 'hc-arm-wave' : ''}>
@@ -1357,7 +1550,7 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
                     : 'M156 166 C170 176 172 188 164 194'
                 }
                 fill="none"
-                stroke="#f9e3da"
+                stroke={isAiUnified ? '#f8fafc' : '#f9e3da'}
                 strokeWidth="12"
                 strokeLinecap="round"
               />
@@ -1373,7 +1566,7 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
                     : 194
                 }
                 r="8"
-                fill="#454347"
+                fill={isAiUnified ? '#fde4da' : '#454347'}
                 stroke={outlineColor}
                 strokeWidth="2.6"
               />
@@ -1439,10 +1632,9 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
             )}
           </g>
 
-          {/* Signature Mai Xiaoshu tear beauty mark & soft rosy blush */}
+          {/* Soft rosy blush (clean face, no under-eye spot) */}
           <ellipse cx="83" cy="126" rx="9" ry="5" fill="#fb7185" opacity={isBlush ? 0.55 : 0.34} />
           <ellipse cx="157" cy="126" rx="9" ry="5" fill="#fb7185" opacity={isBlush ? 0.55 : 0.34} />
-          <path d="M153 121 Q156.5 126 153 129 Q149.5 126 153 121 Z" fill="#1e1b18" />
 
           {/* Completely Maskless Cute Expressive Anime Mouse Mouth (real-time audio lip-sync) */}
           {isSpeaking ? (
@@ -1508,8 +1700,8 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
           <circle cx="99" cy="68" r="4.5" fill="#ffffff" opacity="0.9" />
           <ellipse cx="152" cy="58" rx="9" ry="6.5" fill="#ffffff" opacity="0.88" />
 
-          {/* Tactical Left-Side Small Braid (Photo 2 & 7!) */}
-          {outfit === 'tactical' && (
+          {/* Left-Side Small Braid */}
+          {(outfit === 'tactical' || isAiUnified) && (
             <path
               d="M72 58 C64 68 68 78 60 88 C66 96 60 106 64 116"
               fill="none"
@@ -1548,6 +1740,8 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
           isSpeaking={isSpeaking}
           mouthOpen={mouthOpen}
           outfit={outfit}
+          interaction={interaction}
+          forceShowProps
         />
       </g>
     </svg>

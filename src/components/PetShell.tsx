@@ -3,11 +3,13 @@ import {
   Bell,
   Coffee,
   CornerUpRight,
+  Crown,
   Dices,
   Eye,
   Gem,
   Ghost,
   Heart,
+  HeartPulse,
   KeyRound,
   Lock,
   MessageSquare,
@@ -55,6 +57,7 @@ interface PetShellProps {
   combatQuietActive?: boolean;
   handsFreeStatus?: HandsFreeStatus;
   externalTag?: { id: number; text: string } | null;
+  externalInteraction?: { id: number; interaction: PetInteractionAnim; durationMs?: number } | null;
   isCapturingScreen?: boolean;
   drawerOpen: boolean;
   onPositionChange?: (pos: PetPositionState) => void;
@@ -96,6 +99,7 @@ export const PetShell: React.FC<PetShellProps> = ({
   combatQuietActive = false,
   handsFreeStatus = 'off',
   externalTag = null,
+  externalInteraction = null,
   isCapturingScreen = false,
   drawerOpen,
   onPositionChange,
@@ -195,6 +199,11 @@ export const PetShell: React.FC<PetShellProps> = ({
       }, durationMs);
     }
   }, []);
+
+  useEffect(() => {
+    if (!externalInteraction) return;
+    triggerTimedInteraction(externalInteraction.interaction, externalInteraction.durationMs ?? 4000);
+  }, [externalInteraction, triggerTimedInteraction]);
 
   const triggerWoodenFishKnock = useCallback(() => {
     luckCountRef.current += 1;
@@ -682,6 +691,7 @@ export const PetShell: React.FC<PetShellProps> = ({
           facingDir={facingDir}
           dragTiltDeg={dragTiltDeg}
           justLanded={justLanded}
+          reducedMotion={Boolean(settings.reducedMotion)}
           onFallbackToChibi={onFallbackToChibi}
         />
 
@@ -846,6 +856,34 @@ export const PetShell: React.FC<PetShellProps> = ({
           </button>
           <button
             type="button"
+            className={`pet-ctx-item ${interaction === 'show_chess' ? 'active' : ''}`}
+            onClick={() => {
+              setMenuOpen(false);
+              triggerSquishPulse();
+              if (!settings.ttsMuted) voiceEngine.playRedLootChime(settings.ttsVolume);
+              showFloatingTag('出纵横棋盘啦! ♟️');
+              triggerTimedInteraction('show_chess', 4000);
+            }}
+          >
+            <Crown size={12} color="#facc15" />
+            <span>举纵横棋盘</span>
+          </button>
+          <button
+            type="button"
+            className={`pet-ctx-item ${interaction === 'show_ventilator' ? 'active' : ''}`}
+            onClick={() => {
+              setMenuOpen(false);
+              triggerSquishPulse();
+              if (!settings.ttsMuted) voiceEngine.playRedLootChime(settings.ttsVolume);
+              showFloatingTag('出复苏呼吸机啦! 🏥');
+              triggerTimedInteraction('show_ventilator', 4000);
+            }}
+          >
+            <HeartPulse size={12} color="#38bdf8" />
+            <span>举呼吸机</span>
+          </button>
+          <button
+            type="button"
             className="pet-ctx-item"
             onClick={() => {
               setMenuOpen(false);
@@ -873,7 +911,7 @@ export const PetShell: React.FC<PetShellProps> = ({
             }}
           >
             <Sparkles size={12} color="#86efac" />
-            <span>{interaction === 'croc_ride' ? '停下鳄鱼' : '骑小鳄鱼'}</span>
+            <span>{interaction === 'croc_ride' ? '停下小马' : '骑小马巡逻'}</span>
           </button>
           <button
             type="button"

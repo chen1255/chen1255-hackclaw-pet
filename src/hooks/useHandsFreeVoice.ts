@@ -3,6 +3,7 @@ import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import {
   AdaptiveVoiceDetector,
   matchesWakeWord,
+  parseCustomWakeWords,
   shouldAttachScreenForUtterance,
 } from '@shared/vadDetector';
 import { hasActiveQwenEnvKey, resolveActiveQwenApiKey } from '@shared/qwenProfile';
@@ -73,6 +74,8 @@ export function useHandsFreeVoice({
   const transcribingRef = useRef(false);
   const toggleHandsFreeVoiceRef = useRef<() => void>(() => {});
   const autoAppliedRef = useRef(false);
+  const lastTelemetryEmitRef = useRef(0);
+  const prevMicDeviceRef = useRef<string | undefined>(settings.preferredMicDeviceId);
 
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
@@ -89,6 +92,7 @@ export function useHandsFreeVoice({
     enabledRef.current = false;
     setHandsFreeEnabled(false);
     setHandsFreeStatus('off');
+    voiceEngine.emitVadTelemetry(null);
     if (workletNodeRef.current) {
       try {
         workletNodeRef.current.disconnect();
@@ -130,6 +134,11 @@ export function useHandsFreeVoice({
       if (!enabledRef.current || !detectorRef.current) return;
       const isAssistantSpeaking = voiceEngine.isCurrentlySpeaking();
       const events = detectorRef.current.push(pcm, isAssistantSpeaking);
+      const nowPerf = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      if (nowPerf - lastTelemetryEmitRef.current >= 100) {
+        lastTelemetryEmitRef.current = nowPerf;
+        voiceEngine.emitVadTelemetry(detectorRef.current.getTelemetry('hands_free'));
+      }
 
       for (const ev of events) {
         if (ev.type === 'barge_in') {
@@ -157,7 +166,11 @@ export function useHandsFreeVoice({
               );
               const transcript = res.text?.trim() || '';
               if (res.ok && transcript) {
-                if (curSettings.handsFreeRequireWakeWord && !matchesWakeWord(transcript)) {
+                const customWake = parseCustomWakeWords(curSettings.customWakeWords);
+                if (
+                  curSettings.handsFreeRequireWakeWord &&
+                  !matchesWakeWord(transcript, customWake)
+                ) {
                   return;
                 }
                 const wantsVision =
@@ -165,7 +178,9 @@ export function useHandsFreeVoice({
                   (shouldAttachScreenForUtterance(transcript) ||
                     Boolean(curSettings.handsFreeAlwaysAttachScreen));
                 if (wantsVision) {
-                  const cap = await runtimeBridge.captureActiveScreen();
+                  const cap = await runtimeBridge.captureActiveScreen({
+                    displayId: curSettings.liveWatchDisplayId ?? undefined,
+                  });
                   if (cap.ok && cap.dataUrl) {
                     await handleSendRef.current(transcript, cap.dataUrl, {
                       visionMode: 'live_screen',
@@ -196,11 +211,13 @@ export function useHandsFreeVoice({
     await stopMonitor();
 
     try {
+      const preferredMic = settingsRef.current.preferredMicDeviceId?.trim();
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: {
           echoCancellation: true,
           noiseSuppression: true,
           autoGainControl: true,
+          ...(preferredMic ? { deviceId: { ideal: preferredMic } } : {}),
         },
       });
       streamRef.current = stream;
@@ -217,6 +234,7 @@ export function useHandsFreeVoice({
         sr,
         settingsRef.current.handsFreeSensitivity ?? 'normal',
         settingsRef.current.handsFreeAllowBargeIn !== false,
+        settingsRef.current.handsFreeThresholdScale ?? 1.0,
       );
       enabledRef.current = true;
       setHandsFreeEnabled(true);
@@ -300,6 +318,18 @@ export function useHandsFreeVoice({
   useEffect(() => {
     detectorRef.current?.setAllowBargeIn(settings.handsFreeAllowBargeIn !== false);
   }, [settings.handsFreeAllowBargeIn]);
+
+  useEffect(() => {
+    detectorRef.current?.setThresholdScale(settings.handsFreeThresholdScale ?? 1.0);
+  }, [settings.handsFreeThresholdScale]);
+
+  useEffect(() => {
+    if (prevMicDeviceRef.current === settings.preferredMicDeviceId) return;
+    prevMicDeviceRef.current = settings.preferredMicDeviceId;
+    if (enabledRef.current) {
+      void startMonitor();
+    }
+  }, [settings.preferredMicDeviceId, startMonitor]);
 
   useEffect(() => {
     toggleHandsFreeVoiceRef.current = handleToggleHandsFreeVoice;

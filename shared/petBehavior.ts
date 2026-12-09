@@ -47,6 +47,8 @@ export interface AutonomousMiniShow {
     | 'dagger_trick'
     | 'wooden_fish'
     | 'safebox_stuff'
+    | 'show_chess'
+    | 'show_ventilator'
     | 'tea_heal'
     | 'sleepy_doze';
   tag: string;
@@ -58,6 +60,8 @@ const DAYTIME_SHOWS: AutonomousMiniShow[] = [
   { interaction: 'dagger_trick', tag: '转转飞刀 ✨', durationMs: 3000 },
   { interaction: 'wooden_fish', tag: '偷偷攒欧气…', durationMs: 2800 },
   { interaction: 'safebox_stuff', tag: '整理小金库…', durationMs: 3000 },
+  { interaction: 'show_chess', tag: '炫耀纵横棋盘 ♟️', durationMs: 3400 },
+  { interaction: 'show_ventilator', tag: '检视复苏呼吸机 🏥', durationMs: 3400 },
   { interaction: 'tea_heal', tag: '喝口茶摸鱼 🍵', durationMs: 3200 },
 ];
 
@@ -93,7 +97,7 @@ export interface DailyLootFortune {
   tag: string;
   line: string;
   emotion: 'ecstatic' | 'happy' | 'smug';
-  animation: 'feed_red' | 'wooden_fish' | 'bush_peek' | 'safebox_stuff';
+  animation: 'feed_red' | 'wooden_fish' | 'bush_peek' | 'safebox_stuff' | 'show_chess' | 'show_ventilator';
 }
 
 const DAILY_LOOT_FORTUNES: DailyLootFortune[] = [
@@ -109,7 +113,14 @@ const DAILY_LOOT_FORTUNES: DailyLootFortune[] = [
     tag: '🎴 大吉·总裁室出红!',
     line: '破译完毕！今日签文【总裁室出大红】，金条呼吸机已经在招手啦，记得第一时间塞安全箱！',
     emotion: 'ecstatic',
-    animation: 'feed_red',
+    animation: 'show_ventilator',
+  },
+  {
+    luck: '大吉 · 巴克什出纵横棋盘',
+    tag: '🎴 大吉·纵横棋盘!',
+    line: '哇哦！今日抽到【巴克什出纵横棋盘】！鎏金 3×3 大红到手，快塞进 3×3 安全箱锁死！',
+    emotion: 'ecstatic',
+    animation: 'show_chess',
   },
   {
     luck: '旺财签 · 金条塞满 3×3',

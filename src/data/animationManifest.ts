@@ -7,7 +7,10 @@
 export type AnimationClipId =
   | 'idle'
   | 'headpat'
+  | 'cheek_pinch'
   | 'feed_red'
+  | 'unbox'
+  | 'empty_pockets'
   | 'croc_ride'
   | 'poke_bounce'
   | 'tea_heal'
@@ -16,6 +19,8 @@ export type AnimationClipId =
   | 'dagger_trick'
   | 'bush_peek'
   | 'safebox_stuff'
+  | 'show_chess'
+  | 'show_ventilator'
   | 'cheer_coins'
   | 'hold_head'
   | 'pass_water'
@@ -78,10 +83,10 @@ export const ANIMATION_SEQUENCES: Record<AnimationClipId, AnimationClipSpec> = {
     ],
   },
 
-  // 4-frame mouse-eared Hackclaw riding green crocodile bounce cycle
+  // 4-frame mouse-eared Hackclaw riding cute chibi pony bounce cycle
   croc_ride: {
     id: 'croc_ride',
-    label: '麦小鼠骑鳄鱼',
+    label: '麦小鼠骑小马巡逻',
     loop: true,
     steps: [
       { src: './sprites/anim/croc_ride_0.webp', durationMs: 165 },
@@ -234,15 +239,81 @@ export const ANIMATION_SEQUENCES: Record<AnimationClipId, AnimationClipSpec> = {
     ],
   },
 
-  // Gentle curled-up mouse ball snooze loop for late-night / sleepy_doze mini-theater
+  // 4-frame yawn -> drowsy sit -> curled mouse ball snooze loop for late-night / sleepy_doze
   sleepy_doze: {
     id: 'sleepy_doze',
     label: '缩成鼠团打盹',
     loop: true,
     steps: [
-      { src: './sprites/ms_sleep.webp', durationMs: 1600 },
-      { src: './sprites/ms_yawn.webp', durationMs: 800 },
-      { src: './sprites/ms_sleep.webp', durationMs: 1800 },
+      { src: './sprites/anim/sleepy_doze_0.webp', durationMs: 1100 },
+      { src: './sprites/anim/sleepy_doze_1.webp', durationMs: 1300 },
+      { src: './sprites/anim/sleepy_doze_2.webp', durationMs: 1800 },
+      { src: './sprites/anim/sleepy_doze_3.webp', durationMs: 1800 },
+    ],
+  },
+
+  // 4-frame shy blush & puffy cheek-pinch reaction
+  cheek_pinch: {
+    id: 'cheek_pinch',
+    label: '捏脸颊鼓腮害羞',
+    loop: true,
+    steps: [
+      { src: './sprites/anim/cheek_pinch_0.webp', durationMs: 240 },
+      { src: './sprites/anim/cheek_pinch_1.webp', durationMs: 220 },
+      { src: './sprites/anim/cheek_pinch_2.webp', durationMs: 300 },
+      { src: './sprites/anim/cheek_pinch_3.webp', durationMs: 320 },
+    ],
+  },
+
+  // 4-frame unlocking tactical safebox with golden burst excitement
+  unbox: {
+    id: 'unbox',
+    label: '开大保险摸宝放光',
+    loop: true,
+    steps: [
+      { src: './sprites/anim/unbox_0.webp', durationMs: 260 },
+      { src: './sprites/anim/unbox_1.webp', durationMs: 200 },
+      { src: './sprites/anim/unbox_2.webp', durationMs: 260 },
+      { src: './sprites/anim/unbox_3.webp', durationMs: 340 },
+    ],
+  },
+
+  // 4-frame broke crying & empty inverted pockets sulk
+  empty_pockets: {
+    id: 'empty_pockets',
+    label: '亏麻翻空口袋委屈',
+    loop: true,
+    steps: [
+      { src: './sprites/anim/empty_pockets_0.webp', durationMs: 280 },
+      { src: './sprites/anim/empty_pockets_1.webp', durationMs: 240 },
+      { src: './sprites/anim/empty_pockets_2.webp', durationMs: 300 },
+      { src: './sprites/anim/empty_pockets_3.webp', durationMs: 360 },
+    ],
+  },
+
+  // 4-frame raising Delta Force Zongheng ornate chessboard red collectible
+  show_chess: {
+    id: 'show_chess',
+    label: '高举纵横棋盘炫耀',
+    loop: true,
+    steps: [
+      { src: './sprites/anim/show_chess_0.webp', durationMs: 280 },
+      { src: './sprites/anim/show_chess_1.webp', durationMs: 240 },
+      { src: './sprites/anim/show_chess_2.webp', durationMs: 300 },
+      { src: './sprites/anim/show_chess_3.webp', durationMs: 320 },
+    ],
+  },
+
+  // 4-frame raising Delta Force portable resuscitation ventilator red collectible
+  show_ventilator: {
+    id: 'show_ventilator',
+    label: '高举复苏呼吸机炫耀',
+    loop: true,
+    steps: [
+      { src: './sprites/anim/show_ventilator_0.webp', durationMs: 280 },
+      { src: './sprites/anim/show_ventilator_1.webp', durationMs: 240 },
+      { src: './sprites/anim/show_ventilator_2.webp', durationMs: 300 },
+      { src: './sprites/anim/show_ventilator_3.webp', durationMs: 320 },
     ],
   },
 };

@@ -1510,6 +1510,11 @@ body.electron-transparent .companion-drawer {
   animation: hc-cheer-jump 0.56s ease-in-out infinite !important;
 }
 
+.hc-interact-show_chess .hc-photo-rig,
+.hc-interact-show_ventilator .hc-photo-rig {
+  animation: hc-cheer-jump 0.85s ease-in-out infinite !important;
+}
+
 .hc-interact-poke_bounce .hc-photo-rig {
   animation: hc-poke-jelly 0.48s cubic-bezier(0.22, 1.35, 0.36, 1) !important;
 }
@@ -1755,7 +1760,7 @@ body.electron-transparent .companion-drawer {
     perspective(650px)
     rotateX(calc(var(--hc-tilt-rx, 0deg) * 0.65))
     rotateY(calc(var(--hc-tilt-ry, 0deg) * 0.65))
-    rotate(calc(var(--hc-drag-tilt, 0deg) + var(--hc-lean-deg, 0deg) + var(--hc-speak-nod, 0deg)))
+    rotate(calc(var(--hc-drag-tilt, 0deg) + var(--hc-lean-deg, 0deg) + var(--hc-speak-nod, 0deg) + var(--hc-idle-glance, 0deg)))
     translateY(calc(var(--hc-base-y, 0px) + var(--hc-speak-lift, 0px)))
     scale(
       calc(var(--hc-base-scale, 1) * var(--hc-prox-scale, 1) * var(--hc-speak-sx, 1) * var(--hc-flip-x, 1)),
@@ -1769,6 +1774,14 @@ body.electron-transparent .companion-drawer {
   transition: transform 0.05s linear, filter 0.25s ease;
 }
 
+.hc-reduced-motion .hc-photo-rig {
+  animation: none;
+}
+
+.hc-reduced-motion .hc-photo-sprite {
+  transition: none;
+}
+
 .hc-photo-sprite-ghost {
   position: absolute;
   inset: 0;
@@ -1779,11 +1792,9 @@ body.electron-transparent .companion-drawer {
 @keyframes hc-sprite-fadeout {
   0% {
     opacity: 0.78;
-    transform: scale(1);
   }
   100% {
     opacity: 0;
-    transform: scale(0.975);
   }
 }
 

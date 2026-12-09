@@ -70,6 +70,8 @@ export function useLiveScreenWatch({
   );
   const isGameInForegroundRef = useRef(isGameInForeground);
   isGameInForegroundRef.current = isGameInForeground;
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
 
   const liveWatchPausedOffGame = Boolean(
     liveWatchEnabled && settings.liveWatchOnlyInGame !== false && !isGameInForeground,
@@ -138,8 +140,13 @@ export function useLiveScreenWatch({
       }
 
       try {
+        const targetDisplayId = settingsRef.current.liveWatchDisplayId ?? undefined;
         const cap = await runtimeBridge.captureActiveScreen(
-          mode === 'settlement' ? { cropRegion: 'settlement' } : undefined,
+          mode === 'settlement'
+            ? { cropRegion: 'settlement', displayId: targetDisplayId }
+            : targetDisplayId !== undefined
+              ? { displayId: targetDisplayId }
+              : undefined,
         );
         if (!cap.ok || !cap.dataUrl) {
           if (mode === 'manual') {
@@ -318,6 +325,7 @@ export function useLiveScreenWatch({
         const res = await runtimeBridge.captureActiveScreen({
           lightOnly: true,
           prevLuma: lastEdgeLumaRef.current,
+          displayId: settingsRef.current.liveWatchDisplayId ?? undefined,
         });
         if (cancelled || !res.ok) return;
         lastEdgeLumaRef.current = res.lumaSamples ?? null;
@@ -376,7 +384,10 @@ export function useLiveScreenWatch({
           if (hasAnyLlmKey && !isSendingRef.current && !isCapturingRef.current) {
             isCapturingRef.current = true;
             try {
-              const cap = await runtimeBridge.captureActiveScreen({ cropRegion: 'inventory' });
+              const cap = await runtimeBridge.captureActiveScreen({
+                cropRegion: 'inventory',
+                displayId: settingsRef.current.liveWatchDisplayId ?? undefined,
+              });
               if (!cancelled && cap.ok && cap.dataUrl) {
                 lastWatchLumaRef.current = cap.lumaSamples ?? null;
                 await handleSendMessage(

@@ -152,7 +152,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
 
   const handlePttStart = async () => {
     if (isRecording) return;
-    const res = await voiceEngine.startPttRecording();
+    const res = await voiceEngine.startPttRecording(settings.preferredMicDeviceId);
     if (!res.ok) {
       onNotify(res.error || '麦克风启动失败');
       return;

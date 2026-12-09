@@ -60,6 +60,7 @@ import { analyzeDeltaForceFrameBgra, rgbToHsv } from '../shared/visualTrigger';
 import {
   AdaptiveVoiceDetector,
   matchesWakeWord,
+  parseCustomWakeWords,
   shouldAttachScreenForUtterance,
 } from '../shared/vadDetector';
 import {
@@ -73,7 +74,10 @@ import {
   computeMapPerformanceStats,
   mergeLongTermMemoryNotes,
 } from '../src/data/memory';
-import { resolveSpeakingMouthFrame } from '../src/components/HackclawAvatar';
+import {
+  resolveSpeakingMouthFrame,
+  resolveSpeakingMouthFrameWithHysteresis,
+} from '../src/components/HackclawAvatar';
 import { OUTFIT_SCENE_SPRITES } from '../src/data/spriteManifest';
 import type { StructuredMatchRecord } from '../shared/types';
 
@@ -1838,6 +1842,108 @@ describe('P0/P1 Screen Feedback, Voice Pipeline & Env Key Guards', () => {
     });
   });
 });
+
+describe('P2 Multi-Display, VAD Calibration & Hysteresis Lip-Sync', () => {
+  it('supports threshold scaling, ambient noise floor calibration, and live telemetry on AdaptiveVoiceDetector', () => {
+    const base = new AdaptiveVoiceDetector(16000, 'normal', true, 1.0);
+    const raised = new AdaptiveVoiceDetector(16000, 'normal', true, 1.5);
+
+    expect(raised.getSpeechThreshold()).toBeCloseTo(base.getSpeechThreshold() * 1.5, 5);
+    expect(raised.getBargeInThreshold()).toBeCloseTo(base.getBargeInThreshold() * 1.5, 5);
+
+    base.calibrateNoiseFloor(0.02);
+    const calibratedTelemetry = base.getTelemetry('mic_test');
+    expect(calibratedTelemetry.source).toBe('mic_test');
+    expect(calibratedTelemetry.noiseFloor).toBeCloseTo(0.02, 4);
+    expect(calibratedTelemetry.speechThreshold).toBeCloseTo(0.02 * 2.6, 4);
+
+    // Push a 400Hz sine frame (480 samples at 16kHz = 30ms) and verify RMS telemetry updates
+    const sr = 16000;
+    const frame = new Float32Array(480);
+    for (let i = 0; i < frame.length; i += 1) {
+      frame[i] = 0.08 * Math.sin((2 * Math.PI * 400 * i) / sr);
+    }
+    base.push(frame, false);
+    const afterFrame = base.getTelemetry('mic_test');
+    expect(afterFrame.rms).toBeGreaterThan(0.05);
+  });
+
+  it('parses custom wake words and matches user transcripts only when configured', () => {
+    const tokens = parseCustomWakeWords('晓雯, 鼠鼠； 老铁  a');
+    expect(tokens).toEqual(['晓雯', '鼠鼠', '老铁']);
+
+    expect(matchesWakeWord('晓雯帮我看看这把')).toBe(false);
+    expect(matchesWakeWord('晓雯帮我看看这把', tokens)).toBe(true);
+    expect(matchesWakeWord('麦晓雯看看保险箱')).toBe(true);
+  });
+
+  it('applies hysteresis bands around mouth frame boundaries to eliminate rapid fluttering', () => {
+    // From frame 1 (0.11..0.28): 0.29 stays at 1 inside +0.035 deadband, 0.33 advances to 2
+    expect(resolveSpeakingMouthFrameWithHysteresis(0.29, 1)).toBe(1);
+    expect(resolveSpeakingMouthFrameWithHysteresis(0.33, 1)).toBe(2);
+
+    // From frame 2 (0.28..0.52): 0.26 stays at 2 inside -0.035 deadband, 0.23 drops to 1
+    expect(resolveSpeakingMouthFrameWithHysteresis(0.26, 2)).toBe(2);
+    expect(resolveSpeakingMouthFrameWithHysteresis(0.23, 2)).toBe(1);
+
+    // Silence <= 0.02 snaps back to frame 0
+    expect(resolveSpeakingMouthFrameWithHysteresis(0.015, 3)).toBe(0);
+    expect(resolveSpeakingMouthFrameWithHysteresis(Number.NaN, 2)).toBe(0);
+  });
+
+  it('registers all V2 Style A animated clips and standalone sprites with non-empty files on disk', () => {
+    const publicDir = fileURLToPath(new URL('../public/', import.meta.url));
+    const v2Clips = [
+      'idle',
+      'talk',
+      'headpat',
+      'cheek_pinch',
+      'empty_pockets',
+      'unbox',
+      'safebox_stuff',
+      'show_chess',
+      'show_ventilator',
+      'feed_red',
+      'cheer_coins',
+      'hold_head',
+      'pass_water',
+      'tea_heal',
+      'wooden_fish',
+      'dagger_trick',
+      'bush_peek',
+      'croc_ride',
+      'sleepy_doze',
+    ] as const;
+
+    for (const clipId of v2Clips) {
+      const clip = ANIMATION_SEQUENCES[clipId];
+      expect(clip).toBeDefined();
+      expect(clip.steps.length).toBeGreaterThanOrEqual(4);
+      for (const step of clip.steps) {
+        expect(step.src).toMatch(/^\.\/sprites\/.+\.webp$/);
+        expect(step.durationMs).toBeGreaterThan(0);
+        const resolved = path.resolve(publicDir, step.src.replace(/^\.\//, ''));
+        expect(fs.existsSync(resolved), `Missing frame on disk: ${step.src}`).toBe(true);
+        expect(fs.statSync(resolved).size, `Empty frame on disk: ${step.src}`).toBeGreaterThan(1000);
+      }
+    }
+
+    const v2StandaloneSprites = [
+      'sprites/ms_decode.webp',
+      'sprites/ms_headphones.webp',
+      'sprites/ms_corner_hide.webp',
+      'sprites/ms_dodge.webp',
+      'sprites/ms_yawn.webp',
+      'sprites/ms_sleep.webp',
+    ] as const;
+    for (const rel of v2StandaloneSprites) {
+      const resolved = path.resolve(publicDir, rel);
+      expect(fs.existsSync(resolved), `Missing standalone V2 sprite: ${rel}`).toBe(true);
+      expect(fs.statSync(resolved).size, `Empty standalone V2 sprite: ${rel}`).toBeGreaterThan(1000);
+    }
+  });
+});
+
 
 
 

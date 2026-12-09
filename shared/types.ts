@@ -212,6 +212,24 @@ export interface EnvKeyStatus {
   hasEnvPaygKey?: boolean;
 }
 
+export interface DisplayInfo {
+  id: number;
+  label: string;
+  width: number;
+  height: number;
+  isPrimary: boolean;
+  isPetDisplay: boolean;
+}
+
+export interface VadTelemetry {
+  rms: number;
+  noiseFloor: number;
+  speechThreshold: number;
+  bargeInThreshold: number;
+  isSpeaking: boolean;
+  source: 'hands_free' | 'mic_test';
+}
+
 export interface GameProcessStatus {
   isRunning: boolean;
   isForeground?: boolean;
@@ -225,6 +243,7 @@ export interface ScreenCaptureOptions {
   lightOnly?: boolean;
   prevLuma?: number[] | null;
   cropRegion?: 'full' | 'inventory' | 'settlement';
+  displayId?: number | null;
 }
 
 export interface ScreenCaptureResult {
@@ -290,11 +309,13 @@ export interface UserSettings {
   liveWatchIntervalSec: number;
   autoStartLiveWatch: boolean;
   liveWatchOnlyInGame?: boolean;
+  liveWatchDisplayId?: number | null;
   showSpeechBubble: boolean;
   minimalPetUi: boolean;
   petOpacity: number;
   lockPetDrag: boolean;
   enableAutoRoam: boolean;
+  reducedMotion?: boolean;
   ttsSpeechRate: number;
   ttsPitch: number;
   ttsStylePreset: 'natural' | 'lively' | 'cool' | 'sweet';
@@ -303,6 +324,9 @@ export interface UserSettings {
   handsFreeVoiceEnabled: boolean;
   handsFreeRequireWakeWord: boolean;
   handsFreeSensitivity: VadSensitivity;
+  handsFreeThresholdScale?: number;
+  customWakeWords?: string;
+  preferredMicDeviceId?: string;
   handsFreeAllowBargeIn: boolean;
   handsFreeAlwaysAttachScreen?: boolean;
 }

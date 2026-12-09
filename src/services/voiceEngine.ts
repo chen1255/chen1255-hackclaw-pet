@@ -1,4 +1,4 @@
-import type { EmotionId, SceneId, StreamTtsEvent, UserSettings } from '@shared/types';
+import type { EmotionId, SceneId, StreamTtsEvent, UserSettings, VadTelemetry } from '@shared/types';
 import { isTokenPlanApiKey, resolveActiveQwenApiKey } from '@shared/qwenProfile';
 import { isNonRetryableTtsError, shouldUseQwenWsTts } from '@shared/ttsError';
 import { DELTA_FORCE_ASR_HOTWORDS } from '../data/gameKnowledge';
@@ -125,6 +125,8 @@ class VoiceEngine {
   private simTimer: number | null = null;
   private lipSyncListeners = new Set<LipSyncCallback>();
   private currentLipSync = { amplitude: 0, isSpeaking: false };
+  private vadTelemetryListeners = new Set<(telemetry: VadTelemetry | null) => void>();
+  private latestVadTelemetry: VadTelemetry | null = null;
   private speakGeneration = 0;
 
   // Circuit-breaker for Qwen TTS quota/arrearage/auth errors so we never keep hammering DashScope
@@ -425,6 +427,21 @@ class VoiceEngine {
     this.currentLipSync = { amplitude, isSpeaking };
     for (const cb of this.lipSyncListeners) {
       cb(amplitude, isSpeaking);
+    }
+  }
+
+  subscribeVadTelemetry(cb: (telemetry: VadTelemetry | null) => void): () => void {
+    this.vadTelemetryListeners.add(cb);
+    cb(this.latestVadTelemetry);
+    return () => {
+      this.vadTelemetryListeners.delete(cb);
+    };
+  }
+
+  emitVadTelemetry(telemetry: VadTelemetry | null) {
+    this.latestVadTelemetry = telemetry;
+    for (const cb of this.vadTelemetryListeners) {
+      cb(telemetry);
     }
   }
 
@@ -1484,17 +1501,19 @@ class VoiceEngine {
   /**
    * Push-to-Talk microphone capture using modern AudioWorkletNode (with ScriptProcessor fallback).
    */
-  async startPttRecording(): Promise<{ ok: boolean; error?: string }> {
+  async startPttRecording(preferredDeviceId?: string): Promise<{ ok: boolean; error?: string }> {
     if (!navigator.mediaDevices?.getUserMedia) {
       return { ok: false, error: '当前环境不支持麦克风录音，请使用文字输入。' };
     }
     await this.releaseRecordingResources();
     try {
+      const cleanDevice = preferredDeviceId?.trim();
       this.mediaStream = await navigator.mediaDevices.getUserMedia({
         audio: {
           echoCancellation: true,
           noiseSuppression: true,
           autoGainControl: true,
+          ...(cleanDevice ? { deviceId: { ideal: cleanDevice } } : {}),
         },
       });
       const AudioContextCtor = window.AudioContext || (window as any).webkitAudioContext;

@@ -61,6 +61,7 @@ import {
 } from './services/orchestrator';
 import { extractNextStreamableSentence, voiceEngine } from './services/voiceEngine';
 import { PetShell } from './components/PetShell';
+import type { PetInteractionAnim } from './components/HackclawAvatar';
 import type { DrawerTab } from './components/CompanionDrawer';
 import { PreviewToolbar } from './components/PreviewToolbar';
 
@@ -1093,6 +1094,17 @@ export const App: React.FC = () => {
         setActiveAction(nextAction);
         setBubbleText(reply.text);
 
+        const lootSignalText = `${reply.match_detail?.redLootItem ?? ''} ${reply.text} ${userText}`;
+        if (/(?:纵横棋盘|国际象棋|纵横)/.test(lootSignalText)) {
+          const ts = Date.now();
+          setExternalInteraction({ id: ts, interaction: 'show_chess', durationMs: 4200 });
+          setExternalFloatingTag({ id: ts, text: '出纵横棋盘啦! ♟️' });
+        } else if (/(?:复苏呼吸机|呼吸机)/.test(lootSignalText)) {
+          const ts = Date.now();
+          setExternalInteraction({ id: ts, interaction: 'show_ventilator', durationMs: 4200 });
+          setExternalFloatingTag({ id: ts, text: '出复苏呼吸机啦! 🏥' });
+        }
+
         const botMsg: ChatMessage = {
           id: makeId('a'),
           role: 'assistant',
@@ -1211,6 +1223,11 @@ export const App: React.FC = () => {
   );
 
   const [externalFloatingTag, setExternalFloatingTag] = useState<{ id: number; text: string } | null>(null);
+  const [externalInteraction, setExternalInteraction] = useState<{
+    id: number;
+    interaction: PetInteractionAnim;
+    durationMs?: number;
+  } | null>(null);
 
   const handleFastReflex = useCallback(
     (kind: 'red_loot_flash' | 'low_hp_danger') => {
@@ -1747,6 +1764,7 @@ export const App: React.FC = () => {
         combatQuietActive={combatQuietActive}
         handsFreeStatus={handsFreeStatus}
         externalTag={externalFloatingTag}
+        externalInteraction={externalInteraction}
         isCapturingScreen={isCapturingScreen}
         drawerOpen={drawerOpen}
         onPositionChange={(nextPos) => setPetPosition(nextPos)}

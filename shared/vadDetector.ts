@@ -4,6 +4,8 @@
  * and automatic screenshot attachment heuristics.
  */
 
+import type { VadTelemetry } from './types';
+
 export type VadSensitivity = 'low' | 'normal' | 'high';
 
 export type VadEvent =
@@ -37,6 +39,8 @@ export class AdaptiveVoiceDetector {
   private readonly frameSamples: number;
   private sensitivity: VadSensitivity;
   private allowBargeIn: boolean;
+  private thresholdScale = 1.0;
+  private lastRms = 0;
 
   private pending = new Float32Array(0);
   private noiseFloor = 0.008;
@@ -51,11 +55,17 @@ export class AdaptiveVoiceDetector {
   private postSpeechGuardFrames = 0;
   private wasAssistantSpeaking = false;
 
-  constructor(sampleRate = 16000, sensitivity: VadSensitivity = 'normal', allowBargeIn = true) {
+  constructor(
+    sampleRate = 16000,
+    sensitivity: VadSensitivity = 'normal',
+    allowBargeIn = true,
+    thresholdScale = 1.0,
+  ) {
     this.sampleRate = Math.max(8000, Math.round(sampleRate));
     this.frameSamples = Math.round((this.sampleRate * FRAME_MS) / 1000);
     this.sensitivity = sensitivity;
     this.allowBargeIn = allowBargeIn;
+    this.setThresholdScale(thresholdScale);
   }
 
   setSensitivity(s: VadSensitivity) {
@@ -66,9 +76,52 @@ export class AdaptiveVoiceDetector {
     this.allowBargeIn = enabled;
   }
 
+  setThresholdScale(scale: number) {
+    if (!Number.isFinite(scale)) {
+      this.thresholdScale = 1.0;
+      return;
+    }
+    this.thresholdScale = Math.max(0.65, Math.min(1.8, scale));
+  }
+
+  calibrateNoiseFloor(floorRms: number) {
+    if (!Number.isFinite(floorRms)) return;
+    this.noiseFloor = Math.max(0.003, Math.min(0.045, floorRms));
+    this.speechStreak = 0;
+    this.bargeInStreak = 0;
+  }
+
+  getSpeechThreshold(): number {
+    const profile = SENSITIVITY_PROFILES[this.sensitivity];
+    return Math.max(
+      profile.minRms * this.thresholdScale,
+      this.noiseFloor * profile.snrMul * this.thresholdScale,
+    );
+  }
+
+  getBargeInThreshold(): number {
+    const profile = SENSITIVITY_PROFILES[this.sensitivity];
+    return Math.max(
+      profile.bargeInMinRms * this.thresholdScale,
+      this.noiseFloor * 4.2 * this.thresholdScale,
+    );
+  }
+
+  getTelemetry(source: 'hands_free' | 'mic_test' = 'hands_free'): VadTelemetry {
+    return {
+      rms: this.lastRms,
+      noiseFloor: this.noiseFloor,
+      speechThreshold: this.getSpeechThreshold(),
+      bargeInThreshold: this.getBargeInThreshold(),
+      isSpeaking: this.state === 'speaking',
+      source,
+    };
+  }
+
   reset() {
     this.pending = new Float32Array(0);
     this.noiseFloor = 0.008;
+    this.lastRms = 0;
     this.preRoll = [];
     this.candidateFrames = [];
     this.activeFrames = [];
@@ -130,10 +183,11 @@ export class AdaptiveVoiceDetector {
     }
     this.wasAssistantSpeaking = isAssistantSpeaking;
 
-    const profile = SENSITIVITY_PROFILES[this.sensitivity];
     const { rms, zcr } = this.computeFrameStats(frame);
+    this.lastRms = rms;
     const zcrValid = zcr >= 0.012 && zcr <= 0.36;
-    const isSpeech = rms >= Math.max(profile.minRms, this.noiseFloor * profile.snrMul) && zcrValid;
+    const speechThreshold = this.getSpeechThreshold();
+    const isSpeech = rms >= speechThreshold && zcrValid;
 
     if (this.state === 'idle') {
       if (!isSpeech && !isAssistantSpeaking) {
@@ -147,8 +201,7 @@ export class AdaptiveVoiceDetector {
           this.preRoll = [];
           return;
         }
-        const isBargeFrame =
-          rms >= Math.max(profile.bargeInMinRms, this.noiseFloor * 4.2) && zcrValid;
+        const isBargeFrame = rms >= this.getBargeInThreshold() && zcrValid;
         if (isBargeFrame) {
           this.bargeInStreak += 1;
           this.candidateFrames.push(frame);
@@ -243,8 +296,35 @@ export class AdaptiveVoiceDetector {
   }
 }
 
-export function matchesWakeWord(text: string): boolean {
-  return /(?:小麦|骇爪|麦晓雯|小迈|海爪|骇抓)/.test(text);
+export function parseCustomWakeWords(raw?: string): string[] {
+  if (!raw || !raw.trim()) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const part of raw.split(/[,，、;；\s]+/)) {
+    const token = part.trim();
+    if (token.length < 2 || token.length > 16) continue;
+    const key = token.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(token);
+      if (out.length >= 12) break;
+    }
+  }
+  return out;
+}
+
+export function matchesWakeWord(text: string, customWakeWords?: string[]): boolean {
+  if (/(?:小麦|骇爪|麦晓雯|小迈|海爪|骇抓)/.test(text)) {
+    return true;
+  }
+  if (!customWakeWords || customWakeWords.length === 0) {
+    return false;
+  }
+  const lower = text.toLowerCase();
+  return customWakeWords.some((w) => {
+    const clean = w.trim().toLowerCase();
+    return clean.length > 0 && lower.includes(clean);
+  });
 }
 
 export function shouldAttachScreenForUtterance(text: string): boolean {
