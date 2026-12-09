@@ -472,10 +472,11 @@ export function stripLeakedReasoningText(raw: string, suppressTrailingPartial = 
   let text = raw
     .replace(/<think>[\s\S]*?<\/think>/gi, '')
     .replace(/<think>[\s\S]*$/gi, '')
-    .replace(/^\s*【(?:调用工具|已注入的权威工具结果|工具返回|系统提示)】[^\n]*(?:\n+|$)/gm, '')
+    .replace(/^\s*[\[【](?:调用工具|已注入的权威工具结果|工具返回|系统提示)[\]】][^\n]*(?:\n+|$)/gm, '')
     .replace(/^\s*以下是系统已调用工具返回的真实数据[^\n]*(?:\n+|$)/gm, '')
     .replace(/^\s*-\s*(?:lookup_slang|get_map_intel|get_market_prices|get_daily_passwords|get_blacksite_profits|get_gun_builds|lookup_streamer_quote)\([^\n]*(?:\n+|$)/gm, '')
-    .replace(/^\s*【工具结果】\s*/gm, '')
+    .replace(/^\s*[\[【]工具结果[\]】]\s*/gm, '')
+    .replace(/^\s*S[0-4]_[a-z_]+[^。！？\n]*?(?:进行时态|已完成时态|\d+~\d+字)[^。！？\n]*[。！？\n]+/i, '')
     .trimStart();
 
   for (let i = 0; i < 6; i += 1) {
@@ -495,7 +496,7 @@ export function looksLikeLeakedReasoning(text: string): boolean {
   const trimmed = text.trim();
   if (!trimmed) return false;
   if (
-    /(?:让我根据上下文|根据上下文信息|上下文明确提到|上下文中提到了|上下文(?:里|中)?(?:已经)?有|我上下文里|我需要控制字数|我应该用\s*\d+|用户语气偏|属于大厅闲聊场景|(?:无需|不需要|不用|不必)(?:额外)?调用?工具|(?:^|[，,。；;:\s])直接回答[。！!]?$|直接切入要点|用大白话把这|让我按(?:照)?(?:要求|人设)|【(?:已注入的权威工具结果|调用工具|工具返回)】|以下是系统已调用工具)/.test(
+    /(?:让我根据上下文|根据上下文信息|上下文明确提到|上下文中提到了|上下文(?:里|中)?(?:已经)?有|我上下文里|我需要控制字数|我应该用\s*\d+|用户语气偏|属于大厅闲聊场景|(?:无需|不需要|不用|不必)(?:额外)?调用?工具|(?:^|[，,。；;:\s])直接回答[。！!]?$|直接切入要点|用大白话把这|让我按(?:照)?(?:要求|人设)|[\[【](?:已注入的权威工具结果|调用工具|工具结果|工具返回)[\]】]|以下是系统已调用工具|\bS[0-4]_[a-z_]+\b|进行时态|已完成时态|\d+~\d+字|无匹配结果|热门钥匙房[=：]|(?:^|\n)\s*🗺️\s*(?:零号大坝|长弓溪谷|巴克什|航天基地|潮汐监狱|AZ3))/.test(
       trimmed,
     )
   ) {
@@ -555,7 +556,7 @@ export function extractPartialJsonText(rawStream: string): string {
   }
   if (!withoutThink.startsWith('{')) {
     if (
-      /^【(?:调用工具|工具结果|已注入的权威工具结果|工具返回)】/.test(withoutThink) ||
+      /^[\[【](?:调用工具|工具结果|已注入的权威工具结果|工具返回)[\]】]/.test(withoutThink) ||
       looksLikeLeakedReasoning(withoutThink) ||
       /^\s*1\.\s+/.test(withoutThink)
     ) {
@@ -663,6 +664,8 @@ function extractReadableTextFromObject(obj: Record<string, any>): string | null 
   }
   return null;
 }
+
+const EMPTY_SIGNAL_FALLBACK = '信号不太稳，刚刚没听清，你再说一遍？';
 
 export function parseStructuredReply(
   rawText: string,
@@ -807,7 +810,7 @@ export function parseStructuredReply(
 
   const cleanedFallback = stripLeakedReasoningText(trimmed) || trimmed;
   return {
-    text: filterOutputSafety(cleanedFallback || '信号波动了一下，我没听清，长官再说一遍？'),
+    text: filterOutputSafety(cleanedFallback || EMPTY_SIGNAL_FALLBACK),
     emotion: fallbackEmotion,
     action_id: fallbackAction,
     need_tts: true,
@@ -829,7 +832,7 @@ export function runOfflinePersonaReply(
   // 1. Screenshot / live screen capture without Hy4 flash key
   if (imageDataUrl) {
     return {
-      text: `${title}，画面截图我收到啦！不过当前处于离线演示模式，还没接入 Hy4 flash 多模态密钥——去「设置」里填上腾讯云 TokenHub Key，我就能实时看懂视频/对局画面、结算收益和大红战利品啦！现在也可以直接点下方战报按钮让我陪你庆祝或回血～`,
+      text: '截图收到啦，不过现在处于离线演示模式，还没配模型密钥——去「设置」填上之后，我就能直接看懂对局画面和结算一起聊了。',
       emotion: 'expectant',
       action_id: 'decode',
       need_tts: true,
@@ -846,7 +849,7 @@ export function runOfflinePersonaReply(
 
     if (!bundle) {
       return {
-        text: `破译器还没同步到今天的数据呢，${title}点一下右侧「实时情报 → 刷新」或者手动录入，我绝不瞎编四位数坑你在门外罚站！`,
+        text: '今天的密码还没拉到呢，点一下右边「实时情报 → 刷新」或者手动记一下，咱不瞎猜四位数。',
         emotion: 'worried',
         action_id: 'decode',
         need_tts: true,
@@ -867,13 +870,13 @@ export function runOfflinePersonaReply(
               : '单源待核实';
         const quip =
           toxic === 'spicy'
-            ? '抄好别站在门口当靶子！'
+            ? '记好别站门口发呆吃枪子！'
             : toxic === 'gentle'
-              ? '记得进房快搜快撤哦～'
-              : '别再站门口当雕塑啦！';
-        const locNote = entry.locationHint ? ` 门位提示：${entry.locationHint}` : '';
+              ? '记好进门快搜快撤哦。'
+              : '记好直接冲门，别在门口站着。';
+        const locNote = entry.locationHint ? ` 在${entry.locationHint}。` : '';
         return {
-          text: `破解完成！${entry.mapName}今日密码是 ${entry.password}（${tag}，来源：${entry.sources.join('/')}）。${locNote}${quip}`,
+          text: `${entry.mapName}今天密码是 ${entry.password}（${tag}，${entry.sources.join('/')}）。${locNote}${quip}`,
           emotion: 'smug',
           action_id: 'decode',
           need_tts: true,
@@ -883,7 +886,7 @@ export function runOfflinePersonaReply(
         };
       }
       return {
-        text: `${title}，${requestedMap.name}的今日密码当前数据源显示「暂未更新」。我绝不瞎猜密码，可以点「实时情报」刷新重试或用「人工录入兜底」记一下～`,
+        text: `${requestedMap.name}今天的密码暂未更新，先别白跑门口干等，可以在右边点刷新或者手填记一下。`,
         emotion: 'worried',
         action_id: 'decode',
         need_tts: true,
@@ -896,7 +899,7 @@ export function runOfflinePersonaReply(
     const available = bundle.entries.filter((e) => e.password);
     if (available.length === 0) {
       return {
-        text: `${title}，所有外部密码源今天暂未更新（可能网络受限或上游维护中）。绝不编造数字，你可以去「实时情报」手动录入兜底，录完我帮你记牢！`,
+        text: '今天这几张图密码都暂未更新，可能上游还没刷出来，去右边点一下刷新或者手填记一下吧。',
         emotion: 'worried',
         action_id: 'decode',
         need_tts: true,
@@ -908,7 +911,7 @@ export function runOfflinePersonaReply(
 
     const summary = available.map((e) => `${e.mapName} ${e.password}`).join('｜');
     return {
-      text: `全图破译完毕！今日密码：${summary}。右侧「实时情报」可以一键复制，冲吧${title}！`,
+      text: `今天几张图的密码是：${summary}。右边「实时情报」直接就能复制。`,
       emotion: 'smug',
       action_id: 'decode',
       need_tts: true,
@@ -927,7 +930,7 @@ export function runOfflinePersonaReply(
     if (streamerQuoteHits.length > 0 && (!explain.target || isQuoteOriginQuery)) {
       const q = streamerQuoteHits[0].entry;
       return {
-        text: `「${q.quote}」出自【${q.streamer}】（触发场景：${q.triggerSituation}）——${q.origin} 换小麦来演就是：“${renderQuoteDelivery(q, title)}”`,
+        text: `「${q.quote}」出自【${q.streamer}】（${q.triggerSituation}）——${q.origin} 平时语音里顺嘴一接就是：“${renderQuoteDelivery(q, title)}”`,
         emotion: q.emotion,
         action_id: q.actionId,
         need_tts: true,
@@ -953,12 +956,12 @@ export function runOfflinePersonaReply(
     if (explain.target) {
       const extraGear =
         explain.target.id === 'kazhanbei'
-          ? ` 常见门槛参考：${GEAR_VALUE_THRESHOLDS.slice(0, 3)
+          ? ` 常见门槛：${GEAR_VALUE_THRESHOLDS.slice(0, 3)
               .map((g) => `${g.tier} ${formatNumber(g.minValue)}`)
               .join('、')}。`
           : '';
       return {
-        text: `「${explain.target.term}」很好懂哒：${explain.target.meaning}${extraGear} 举个例子：“${explain.target.example}”——新手${title}慢慢熟就行，有不懂的黑话随时问我！`,
+        text: `「${explain.target.term}」就是${explain.target.meaning}${extraGear} 平时常听人说：“${explain.target.example}”`,
         emotion: 'energetic',
         action_id: 'wave',
         need_tts: true,
@@ -967,7 +970,7 @@ export function runOfflinePersonaReply(
       };
     }
     return {
-      text: `唔……「${explain.rawTerm || '这个词'}」暂时还没收录在我的本地黑话词典里呢！${title}可以在「黑话名梗」里手动加一条，或者接入 Hy4 flash 让我实时帮你解析～`,
+      text: `「${explain.rawTerm || '这个词'}」我这小本本里还没收着，你可以在「黑话名梗」里顺手加一条，或者连上模型一起聊。`,
       emotion: 'caring',
       action_id: 'decode',
       need_tts: true,
@@ -988,7 +991,7 @@ export function runOfflinePersonaReply(
     if (matched) {
       const trend = matched.changePct >= 0 ? `涨 ${matched.changePct}%` : `跌 ${Math.abs(matched.changePct)}%`;
       return {
-        text: `黑进交易行扫了一眼：「${matched.name}」参考价约 ${formatNumber(matched.price)} 哈夫币（${trend}，来源：${matched.source}）。${matched.note || ''}`,
+        text: `看了眼交易行参考价，「${matched.name}」大概 ${formatNumber(matched.price)} 哈夫币（${trend}）。${matched.note || ''}`,
         emotion: matched.tier === 'red' ? 'excited' : 'smug',
         action_id: 'decode',
         need_tts: true,
@@ -998,7 +1001,7 @@ export function runOfflinePersonaReply(
     }
     const topRed = ctx.marketPrices.slice(0, 3).map((i) => `${i.name} 约${formatNumber(i.price)}`).join('、');
     return {
-      text: `刚扫了眼交易行大红参考价：${topRed}（单位哈夫币，来源：社区参考基准）。想查具体实时盘口可以在设置里接上自部署 coolxi 接口哦！`,
+      text: `几样热门大红的参考价大概在：${topRed}（哈夫币），想看实时成交价可以去设置里配好接口。`,
       emotion: 'smug',
       action_id: 'decode',
       need_tts: true,
@@ -1015,7 +1018,7 @@ export function runOfflinePersonaReply(
       .map((b) => `${b.benchName}做「${b.itemName}」（总利约 ${formatNumber(b.totalProfit)}，${formatNumber(b.profitPerHour)}/时）`)
       .join('；');
     return {
-      text: `特勤处利润榜破译出来啦！目前优先推荐：${top2}。记得在「实时情报 → 收菜提醒」登记倒计时，到点我喊你收菜！`,
+      text: `看了下特勤处收益，现在优先搓：${top2}，右边可以顺手挂个收菜提醒省得忘了。`,
       emotion: 'smug',
       action_id: 'decode',
       need_tts: true,
@@ -1035,7 +1038,7 @@ export function runOfflinePersonaReply(
           (userText.includes('猛攻') && g.playstyle === '猛攻'),
       ) || ctx.gunBuilds[0];
     return {
-      text: `${title}试试这套「${matched.weapon} · ${matched.title}」（预算 ${matched.budget}）：改枪码 ${matched.code}。${matched.notes} 右侧「实时情报 → 改枪码」可一键复制！`,
+      text: `可以试试这套「${matched.weapon} · ${matched.title}」（预算 ${matched.budget}），改枪码 ${matched.code}。${matched.notes} 右边「实时情报 → 改枪码」直接复制就行。`,
       emotion: 'excited',
       action_id: 'headphones',
       need_tts: true,
@@ -1057,7 +1060,7 @@ export function runOfflinePersonaReply(
         .map((h) => `「${h.entry.quote}」（${h.entry.triggerSituation}）`)
         .join('、');
       return {
-        text: `${topHit.entry.streamer}的名台词我可太熟啦！收录了：${listStr}。现在先给${title}喊一句招牌——${renderQuoteDelivery(topHit.entry, title)}`,
+        text: `${topHit.entry.streamer}这几句常见：${listStr}。最经典就是那句——${renderQuoteDelivery(topHit.entry, title)}`,
         emotion: topHit.entry.emotion,
         action_id: topHit.entry.actionId,
         need_tts: true,
@@ -1081,7 +1084,7 @@ export function runOfflinePersonaReply(
   // 7. Battle story / slang understanding (F-31)
   if (/(?:出红|大红|非洲之心|海洋之泪|呼吸机|触发检视|安全箱宣传片)/.test(userText)) {
     return {
-      text: `大红！！${title}这波欧气直接拉满！快塞进安全箱锁死，顺便点个「出大红」战报让我给你放烟花起飞！`,
+      text: '卧槽出大红了？！快塞安全箱锁死，能撤就赶紧找机会撤！',
       emotion: 'ecstatic',
       action_id: 'takeoff',
       need_tts: true,
@@ -1092,7 +1095,7 @@ export function runOfflinePersonaReply(
 
   if (/(?:撤离|撤了|赚了|舔包)/.test(userText)) {
     return {
-      text: `漂亮！安全撤离就是最香的！${title}今天已经撤出 ${ctx.battleMemory.extractions} 把了，哈夫币稳步暴涨中～`,
+      text: `漂亮，稳稳撤出来了！今天都撤 ${ctx.battleMemory.extractions} 把了，状态挺好啊。`,
       emotion: 'happy',
       action_id: 'cheer_coins',
       need_tts: true,
@@ -1105,8 +1108,8 @@ export function runOfflinePersonaReply(
     const isBroke = /(?:亏麻|破产|没钱)/.test(userText);
     return {
       text: isBroke
-        ? `咱俩现在都是真·鼠鼠了……口袋翻出来比脸都干净。没事${title}，先去查个今日密码门，跑刀两把大坝很快就能缓过来！`
-        : `又被老六或双拉背刺了？别气别气${title}，只要安全箱里还有点家底就不算全亏，喝口水下把咱们用破译器把他揪出来！`,
+        ? '这回口袋是真翻干净了。没事，查个今日密码门或者拿便宜装备跑两把大坝很快就能缓过来。'
+        : '又让人蹲死或者拐角撞见双拉了？别气别气，安全箱保住就不算全亏，下把进房前先开破译器扫一眼。',
       emotion: isBroke ? 'empathetic' : 'sad',
       action_id: isBroke ? 'empty_pockets' : 'hold_head',
       need_tts: true,
@@ -1127,7 +1130,7 @@ export function runOfflinePersonaReply(
         .map((e) => `${e.name}[风险:${e.risk}]`)
         .join(' / ');
       return {
-        text: `${matched.mapName}情报调出来啦（${matched.gearThresholds}）！高价值钥匙房首推 ${topRooms}；撤离点留意：${topExt}。小麦专属贴士：${matched.hackclawTip}`,
+        text: `${matched.mapName}（${matched.gearThresholds}）：钥匙房推荐 ${topRooms}；撤离留意 ${topExt}。打法注意：${matched.hackclawTip}`,
         emotion: 'smug',
         action_id: 'decode',
         need_tts: true,
@@ -1135,6 +1138,18 @@ export function runOfflinePersonaReply(
         isDemo: true,
       };
     }
+  }
+
+  if (/(?:黑胸|黑腹|黑腿|断腿|甲碎|碎甲)/.test(userText)) {
+    return {
+      noise_tier: 'S1_combat_brief',
+      silent: false,
+      text: '躲掩体打手术包，没包先吃止痛药',
+      emotion: 'worried',
+      action_id: 'corner_hide',
+      need_tts: true,
+      isDemo: true,
+    };
   }
 
   // 8. General banter acknowledging slang if detected
@@ -1146,7 +1161,7 @@ export function runOfflinePersonaReply(
       .map((h) => `${h.matchedText}（${h.entry.term}）`)
       .join('、');
     return {
-      text: `哈哈懂你意思啦${title}！一聊到 ${extraHint} 我就来劲——${first.entry.meaning} 套句咱们圈内话：“${first.entry.example}” 今天你已撤离 ${ctx.battleMemory.extractions} 把，需要查密码或改枪码随时喊我！`,
+      text: `懂，聊到 ${extraHint}——${first.entry.meaning} 今天已经撤离 ${ctx.battleMemory.extractions} 把了，要查密码或找改枪码随时说。`,
       emotion: 'energetic',
       action_id: 'wave',
       need_tts: true,
@@ -1157,8 +1172,8 @@ export function runOfflinePersonaReply(
 
   const idleQuip =
     toxic === 'spicy'
-      ? `听见啦${title}！有什么要查密码、看物价、找改枪码的尽管开口，闲着也是转飞刀。`
-      : `收到，${title}！我可以帮你查今日各地图密码、交易行物价、特勤处最赚产物、推荐改枪码，也能科普各种三角洲黑话～去「设置」填上 Hy4 flash Key 还能解锁完整 AI 自由对话和截图读图哦！`;
+      ? '在呢，要查密码、看物价还是找改枪码直接说，别瞎逛白给就行。'
+      : '在呢，查今日密码、物价行情、改枪码或者随便聊三角洲都行；去「设置」里把模型 Key 填上还能实时看屏开麦陪玩。';
 
   return {
     text: idleQuip,
@@ -1370,26 +1385,55 @@ export async function sendHackclawMessage(params: {
     dashscopeCustomUrl: ctx.settings.dashscopeCustomUrl,
   };
 
+  const looksLikeUnstructuredMarkdownEssay = (reply: AssistantStructuredReply): boolean => {
+    if (reply.silent || reply.noise_tier) return false;
+    const t = reply.text.trim();
+    return /\*\*[^*\n]{2,}\*\*/.test(t) || /(?:^|\n)\s*[-*•]\s+/.test(t) || t.length > 105;
+  };
+
+  const userAskedQuestion =
+    visionMode !== 'live_watch' &&
+    !imageDataUrl &&
+    /[?？]|咋办|怎么办|买哪个|多少钱|密码|怎么|几套|多少|行不行|是不是|啥意思|什么梗|黑胸|黑腿|黑腹|碎甲|甲碎/.test(
+      userText,
+    );
+  const isImproperSilentOnQuestion = (reply: AssistantStructuredReply): boolean =>
+    userAskedQuestion && (Boolean(reply.silent) || !reply.text.trim());
+
   const repairIfReasoningLeaked = async (
     rawContent: string,
     parsed: AssistantStructuredReply,
     fallbackEmotion: EmotionId,
     fallbackAction: ActionId,
   ): Promise<AssistantStructuredReply> => {
-    if (parsed.silent || !looksLikeLeakedReasoning(parsed.text)) {
+    const improperSilent = isImproperSilentOnQuestion(parsed);
+    const needsRepair =
+      improperSilent ||
+      (!parsed.silent &&
+        (looksLikeLeakedReasoning(parsed.text) ||
+          (!parsed.noise_tier && looksLikeLeakedReasoning(rawContent)) ||
+          looksLikeUnstructuredMarkdownEssay(parsed) ||
+          !rawContent.trim() ||
+          parsed.text === EMPTY_SIGNAL_FALLBACK));
+    if (!needsRepair) {
       return parsed;
     }
     try {
+      const retryInstruction = improperSilent
+        ? '玩家刚才提出了明确问题，严禁静默（必须 silent:false；如果在局内应急问伤情/怎么打，用 S1_combat_brief 极简 6~14 字直答）。请直接输出一行严格合法 JSON。'
+        : '请直接输出一行严格合法的 JSON 对象（第一个字符必须是 {），把像平时一起打游戏的正常好友一样的简短口语（不要用 Markdown 加粗 ** 或项目符号列表）写在 text 字段里，严禁写分析草稿、S0~S4规则标签或[调用工具]日志。';
+      const retryMessages = rawContent.trim()
+        ? [
+            ...messages,
+            { role: 'assistant', content: '好的，我直接用 JSON 回复。' },
+            {
+              role: 'user',
+              content: retryInstruction,
+            },
+          ]
+        : messages;
       const retry = await runtimeBridge.chatWithHy4Flash({
-        messages: [
-          ...messages,
-          { role: 'assistant', content: rawContent },
-          {
-            role: 'user',
-            content:
-              '停止分析草稿，不要列点或解释规则。现在只输出一行严格合法的 JSON 对象（第一个字符必须是 {），把简洁自然的最终口语回复写在 text 字段里。',
-          },
-        ],
+        messages: retryMessages,
         settings: llmSettings,
         enableTools: false,
       });
@@ -1399,12 +1443,18 @@ export async function sendHackclawMessage(params: {
           fallbackEmotion,
           fallbackAction,
         );
-        if (reparsed.silent || !looksLikeLeakedReasoning(reparsed.text)) {
+        if (
+          !isImproperSilentOnQuestion(reparsed) &&
+          (reparsed.silent ||
+            (reparsed.text !== EMPTY_SIGNAL_FALLBACK &&
+              !looksLikeLeakedReasoning(reparsed.text) &&
+              !looksLikeUnstructuredMarkdownEssay(reparsed)))
+        ) {
           return reparsed;
         }
       }
     } catch {
-      // Fall through to safe local fallback so CoT never reaches UI/TTS
+      // Fall through to safe local fallback so CoT/empty fallback never reaches UI/TTS
     }
     return {
       ...runOfflinePersonaReply(userText, ctx, imageDataUrl),
@@ -1459,13 +1509,14 @@ export async function sendHackclawMessage(params: {
         messages,
         settings: llmSettings,
         tools: HY4_TOOLS,
-        enableTools: true,
+        enableTools: false,
       });
 
-      if (secondResp.ok && secondResp.message?.content) {
-        const parsedRaw = parseStructuredReply(secondResp.message.content, 'smug', 'decode');
+      if (secondResp.ok && secondResp.message) {
+        const secondContent = secondResp.message.content || '';
+        const parsedRaw = parseStructuredReply(secondContent, 'smug', 'decode');
         const parsed = await repairIfReasoningLeaked(
-          secondResp.message.content,
+          secondContent,
           parsedRaw,
           'smug',
           'decode',
@@ -1485,8 +1536,8 @@ export async function sendHackclawMessage(params: {
     const parsedRaw = parseStructuredReply(finalContent, defaultEmo, defaultAct);
     const parsed = await repairIfReasoningLeaked(finalContent, parsedRaw, defaultEmo, defaultAct);
     const hasFakeToolLeak =
-      /【(?:调用工具|工具结果|已注入的权威工具结果|工具返回)】/.test(parsed.text) ||
-      (/【(?:调用工具|工具结果|已注入的权威工具结果|工具返回)】/.test(finalContent) &&
+      /[\[【](?:调用工具|工具结果|已注入的权威工具结果|工具返回)[\]】]/.test(parsed.text) ||
+      (/[\[【](?:调用工具|工具结果|已注入的权威工具结果|工具返回)[\]】]/.test(finalContent) &&
         !parsed.noise_tier &&
         parsed.text.length < 68);
     if (!imageDataUrl && toolsUsed.length === 0) {

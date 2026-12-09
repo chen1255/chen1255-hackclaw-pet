@@ -615,7 +615,7 @@ describe('Qwen TTS Quota & Auth Circuit-Breaker Classifier (shared/ttsError)', (
       stylePreset: 'cool',
     });
     expect(coolFrame.payload.parameters.pitch).toBeLessThan(0.95);
-    expect(String(coolFrame.payload.parameters.instruction)).toContain('黑客干员');
+    expect(String(coolFrame.payload.parameters.instruction)).toContain('老练队友');
   });
 
   it('resolves DashScope Single-Key mode cleanly across text and vision payloads', async () => {
@@ -1996,7 +1996,7 @@ describe('V2 Style A Companion Polish & Delta Force Memes', () => {
     });
     expect(String(firstChunk.input.text)).toContain('[giggles]');
     expect(Number(firstChunk.input.pitch)).toBeGreaterThan(1.0);
-    expect(String(firstChunk.input.instruction)).toContain('少女');
+    expect(String(firstChunk.input.instruction)).toContain('女性游戏好友');
 
     const followUpChunk = buildQwenAudioHttpTtsBody({
       text: '赶紧塞安全箱！',
@@ -2533,6 +2533,10 @@ describe('V2 Style A Companion Polish & Delta Force Memes', () => {
       });
       expect(scopedPrompt).toContain('航天基地：暂未更新');
       expect(scopedPrompt).not.toContain('0713');
+      expect(scopedPrompt).not.toContain('热门钥匙房=');
+      expect(
+        looksLikeLeakedReasoning('🗺️ 航天基地\n🔑  热门钥匙房：核心区总裁室(S级:全图最高大红产出)'),
+      ).toBe(true);
 
       expect(looksLikeLeakedReasoning('这俩梗我上下文里已经有了，直接给你唠明白。')).toBe(true);
       runtimeBridge.chatStreamWithHy4Flash = async (_payload, onEvent) => {
@@ -2593,10 +2597,216 @@ describe('V2 Style A Companion Polish & Delta Force Memes', () => {
       });
       expect(pwdRecovered.text).toContain('0713');
       expect(looksLikeLeakedReasoning(pwdRecovered.text)).toBe(false);
+
+      runtimeBridge.chatStreamWithHy4Flash = async (_payload, onEvent) => {
+        onEvent({
+          type: 'done',
+          ok: true,
+          message: { role: 'assistant', content: '' },
+        });
+      };
+      let emptyRetryCount = 0;
+      runtimeBridge.chatWithHy4Flash = async () => {
+        emptyRetryCount += 1;
+        return {
+          ok: true,
+          message: {
+            role: 'assistant',
+            content: JSON.stringify({
+              noise_tier: 'S4_lobby_chat',
+              silent: false,
+              emotion: 'empathetic',
+              action_id: 'wave',
+              text: '这手气也太黑了，走，换把大坝碰碰运气去。',
+              need_tts: true,
+            }),
+          },
+        };
+      };
+      const emptyRecovered = await sendHackclawMessage({
+        userText: '今天手气好臭，连摸三个免保全是小紫小蓝',
+        ctx,
+      });
+      expect(emptyRetryCount).toBe(1);
+      expect(emptyRecovered.text).not.toContain('信号不太稳');
+      expect(emptyRecovered.text).toContain('大坝');
+
+      runtimeBridge.chatStreamWithHy4Flash = async (_payload, onEvent) => {
+        onEvent({
+          type: 'done',
+          ok: true,
+          message: {
+            role: 'assistant',
+            content:
+              '**发射桥**是高风险区：\n- **堵桥乌鲁鲁**用巡飞弹配火封路\n- **老太**高台锁头抽人',
+          },
+        });
+      };
+      let markdownRetryCount = 0;
+      runtimeBridge.chatWithHy4Flash = async () => {
+        markdownRetryCount += 1;
+        return {
+          ok: true,
+          message: {
+            role: 'assistant',
+            content: JSON.stringify({
+              noise_tier: 'S4_lobby_chat',
+              silent: false,
+              emotion: 'annoyed',
+              action_id: 'hold_head',
+              text: '发射桥那几个乌鲁鲁太阴了，下把清完总裁别走桥，直接双拉闸。',
+              need_tts: true,
+            }),
+          },
+        };
+      };
+      const markdownRecovered = await sendHackclawMessage({
+        userText: '清完总裁室走发射桥被三个堵桥乌鲁鲁烧死了',
+        ctx,
+      });
+      expect(markdownRetryCount).toBe(1);
+      expect(markdownRecovered.noise_tier).toBe('S4_lobby_chat');
+      expect(markdownRecovered.text).not.toContain('**');
+      expect(markdownRecovered.text).toContain('双拉闸');
+
+      runtimeBridge.chatStreamWithHy4Flash = async (_payload, onEvent) => {
+        onEvent({
+          type: 'done',
+          ok: true,
+          message: {
+            role: 'assistant',
+            content: JSON.stringify({
+              noise_tier: 'S0_silent',
+              silent: true,
+              emotion: 'quiet',
+              action_id: 'headphones',
+              text: '',
+              need_tts: false,
+            }),
+          },
+        });
+      };
+      let silentQuestionRetryCount = 0;
+      runtimeBridge.chatWithHy4Flash = async () => {
+        silentQuestionRetryCount += 1;
+        return {
+          ok: true,
+          message: {
+            role: 'assistant',
+            content: JSON.stringify({
+              noise_tier: 'S1_combat_brief',
+              silent: false,
+              emotion: 'worried',
+              action_id: 'corner_hide',
+              text: '躲掩体打手术包',
+              need_tts: true,
+            }),
+          },
+        };
+      };
+      const combatQuestionRecovered = await sendHackclawMessage({
+        userText: '嘘别吵，楼下有满编脚步声，我甲碎了黑胸了咋办',
+        ctx,
+      });
+      expect(silentQuestionRetryCount).toBe(1);
+      expect(Boolean(combatQuestionRecovered.silent)).toBe(false);
+      expect(combatQuestionRecovered.noise_tier).toBe('S1_combat_brief');
+      expect(combatQuestionRecovered.text).toContain('手术包');
+
+      let quietRetryCount = 0;
+      runtimeBridge.chatWithHy4Flash = async () => {
+        quietRetryCount += 1;
+        return { ok: false, error: 'should_not_retry' };
+      };
+      const pureQuiet = await sendHackclawMessage({
+        userText: '听脚步呢先闭嘴别说话',
+        ctx,
+      });
+      expect(quietRetryCount).toBe(0);
+      expect(pureQuiet.silent).toBe(true);
+      expect(pureQuiet.text).toBe('');
     } finally {
       runtimeBridge.chatStreamWithHy4Flash = origStream;
       runtimeBridge.chatWithHy4Flash = origChat;
     }
+  });
+
+  it('keeps prompts and preset lines natural without unsolicited meme dumps, 长官 spam, or announcer voice instructions', () => {
+    const casualPrompt = buildHackclawSystemPrompt({
+      settings: { ...DEFAULT_SETTINGS, userTitle: '长官', enableStreamerQuotes: true },
+      activeScene: 'greeting',
+      activeEmotion: 'energetic',
+      battleMemory: createEmptyDailyMemory('2026-12-09'),
+      userText: '刚下班打开游戏，今晚去打大坝还是航天？',
+      slangDictionary: DEFAULT_SLANG_DICTIONARY,
+      streamerQuotes: DEFAULT_STREAMER_QUOTES,
+      passwordBundle: {
+        date: '2026-12-09',
+        fetchedAt: '2026-12-09T09:00:00Z',
+        entries: [
+          {
+            mapId: 'dam',
+            mapName: '零号大坝',
+            password: '0713',
+            status: 'verified',
+            sources: ['coolxi', 'eleven'],
+            updatedAt: '2026-12-09T09:00:00Z',
+          },
+        ],
+        sourceHealth: { coolxi: 'ok', eleven: 'ok', tmini: 'ok' },
+      },
+    });
+    expect(casualPrompt).not.toContain('可参考黑话：');
+    expect(casualPrompt).not.toContain('可自然接梗的社区/主播台词：');
+    expect(casualPrompt).not.toContain('【今日破译器实时密码快照（');
+    expect(casualPrompt).not.toContain('【今日破译器实时密码快照】暂未同步');
+    expect(casualPrompt).not.toContain('0713');
+    expect(casualPrompt).not.toContain('热门钥匙房=');
+    expect(casualPrompt).toContain('不要动不动叫“长官”');
+
+    const tacticalPrompt = buildHackclawSystemPrompt({
+      settings: { ...DEFAULT_SETTINGS, userTitle: '长官', enableStreamerQuotes: true },
+      activeScene: 'greeting',
+      activeEmotion: 'energetic',
+      battleMemory: createEmptyDailyMemory('2026-12-09'),
+      userText: '机密大坝战备要卡多少？',
+      slangDictionary: DEFAULT_SLANG_DICTIONARY,
+      streamerQuotes: DEFAULT_STREAMER_QUOTES,
+    });
+    expect(tacticalPrompt).toContain('热门钥匙房=');
+    expect(tacticalPrompt).toContain('11.25 万');
+
+    const allSceneLines = Object.values(SCENE_MATRIX).flatMap((def) => [
+      ...def.lines.gentle,
+      ...def.lines.normal,
+      ...def.lines.spicy,
+    ]);
+    for (const line of allSceneLines) {
+      expect(line).not.toMatch(/警报警报|信号截获|阵亡通知已签收|侦测到血压|破产姐妹花|各地彦祖/);
+      expect(line).not.toContain('长官');
+    }
+
+    const wsPayload = buildQwenWsRunTaskPayload({
+      taskId: 'natural-friend-test',
+      model: 'qwen-audio-3.0-tts-plus',
+      voice: 'longanlingxin',
+      emotion: 'smug',
+      stylePreset: 'lively',
+      enableInstruction: true,
+    });
+    const instr = String(wsPayload.payload.parameters.instruction || '');
+    expect(instr).not.toContain('战术播报感');
+    expect(instr).not.toContain('少女黑客');
+
+    expect(
+      looksLikeLeakedReasoning('[调用工具] get_gun_builds 查询 M4A1\nM4-2201\n\n下把稳点打'),
+    ).toBe(true);
+    expect(
+      looksLikeLeakedReasoning('S2_loot_highlight，局内出红，进行时态，10~22字。油塞不进安全箱，走双拉闸。'),
+    ).toBe(true);
+    expect(
+      stripLeakedReasoningText('S2_loot_highlight，局内出红，进行时态，10~22字。油塞不进安全箱，走双拉闸。'),
+    ).toBe('油塞不进安全箱，走双拉闸。');
   });
 });
 

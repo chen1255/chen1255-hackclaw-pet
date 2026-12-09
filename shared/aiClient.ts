@@ -99,20 +99,20 @@ export function resolveQwenApiKeyWithEnv(settings: {
 }
 
 const EMOTION_VOICE_INSTRUCTIONS: Record<EmotionId, string> = {
-  energetic: '语调轻快活泼，带着少女黑客的自信与朝气，语速略快。',
-  smug: '带着一点小得意和战术播报感，清晰利落，尾音微微上扬。',
-  excited: '语调兴奋有冲劲，像拉着队友冲锋开黑一样充满干劲。',
-  quiet: '压低声音、轻声细语，像是对局中在耳麦里小声提醒。',
-  happy: '开心雀跃，带着笑意和庆祝的喜悦感。',
-  ecstatic: '极度惊喜高亢，像爆出顶级大红藏品一样激动欢呼。',
-  sad: '先略带心疼和低落，再迅速转成温和安慰的语气。',
-  worried: '语气温柔关切，放慢语速安抚对方不要上头。',
-  empathetic: '带着一点无奈和自嘲的共情语气，轻松陪伴。',
-  caring: '温柔体贴，像好朋友提醒休息喝水一样自然。',
-  sleepy: '慵懒微困，语速稍慢，带着夜深打哈欠的松弛感。',
-  bored: '百无聊赖地嘟囔着，轻声自言自语。',
-  annoyed: '略带嗔怒和傲娇，语速快一点但并无恶意。',
-  expectant: '充满期待和播报感，清脆明亮。',
+  energetic: '语气轻快自然，像开黑好友日常开口聊天一样松弛，不用刻意端腔。',
+  smug: '带着一点熟人之间的小得意和接梗感，说话利落自然。',
+  excited: '语气上扬有干劲，像朋友在语音频道里刚打出好操作或出货时那样开心。',
+  quiet: '压低声音轻声提醒，像怕盖住对面脚步声一样简短克制。',
+  happy: '声音里带点笑意，像和老朋友一起撤离成功时那样开心轻松。',
+  ecstatic: '忍不住激动笑出声，像开箱出了大红一样惊喜雀跃。',
+  sad: '先轻轻叹半口气共情，再很自然地安抚两句，不要演苦情戏。',
+  worried: '语气温和实在，像朋友拉着别上头那样放慢一点劝两句。',
+  empathetic: '带着点熟人之间的自嘲和共情，轻松陪伴。',
+  caring: '温柔家常，像好朋友顺嘴提醒喝口水休息一下一样自然。',
+  sleepy: '略带慵懒放松，语速稍慢，像深夜打完几把有点犯困。',
+  bored: '随口轻轻嘟囔着，语气随意松弛。',
+  annoyed: '熟人之间开玩笑似的小嫌弃，语速快一点但语气很友好。',
+  expectant: '声音清亮轻快，带着一点顺口期待感。',
 };
 
 // Subtle natural prosody deltas so Qwen TTS does not sound artificially rushed or pitch-shifted
@@ -135,10 +135,10 @@ const EMOTION_PROSODY: Record<EmotionId, { rate: number; pitch: number }> = {
 };
 
 const VOICE_STYLE_PRESET_HINTS: Record<'natural' | 'lively' | 'cool' | 'sweet', string> = {
-  natural: '请用自然流畅的中文表达，像真人朋友在语音频道日常聊天一样自然松弛，不要播音腔，停顿呼吸自然。',
-  lively: '请用自然流畅的中文少女口吻表达，灵动活泼、语调轻快有呼吸停顿，拒绝播音腔，像爱接梗开玩笑的元气开黑搭子。',
-  cool: '请用自然流畅的中文表达，微酷微哑、声线偏稳重冷静，像专业黑客干员在耳麦里淡定报点。',
-  sweet: '请用自然流畅的中文表达，软萌温柔、尾音略带笑意与撒娇感，亲切粘人。',
+  natural: '用平常和熟人开黑聊天的中文口吻表达，语速适中、停顿呼吸自然，拒绝播音腔和朗诵腔。',
+  lively: '用平常爱接梗、好相处的女性游戏好友口吻说话，自然松弛有呼吸感，拒绝动漫配音感和播音腔。',
+  cool: '声音平稳淡定、微冷微酷但很口语化，像老练队友在语音频道顺手报点聊天。',
+  sweet: '语气温和亲切、微带笑意和一点熟稔感，像好相处的软妹队友日常闲聊。',
 };
 
 const QWEN_AUDIO_EMOTION_TAGS: Record<EmotionId, string> = {
