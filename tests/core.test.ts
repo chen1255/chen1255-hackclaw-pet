@@ -26,6 +26,7 @@ import {
   parseStructuredReply,
   runOfflinePersonaReply,
   sanitizeHistoryForLlm,
+  stripLeakedReasoningText,
   type OrchestratorContext,
 } from '../src/services/orchestrator';
 import { ANIMATION_SEQUENCES } from '../src/data/animationManifest';
@@ -2180,6 +2181,52 @@ describe('V2 Style A Companion Polish & Delta Force Memes', () => {
       promptMode: 'live_watch',
     });
     expect(livePrompt.length).toBeLessThan(fullPrompt.length * 0.55);
+    expect(livePrompt).toContain('当前战局消耗');
+    expect(livePrompt).toContain('装备价值');
+    expect(fullPrompt).toContain('当前战局消耗');
+    expect(fullPrompt).toContain('装备价值');
+    expect(fullPrompt).toContain('用户问的是');
+  });
+
+  it('strips leaked reasoning blocks and handles multi-term explain intents cleanly', async () => {
+    const { DEFAULT_STREAMER_QUOTES } = await import('../src/data/streamerQuotes');
+
+    expect(
+      stripLeakedReasoningText(
+        '用户问的是今日大坝密码，我有实时快照数据，零号大坝是0713。需要按麦晓雯风格回答。嘿嘿，今天零号大坝是 0713！',
+      ),
+    ).toBe('嘿嘿，今天零号大坝是 0713！');
+
+    const withThink =
+      '<think>先判断结构</think>\n{"emotion":"smug","action_id":"decode","text":"用户问的是今日大坝密码，我有实时快照数据，零号大坝是0713。需要按麦晓雯风格回答。嘿嘿，黑进密码门扫了一眼～今天零号大坝是 0713！"}';
+    const parsedThink = parseStructuredReply(withThink, 'energetic', 'wave');
+    expect(parsedThink.emotion).toBe('smug');
+    expect(parsedThink.text).toBe('嘿嘿，黑进密码门扫了一眼～今天零号大坝是 0713！');
+
+    expect(extractPartialJsonText('<think>内部推演中')).toBe('');
+    expect(extractPartialJsonText('用户问的是两个黑话的含义，我需要先调用lookup_slang')).toBe('');
+    expect(extractPartialJsonText('<think>完成</think>{"text": "破译成功')).toBe('破译成功');
+
+    const multiIntent = detectExplainIntent('什么是中控典狱长和哈基蜂保洁部部长？', DEFAULT_SLANG_DICTIONARY);
+    expect(multiIntent.isExplain).toBe(true);
+    expect(multiIntent.targets?.length).toBeGreaterThanOrEqual(2);
+
+    const ctx: OrchestratorContext = {
+      settings: DEFAULT_SETTINGS,
+      activeScene: 'greeting',
+      activeEmotion: 'energetic',
+      battleMemory: createEmptyDailyMemory('2026-12-09'),
+      passwordBundle: null,
+      marketPrices: REFERENCE_MARKET_PRICES,
+      blackSiteProfits: REFERENCE_BLACKSITE_PROFITS,
+      gunBuilds: META_GUN_BUILDS,
+      slangDictionary: DEFAULT_SLANG_DICTIONARY,
+      streamerQuotes: DEFAULT_STREAMER_QUOTES,
+      recentMessages: [],
+    };
+    const multiOffline = runOfflinePersonaReply('什么是中控典狱长和哈基蜂保洁部部长？', ctx);
+    expect(multiOffline.text).toContain('中控典狱长');
+    expect(multiOffline.text).toContain('保洁部部长');
   });
 });
 

@@ -559,7 +559,7 @@ export function recallSlangForScene(
 export function detectExplainIntent(
   text: string,
   dictionary: SlangEntry[],
-): { isExplain: boolean; target?: SlangEntry; rawTerm?: string } {
+): { isExplain: boolean; target?: SlangEntry; targets?: SlangEntry[]; rawTerm?: string } {
   const explainPattern =
     /(?:什么是|啥是|啥意思|什么意思|怎么理解|科普一下|解释一下|什么梗|啥梗)\s*[「“"']?([\u4e00-\u9fa5a-zA-Z0-9×]{2,12})[」”"']?/;
   const match = text.match(explainPattern);
@@ -573,6 +573,7 @@ export function detectExplainIntent(
     return {
       isExplain: true,
       target: hits[0]?.entry,
+      targets: hits.slice(0, 3).map((h) => h.entry),
       rawTerm: rawTerm || hits[0]?.matchedText,
     };
   }

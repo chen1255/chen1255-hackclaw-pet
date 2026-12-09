@@ -417,6 +417,43 @@ body.electron-transparent {
   transform: translateX(-50%) rotate(45deg);
 }
 
+.speech-bubble.place-below {
+  top: calc(100% + 10px);
+  bottom: auto;
+}
+
+.speech-bubble.place-below::after {
+  top: -6px;
+  bottom: auto;
+  border-right: none;
+  border-bottom: none;
+  border-left: 1px solid var(--border-strong);
+  border-top: 1px solid var(--border-strong);
+}
+
+.speech-bubble.align-right {
+  right: 0;
+  left: auto;
+  transform: none;
+}
+
+.speech-bubble.align-right::after {
+  right: 54px;
+  left: auto;
+  transform: rotate(45deg);
+}
+
+.speech-bubble.align-left {
+  left: 0;
+  right: auto;
+  transform: none;
+}
+
+.speech-bubble.align-left::after {
+  left: 54px;
+  transform: rotate(45deg);
+}
+
 .speech-bubble-header {
   display: flex;
   align-items: center;

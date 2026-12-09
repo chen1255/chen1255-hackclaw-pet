@@ -42,6 +42,8 @@ interface SpeechBubbleProps {
   sceneId: SceneId;
   emotion: EmotionId;
   actionId: ActionId;
+  verticalPlace?: 'above' | 'below';
+  horizontalAlign?: 'center' | 'left' | 'right';
   onReplayVoice: () => void;
   onClose: () => void;
 }
@@ -50,6 +52,8 @@ export const SpeechBubble: React.FC<SpeechBubbleProps> = ({
   text,
   emotion,
   actionId,
+  verticalPlace = 'above',
+  horizontalAlign = 'center',
   onReplayVoice,
   onClose,
 }) => {
@@ -69,7 +73,7 @@ export const SpeechBubble: React.FC<SpeechBubbleProps> = ({
 
   return (
     <div
-      className="speech-bubble"
+      className={`speech-bubble place-${verticalPlace} align-${horizontalAlign}`}
       onPointerDown={(e) => e.stopPropagation()}
       role="status"
       aria-live="polite"

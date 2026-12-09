@@ -180,7 +180,7 @@ const HY4_TOOLS = [
     type: 'function',
     function: {
       name: 'lookup_slang',
-      description: '查询三角洲黑话与短视频热梗词典，获取准确释义与用法，适合新手科普与防误解。',
+      description: '查询三角洲黑话与短视频热梗词典，获取准确释义与用法；仅当系统上下文【已识别的用户三角洲黑话】尚未包含该词条时再调用。',
       parameters: {
         type: 'object',
         properties: {
@@ -366,6 +366,15 @@ function executeLocalTool(
       }
       return { result: JSON.stringify({ found: true, entry: fuzzy }) };
     }
+    if (hits.length > 1) {
+      return {
+        result: JSON.stringify({
+          found: true,
+          entry: hits[0].entry,
+          entries: hits.slice(0, 3).map((h) => h.entry),
+        }),
+      };
+    }
     return { result: JSON.stringify({ found: true, entry: hits[0].entry }) };
   }
 
@@ -425,23 +434,53 @@ function executeLocalTool(
 
 const VALID_OUTCOMES = new Set(['extract_success', 'red_loot', 'kia', 'heavy_loss'] as const);
 
+const LEAKED_META_SENTENCE_RE =
+  /^(?:用户(?:问的是|正在问|询问|问了|提到|想要|说的是)|(?:我|现在)?需要(?:先)?调用\s*[a-z_]+|需要先调用\s*[a-z_]+|根据(?:实时)?快照|我有实时快照数据|需要按(?:麦晓雯|骇爪|角色|人设)风格|直接引用快照|带门位描述|(?:严格)?按(?:照)?(?:人设|协议|要求)|(?:不能|严禁)编造)[^。！？\n]*(?:[。！？\n]+|$)/;
+
+/**
+ * Removes `<think>` blocks and leaked Chinese chain-of-thought prefixes before spoken text renders or goes to TTS.
+ */
+export function stripLeakedReasoningText(raw: string, suppressTrailingPartial = false): string {
+  if (!raw) return '';
+  let text = raw
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .replace(/<think>[\s\S]*$/gi, '')
+    .trimStart();
+
+  for (let i = 0; i < 6; i += 1) {
+    const match = text.match(LEAKED_META_SENTENCE_RE);
+    if (!match) break;
+    const isCompleteSentence = /[。！？\n]$/.test(match[0]);
+    if (!isCompleteSentence && !suppressTrailingPartial) break;
+    const rest = text.slice(match[0].length).trimStart();
+    if (!rest && !suppressTrailingPartial) break;
+    text = rest;
+  }
+
+  return text;
+}
+
 /**
  * Live streaming extractor: reads the growing `"text": "..."` value out of a partially streamed
  * JSON object so users see smooth Chinese text streaming instead of raw JSON syntax.
  */
 export function extractPartialJsonText(rawStream: string): string {
-  const trimmed = rawStream.trimStart().replace(/^```(?:json)?\s*/i, '');
-  if (!trimmed) return '';
-  if (!trimmed.startsWith('{')) {
-    return trimmed;
+  const withoutThink = rawStream
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .replace(/<think>[\s\S]*$/gi, '')
+    .trimStart()
+    .replace(/^```(?:json)?\s*/i, '');
+  if (!withoutThink) return '';
+  if (!withoutThink.startsWith('{')) {
+    return stripLeakedReasoningText(withoutThink, true);
   }
-  const match = trimmed.match(/"text"\s*:\s*"/);
+  const match = withoutThink.match(/"text"\s*:\s*"/);
   if (!match || match.index === undefined) return '';
   const start = match.index + match[0].length;
   let out = '';
   let escaped = false;
-  for (let i = start; i < trimmed.length; i += 1) {
-    const ch = trimmed[i];
+  for (let i = start; i < withoutThink.length; i += 1) {
+    const ch = withoutThink[i];
     if (escaped) {
       if (ch === 'n') out += '\n';
       else if (ch === 't') out += ' ';
@@ -458,7 +497,7 @@ export function extractPartialJsonText(rawStream: string): string {
     }
     out += ch;
   }
-  return out;
+  return stripLeakedReasoningText(out, true);
 }
 
 export interface PartialStructuredReply {
@@ -468,7 +507,11 @@ export interface PartialStructuredReply {
 }
 
 export function extractPartialStructuredReply(rawStream: string): PartialStructuredReply {
-  const trimmed = rawStream.trimStart().replace(/^```(?:json)?\s*/i, '');
+  const trimmed = rawStream
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .replace(/<think>[\s\S]*$/gi, '')
+    .trimStart()
+    .replace(/^```(?:json)?\s*/i, '');
   const text = extractPartialJsonText(rawStream);
   if (!trimmed.startsWith('{')) {
     return { text };
@@ -531,7 +574,10 @@ export function parseStructuredReply(
   fallbackEmotion: EmotionId,
   fallbackAction: ActionId,
 ): AssistantStructuredReply {
-  const trimmed = rawText.trim();
+  const withoutThink = rawText
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .replace(/<think>[\s\S]*$/gi, '');
+  const trimmed = withoutThink.trim();
   const unwrapped = trimmed.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
 
   const tryObject = (candidate: string): AssistantStructuredReply | null => {
@@ -540,6 +586,7 @@ export function parseStructuredReply(
       if (!parsed || typeof parsed !== 'object') return null;
       const readable = extractReadableTextFromObject(parsed);
       if (!readable) return null;
+      const cleanedReadable = stripLeakedReasoningText(readable) || readable;
       const outcome =
         typeof parsed.battle_outcome === 'string' && VALID_OUTCOMES.has(parsed.battle_outcome as any)
           ? (parsed.battle_outcome as AssistantStructuredReply['battle_outcome'])
@@ -582,7 +629,7 @@ export function parseStructuredReply(
         }
       }
       return {
-        text: filterOutputSafety(readable),
+        text: filterOutputSafety(cleanedReadable),
         emotion:
           typeof parsed.emotion === 'string' && VALID_EMOTIONS.has(parsed.emotion as EmotionId)
             ? (parsed.emotion as EmotionId)
@@ -612,16 +659,18 @@ export function parseStructuredReply(
   // Last-resort partial JSON text salvage if response truncated mid-JSON
   const salvaged = extractPartialJsonText(unwrapped);
   if (salvaged && unwrapped.startsWith('{')) {
+    const cleanedSalvaged = stripLeakedReasoningText(salvaged) || salvaged;
     return {
-      text: filterOutputSafety(salvaged),
+      text: filterOutputSafety(cleanedSalvaged),
       emotion: fallbackEmotion,
       action_id: fallbackAction,
       need_tts: true,
     };
   }
 
+  const cleanedFallback = stripLeakedReasoningText(trimmed) || trimmed;
   return {
-    text: filterOutputSafety(trimmed || '信号波动了一下，我没听清，长官再说一遍？'),
+    text: filterOutputSafety(cleanedFallback || '信号波动了一下，我没听清，长官再说一遍？'),
     emotion: fallbackEmotion,
     action_id: fallbackAction,
     need_tts: true,
@@ -747,6 +796,19 @@ export function runOfflinePersonaReply(
         need_tts: true,
         scene_id: q.sceneTags[0],
         toolUsed: ['lookup_streamer_quote'],
+        isDemo: true,
+      };
+    }
+    if (explain.targets && explain.targets.length > 1) {
+      const multiDefs = explain.targets
+        .map((entry) => `「${entry.term}」：${entry.meaning}`)
+        .join('；');
+      return {
+        text: `${title}一次问了几个好玩的梗呢！${multiDefs}——新手${title}慢慢熟就行，以后局里听见随时喊我解码！`,
+        emotion: 'energetic',
+        action_id: 'decode',
+        need_tts: true,
+        toolUsed: ['lookup_slang'],
         isDemo: true,
       };
     }
@@ -1077,7 +1139,18 @@ export async function sendHackclawMessage(params: {
     promptMode: visionMode === 'live_watch' ? 'live_watch' : 'full',
   });
 
-  const history = sanitizeHistoryForLlm(ctx.recentMessages, 8);
+  const history = sanitizeHistoryForLlm(ctx.recentMessages, 8).map((h) =>
+    h.role === 'assistant'
+      ? {
+          role: 'assistant' as const,
+          content: JSON.stringify({
+            emotion: 'energetic',
+            action_id: 'wave',
+            text: h.content,
+          }),
+        }
+      : h,
+  );
   const recentAssistantActions: ActionId[] = ctx.recentMessages
     .filter((m): m is ChatMessage & { actionId: ActionId } => m.role === 'assistant' && Boolean(m.actionId))
     .slice(-3)
@@ -1085,12 +1158,12 @@ export async function sendHackclawMessage(params: {
 
   const defaultVisionPrompt =
     visionMode === 'settlement'
-      ? '端侧检测到疑似战局结束/结算深色界面：请优先判断画面是否为《三角洲行动》的绿色「撤离成功」横幅/结算收益卡、红色「撤离失败」/「行动失败」横幅、「淘汰者」击杀信息卡、阵亡部位伤害明细页，或明确大红藏品。只要确认是上述结果画面，**必须在 JSON 中准确填写 battle_outcome（extract_success/red_loot/kia/heavy_loss）**，并用 55 字以内真人口语庆祝或护短安慰（严禁编造画面未出现的金额数字）；若并非结算页则省略 battle_outcome 并简短吐槽。'
+      ? '端侧检测到疑似战局结束/结算深色界面：请优先判断画面是否为《三角洲行动》的绿色「撤离成功」横幅/结算收益卡、红色「撤离失败」/「行动失败」横幅、「淘汰者」击杀信息卡、阵亡部位伤害明细页，或明确大红藏品。只要确认是上述结果画面，**必须在 JSON 中准确填写 battle_outcome（extract_success/red_loot/kia/heavy_loss）**，并用 55 字以内真人口语庆祝或护短安慰（严禁编造画面未出现的金额数字；勿把「个人物资」左下角负数「当前战局消耗」误判成亏损，局外「装备价值」仓库页勿填 extract_success）；若并非结算页则省略 battle_outcome 并简短吐槽。'
       : visionMode === 'live_watch'
-        ? '像真人在你旁边连麦看屏幕一样，针对刚截取的画面细节（点位、交火、大红藏品、撤离结果或搞笑翻车）脱口说 1~2 句有性格的实时吐槽（45 字以内，严禁“画面中可以看到…”这类播音/AI描述句式，严禁编造画面没出现的金额数字）。只要画面出现「撤离成功」「撤离失败」「淘汰者」击杀卡或背包明确出现大红藏品，就务必填 battle_outcome；普通跑图/交火/普通容器请省略 battle_outcome。'
+        ? '像真人在你旁边连麦看屏幕一样，针对刚截取的画面细节（点位、交火、大红藏品、撤离结果或搞笑翻车）脱口说 1~2 句有性格的实时吐槽（45 字以内，严禁“画面中可以看到…”这类播音/AI描述句式，严禁编造画面没出现的金额数字）。只要画面出现「撤离成功」「撤离失败」「淘汰者」击杀卡或局内背包明确出现大红藏品，就务必填 battle_outcome；普通跑图/交火/普通容器及局外「装备价值」仓库网格页请省略 battle_outcome，且勿把「个人物资」左下角负数「当前战局消耗」误判成亏损，优先看「本局收获」与安全箱/背包红底大红。'
         : visionMode === 'live_screen'
-          ? '像真人开黑搭子凑过来看你屏幕一样，盯住画面里的关键亮点（大红藏品/收益数字/撤离成败/交火/失误）立刻脱口给出带情绪的鲜活反应与吐槽，严禁播音汇报口吻或编造画面里没有的收益数字！只要出现结算成败、「淘汰者」击杀卡或背包出大红，务必填 battle_outcome，普通实况画面请省略 battle_outcome。'
-          : '这是刚打完的《三角洲行动》结算截图或阵亡/出红截图，像真搭子凑过来帮我数战利品或复盘成败一样点评收益、淘汰者信息、战损或大红亮点，有情绪有性格地夸或安慰（不要编造画面里没写的金额）！并在 JSON 中准确填写 battle_outcome（extract_success/red_loot/kia/heavy_loss）以便自动记入今日战况。';
+          ? '像真人开黑搭子凑过来看你屏幕一样，盯住画面里的关键亮点（大红藏品/收益数字/撤离成败/交火/失误）立刻脱口给出带情绪的鲜活反应与吐槽，严禁播音汇报口吻或编造画面里没有的收益数字！只要出现结算成败、「淘汰者」击杀卡或局内背包出大红，务必填 battle_outcome；普通实况画面及局外「装备价值」仓库页请省略 battle_outcome，勿把「个人物资」左下角负数「当前战局消耗」误判成亏损，优先看「本局收获」与安全箱/背包红底大红。'
+          : '这是刚打完的《三角洲行动》结算截图或阵亡/出红截图，像真搭子凑过来帮我数战利品或复盘成败一样点评收益、淘汰者信息、战损或大红亮点，有情绪有性格地夸或安慰（不要编造画面里没写的金额）！并在 JSON 中准确填写 battle_outcome（extract_success/red_loot/kia/heavy_loss）以便自动记入今日战况（注意：勿把「个人物资」左下角负数「当前战局消耗」误判成亏损，优先看「本局收获」与安全箱/背包红底大红；局外「装备价值」仓库页请省略 battle_outcome 勿填 extract_success）。';
 
   const userContent:
     | string
@@ -1228,6 +1301,24 @@ export async function sendHackclawMessage(params: {
       imageDataUrl ? 'excited' : isPasswordQuery ? 'smug' : 'energetic',
       imageDataUrl ? 'cheer_coins' : isPasswordQuery ? 'decode' : 'wave',
     );
+    if (!imageDataUrl && toolsUsed.length === 0) {
+      const explainCheck = detectExplainIntent(userText, ctx.slangDictionary);
+      if (
+        explainCheck.isExplain &&
+        explainCheck.targets &&
+        explainCheck.targets.length > 0 &&
+        parsed.text.length < 68 &&
+        /(?:翻词典|查词典|查一下|帮你查|这就查|查一查)/.test(parsed.text)
+      ) {
+        const dictReply = runOfflinePersonaReply(userText, ctx);
+        return {
+          ...dictReply,
+          isDemo: false,
+          emotion: parsed.emotion,
+          action_id: diversifyActionId(dictReply.action_id, parsed.emotion, recentAssistantActions),
+        };
+      }
+    }
     return {
       ...parsed,
       action_id: diversifyActionId(parsed.action_id, parsed.emotion, recentAssistantActions),

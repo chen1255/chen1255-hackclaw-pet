@@ -751,16 +751,27 @@ export const PetShell: React.FC<PetShellProps> = ({
       </div>
 
       {/* Optional Floating Speech Bubble (Hidden by default; placed cleanly below pet when pinned top-right) */}
-      {showBubble && (
-        <SpeechBubble
-          text={bubbleText!}
-          sceneId={sceneId}
-          emotion={emotion}
-          actionId={actionId}
-          onReplayVoice={onReplayVoice}
-          onClose={onDismissBubble}
-        />
-      )}
+      {showBubble && (() => {
+        const bubbleBelow = pos.y < 210;
+        const bubbleAlign: 'left' | 'right' | 'center' =
+          typeof window !== 'undefined' && pos.x > window.innerWidth - 260
+            ? 'right'
+            : pos.x < 120
+              ? 'left'
+              : 'center';
+        return (
+          <SpeechBubble
+            text={bubbleText!}
+            sceneId={sceneId}
+            emotion={emotion}
+            actionId={actionId}
+            verticalPlace={bubbleBelow ? 'below' : 'above'}
+            horizontalAlign={bubbleAlign}
+            onReplayVoice={onReplayVoice}
+            onClose={onDismissBubble}
+          />
+        );
+      })()}
 
       {/* Right-click / Mini Trigger Glass Interaction Menu (Opens below-left cleanly inside screen) */}
       {menuOpen && !inGameCompact && (
