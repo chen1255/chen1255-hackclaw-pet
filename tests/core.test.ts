@@ -2228,5 +2228,52 @@ describe('V2 Style A Companion Polish & Delta Force Memes', () => {
     expect(multiOffline.text).toContain('中控典狱长');
     expect(multiOffline.text).toContain('保洁部部长');
   });
+
+  it('supports combat silent:true outputs and injects anti-repeat & player number focus notes', () => {
+    const silentParsed = parseStructuredReply(
+      '{"silent":true,"emotion":"quiet","action_id":"headphones","text":"","need_tts":false}',
+      'energetic',
+      'wave',
+    );
+    expect(silentParsed.silent).toBe(true);
+    expect(silentParsed.text).toBe('');
+    expect(silentParsed.need_tts).toBe(false);
+    expect(silentParsed.emotion).toBe('quiet');
+    expect(silentParsed.action_id).toBe('headphones');
+
+    const partialSilent = extractPartialStructuredReply('{"silent":true,"emotion":"quiet","text":""}');
+    expect(partialSilent).toEqual({ text: '', emotion: 'quiet', actionId: 'headphones' });
+
+    const promptAntiRepeat = buildHackclawSystemPrompt({
+      settings: DEFAULT_SETTINGS,
+      activeScene: 'in_game',
+      activeEmotion: 'energetic',
+      battleMemory: createEmptyDailyMemory('2026-12-09'),
+      userText: '看看这波装备',
+      slangDictionary: DEFAULT_SLANG_DICTIONARY,
+      recentAssistantTexts: [
+        '长官！这把肥得流油啊！',
+        '长官赶紧塞死安全箱吧，先丢个破译器！',
+      ],
+    });
+    expect(promptAntiRepeat).toContain('肥得流油');
+    expect(promptAntiRepeat).toContain('破译器');
+    expect(promptAntiRepeat).toContain('绝不复读');
+    expect(promptAntiRepeat).toContain('86.1/84kg');
+
+    const liveSilentPrompt = buildHackclawSystemPrompt({
+      settings: DEFAULT_SETTINGS,
+      activeScene: 'in_game',
+      activeEmotion: 'energetic',
+      battleMemory: createEmptyDailyMemory('2026-12-09'),
+      userText: '（伴看抓帧）',
+      slangDictionary: DEFAULT_SLANG_DICTIONARY,
+      recentAssistantTexts: ['这波肥得流油！'],
+      promptMode: 'live_watch',
+    });
+    expect(liveSilentPrompt).toContain('"silent":true');
+    expect(liveSilentPrompt).toContain('86.1/84千克');
+    expect(liveSilentPrompt).toContain('肥得流油');
+  });
 });
 

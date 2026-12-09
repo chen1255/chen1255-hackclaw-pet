@@ -845,14 +845,6 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             />
           </label>
           <label className="toggle-row">
-            <span>显示桌宠悬浮文字气泡（关闭更简洁，记录可在终端查看）</span>
-            <input
-              type="checkbox"
-              checked={Boolean(settings.showSpeechBubble)}
-              onChange={(e) => onUpdateSettings({ showSpeechBubble: e.target.checked })}
-            />
-          </label>
-          <label className="toggle-row">
             <span>透明防误触穿透（半透明且鼠标完全穿透，快捷键 Alt+Shift+X）</span>
             <input
               type="checkbox"

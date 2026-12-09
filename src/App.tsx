@@ -308,6 +308,7 @@ export const App: React.FC = () => {
       } catch {
         // ignore storage restrictions
       }
+      mergedSettings.showSpeechBubble = false;
       setSettings(mergedSettings);
 
       hydrateBattleMemory(savedMemory, savedHistory, today);
@@ -976,6 +977,7 @@ export const App: React.FC = () => {
         }
       }
 
+      const isAutoWatch = options?.visionMode === 'live_watch';
       const userMsg: ChatMessage = {
         id: makeId('u'),
         role: 'user',
@@ -983,7 +985,9 @@ export const App: React.FC = () => {
         imagePreview: imageDataUrl,
         timestamp: Date.now(),
       };
-      setMessages((prev) => [...prev, userMsg]);
+      if (!isAutoWatch) {
+        setMessages((prev) => [...prev, userMsg]);
+      }
       isSendingRef.current = true;
       setIsSending(true);
       setStreamingText(null);
@@ -1055,6 +1059,13 @@ export const App: React.FC = () => {
             }
           },
         });
+
+        if (reply.silent || (!reply.text.trim() && !reply.need_tts)) {
+          streamSpeaker.cancel();
+          setActiveEmotion(reply.emotion || 'quiet');
+          setActiveAction(reply.action_id || 'headphones');
+          return;
+        }
 
         let nextScene = reply.scene_id ?? activeScene;
         let nextEmotion = reply.emotion;
@@ -1144,7 +1155,7 @@ export const App: React.FC = () => {
           isDemo: reply.isDemo,
           timestamp: Date.now(),
         };
-        setMessages((prev) => [...prev, botMsg]);
+        setMessages((prev) => (isAutoWatch ? [...prev, userMsg, botMsg] : [...prev, botMsg]));
 
         const isRaidSettled =
           reply.battle_outcome === 'extract_success' ||
@@ -1784,7 +1795,6 @@ export const App: React.FC = () => {
         sceneId={activeScene}
         emotion={activeEmotion}
         actionId={activeAction}
-        bubbleText={bubbleText}
         settings={settings}
         savedPosition={petPosition}
         isGameFullscreen={gameStatus.isForegroundFullscreen}
@@ -1838,12 +1848,6 @@ export const App: React.FC = () => {
           handleUpdateSettings({ ttsMuted: nextMuted });
           showToast(nextMuted ? '已一键静音' : '已恢复语音播报');
         }}
-        onReplayVoice={() => {
-          if (bubbleText) {
-            speakLine(bubbleText, activeEmotion, SCENE_MATRIX[activeScene]?.voiceStyle, false);
-          }
-        }}
-        onDismissBubble={() => setBubbleText(null)}
         onFallbackToChibi={() => handleUpdateSettings({ avatarMode: 'photo_scene' })}
         onLayoutChanged={recomputeClickThrough}
       />

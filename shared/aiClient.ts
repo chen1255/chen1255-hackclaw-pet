@@ -371,7 +371,8 @@ function buildHy4RequestBody(payload: ChatRequestPayload, stream: boolean, confi
     model: config.model,
     messages: payload.messages,
     temperature: 0.8,
-    max_tokens: 512,
+    presence_penalty: 0.45,
+    max_tokens: 320,
     stream,
   };
 

@@ -471,6 +471,7 @@ export function extractPartialJsonText(rawStream: string): string {
     .trimStart()
     .replace(/^```(?:json)?\s*/i, '');
   if (!withoutThink) return '';
+  if (/"silent"\s*:\s*true\b/i.test(withoutThink)) return '';
   if (!withoutThink.startsWith('{')) {
     return stripLeakedReasoningText(withoutThink, true);
   }
@@ -512,6 +513,9 @@ export function extractPartialStructuredReply(rawStream: string): PartialStructu
     .replace(/<think>[\s\S]*$/gi, '')
     .trimStart()
     .replace(/^```(?:json)?\s*/i, '');
+  if (/"silent"\s*:\s*true\b/i.test(trimmed)) {
+    return { text: '', emotion: 'quiet', actionId: 'headphones' };
+  }
   const text = extractPartialJsonText(rawStream);
   if (!trimmed.startsWith('{')) {
     return { text };
@@ -585,6 +589,21 @@ export function parseStructuredReply(
       const parsed = JSON.parse(candidate) as Record<string, any>;
       if (!parsed || typeof parsed !== 'object') return null;
       const readable = extractReadableTextFromObject(parsed);
+      if (parsed.silent === true || (parsed.need_tts === false && !readable)) {
+        return {
+          text: '',
+          emotion:
+            typeof parsed.emotion === 'string' && VALID_EMOTIONS.has(parsed.emotion as EmotionId)
+              ? (parsed.emotion as EmotionId)
+              : 'quiet',
+          action_id:
+            typeof parsed.action_id === 'string' && VALID_ACTIONS.has(parsed.action_id as ActionId)
+              ? (parsed.action_id as ActionId)
+              : 'headphones',
+          need_tts: false,
+          silent: true,
+        };
+      }
       if (!readable) return null;
       const cleanedReadable = stripLeakedReasoningText(readable) || readable;
       const outcome =
@@ -1123,6 +1142,11 @@ export async function sendHackclawMessage(params: {
     };
   }
 
+  const recentAssistantTexts = ctx.recentMessages
+    .filter((m) => m.role === 'assistant' && !m.isDemo && m.text.trim())
+    .slice(-4)
+    .map((m) => m.text.trim());
+
   // Step 2: Build system prompt (including live verified password, map RAG, streamer quotes, memory & match timeline)
   const systemPrompt = buildHackclawSystemPrompt({
     settings: ctx.settings,
@@ -1136,6 +1160,7 @@ export async function sendHackclawMessage(params: {
     longTermNotes: ctx.longTermNotes,
     matchTimeline: ctx.matchTimeline,
     matchArchive: ctx.matchArchive,
+    recentAssistantTexts,
     promptMode: visionMode === 'live_watch' ? 'live_watch' : 'full',
   });
 
@@ -1158,12 +1183,12 @@ export async function sendHackclawMessage(params: {
 
   const defaultVisionPrompt =
     visionMode === 'settlement'
-      ? '端侧检测到疑似战局结束/结算深色界面：请优先判断画面是否为《三角洲行动》的绿色「撤离成功」横幅/结算收益卡、红色「撤离失败」/「行动失败」横幅、「淘汰者」击杀信息卡、阵亡部位伤害明细页，或明确大红藏品。只要确认是上述结果画面，**必须在 JSON 中准确填写 battle_outcome（extract_success/red_loot/kia/heavy_loss）**，并用 55 字以内真人口语庆祝或护短安慰（严禁编造画面未出现的金额数字；勿把「个人物资」左下角负数「当前战局消耗」误判成亏损，局外「装备价值」仓库页勿填 extract_success）；若并非结算页则省略 battle_outcome 并简短吐槽。'
+      ? '判断是否为《三角洲行动》撤离成功、撤离/行动失败、淘汰者卡或背包出大红，准确填 battle_outcome，用 15~35 字像真熟人一样吐槽或祝贺（只说大数约数如“一千三百万”、血量消耗，彻底忽略负重公斤数和小数耐久；勿把「个人物资」左下角负数「当前战局消耗」误判成亏损，局外「装备价值」仓库页勿填 extract_success）。'
       : visionMode === 'live_watch'
-        ? '像真人在你旁边连麦看屏幕一样，针对刚截取的画面细节（点位、交火、大红藏品、撤离结果或搞笑翻车）脱口说 1~2 句有性格的实时吐槽（45 字以内，严禁“画面中可以看到…”这类播音/AI描述句式，严禁编造画面没出现的金额数字）。只要画面出现「撤离成功」「撤离失败」「淘汰者」击杀卡或局内背包明确出现大红藏品，就务必填 battle_outcome；普通跑图/交火/普通容器及局外「装备价值」仓库网格页请省略 battle_outcome，且勿把「个人物资」左下角负数「当前战局消耗」误判成亏损，优先看「本局收获」与安全箱/背包红底大红。'
+        ? '【自动伴看】若画面处于正在交火对枪、开镜架枪、倒地等拉救、静步听脚步或无聊空旷跑图，直接静默不输出内容：{"silent":true,"emotion":"quiet","action_id":"headphones","text":"","need_tts":false}；只有明确摸出大红、开高价值箱子或结算时才说 1 句短人话（10~28 字，只谈收获约数/血量/消耗，彻底忽略负重几公斤、小数耐久与配件清单；勿把当前战局消耗误判成亏损，局外装备价值仓库页勿填 extract_success）。'
         : visionMode === 'live_screen'
-          ? '像真人开黑搭子凑过来看你屏幕一样，盯住画面里的关键亮点（大红藏品/收益数字/撤离成败/交火/失误）立刻脱口给出带情绪的鲜活反应与吐槽，严禁播音汇报口吻或编造画面里没有的收益数字！只要出现结算成败、「淘汰者」击杀卡或局内背包出大红，务必填 battle_outcome；普通实况画面及局外「装备价值」仓库页请省略 battle_outcome，勿把「个人物资」左下角负数「当前战局消耗」误判成亏损，优先看「本局收获」与安全箱/背包红底大红。'
-          : '这是刚打完的《三角洲行动》结算截图或阵亡/出红截图，像真搭子凑过来帮我数战利品或复盘成败一样点评收益、淘汰者信息、战损或大红亮点，有情绪有性格地夸或安慰（不要编造画面里没写的金额）！并在 JSON 中准确填写 battle_outcome（extract_success/red_loot/kia/heavy_loss）以便自动记入今日战况（注意：勿把「个人物资」左下角负数「当前战局消耗」误判成亏损，优先看「本局收获」与安全箱/背包红底大红；局外「装备价值」仓库页请省略 battle_outcome 勿填 extract_success）。';
+          ? '像真队友扫一眼你屏幕随口说句人话：如果正在打架或倒地只回 5~14 字极短提示（如“倒了先报位置等队友拉”“残血先打药”）；非交火高光说 1~2 句约数收益、血量或消耗赔赚（彻底忽略负重公斤数、护甲小数耐久和配件名；勿把当前战局消耗误判亏损，局外仓库页勿填 extract_success）。'
+          : '像熟人搭子看你发来的战局截图随口点评：只抓大红、收获约数、血量状态或战备消耗赔赚（彻底忽略负重几公斤与小数耐久，不要播音长篇分析），准确填 battle_outcome（勿把当前战局消耗误判成亏损，局外装备价值仓库页勿填 extract_success）。';
 
   const userContent:
     | string

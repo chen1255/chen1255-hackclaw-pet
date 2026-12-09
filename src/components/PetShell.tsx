@@ -34,7 +34,6 @@ import { compressImageFileToDataUrl } from '../services/imageUtils';
 import { voiceEngine } from '../services/voiceEngine';
 import type { HandsFreeStatus } from '../hooks/useHandsFreeVoice';
 import { HackclawAvatar, type PetInteractionAnim } from './HackclawAvatar';
-import { SpeechBubble } from './SpeechBubble';
 
 const WOODEN_FISH_BLESSINGS = [
   '欧气 +1',
@@ -49,7 +48,6 @@ interface PetShellProps {
   sceneId: SceneId;
   emotion: EmotionId;
   actionId: ActionId;
-  bubbleText: string | null;
   settings: UserSettings;
   savedPosition?: PetPositionState | null;
   isGameFullscreen: boolean;
@@ -73,8 +71,6 @@ interface PetShellProps {
   onOpenDrawer: (tab?: 'chat' | 'intel' | 'slang' | 'settings') => void;
   onCaptureScreenReact?: () => void;
   onToggleMute: () => void;
-  onReplayVoice: () => void;
-  onDismissBubble: () => void;
   onFallbackToChibi: () => void;
   onLayoutChanged?: () => void;
 }
@@ -91,7 +87,6 @@ export const PetShell: React.FC<PetShellProps> = ({
   sceneId,
   emotion,
   actionId,
-  bubbleText,
   settings,
   savedPosition,
   isGameFullscreen,
@@ -115,8 +110,6 @@ export const PetShell: React.FC<PetShellProps> = ({
   onOpenDrawer,
   onCaptureScreenReact,
   onToggleMute,
-  onReplayVoice,
-  onDismissBubble,
   onFallbackToChibi,
   onLayoutChanged,
 }) => {
@@ -626,7 +619,6 @@ export const PetShell: React.FC<PetShellProps> = ({
       : baseOpacity;
   const sceneMeta = SCENE_MATRIX[sceneId];
   const minimalMode = settings.minimalPetUi !== false;
-  const showBubble = Boolean(settings.showSpeechBubble && bubbleText && !inGameCompact);
 
   return (
     <div
@@ -750,28 +742,7 @@ export const PetShell: React.FC<PetShellProps> = ({
         )}
       </div>
 
-      {/* Optional Floating Speech Bubble (Hidden by default; placed cleanly below pet when pinned top-right) */}
-      {showBubble && (() => {
-        const bubbleBelow = pos.y < 210;
-        const bubbleAlign: 'left' | 'right' | 'center' =
-          typeof window !== 'undefined' && pos.x > window.innerWidth - 260
-            ? 'right'
-            : pos.x < 120
-              ? 'left'
-              : 'center';
-        return (
-          <SpeechBubble
-            text={bubbleText!}
-            sceneId={sceneId}
-            emotion={emotion}
-            actionId={actionId}
-            verticalPlace={bubbleBelow ? 'below' : 'above'}
-            horizontalAlign={bubbleAlign}
-            onReplayVoice={onReplayVoice}
-            onClose={onDismissBubble}
-          />
-        );
-      })()}
+      {/* Floating speech bubble disabled to avoid obstructing gameplay UI; full transcript stays in CompanionDrawer */}
 
       {/* Right-click / Mini Trigger Glass Interaction Menu (Opens below-left cleanly inside screen) */}
       {menuOpen && !inGameCompact && (

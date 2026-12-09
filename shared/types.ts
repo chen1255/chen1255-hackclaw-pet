@@ -391,6 +391,7 @@ export interface AssistantStructuredReply {
   emotion: EmotionId;
   action_id: ActionId;
   need_tts: boolean;
+  silent?: boolean;
   scene_id?: SceneId;
   battle_outcome?: 'extract_success' | 'red_loot' | 'kia' | 'heavy_loss';
   match_detail?: MatchReportDetail;
