@@ -590,7 +590,7 @@ describe('Qwen TTS Quota & Auth Circuit-Breaker Classifier (shared/ttsError)', (
   it('smooths stiff punctuation for natural TTS pauses and applies custom pitch & voice style presets', async () => {
     const { sanitizeTextForNaturalTts } = await import('../src/services/voiceEngine');
     expect(sanitizeTextForNaturalTts('**太爽了！！**【大红】——快塞安全箱……')).toBe(
-      '太爽了！ 大红 ，快塞安全箱，',
+      '太爽了！ 大红 ，快塞安全箱…',
     );
 
     const coolFrame = buildQwenWsRunTaskPayload({
@@ -677,9 +677,10 @@ describe('Qwen TTS Quota & Auth Circuit-Breaker Classifier (shared/ttsError)', (
 
     expect(DEFAULT_SETTINGS.qwenVoiceProfile).toBe('train_30_plan');
     expect(DEFAULT_SETTINGS.ttsModel).toBe('qwen-audio-3.0-tts-plus');
-    expect(DEFAULT_SETTINGS.ttsVoiceId).toBe('longanlingxin');
-    expect(DEFAULT_SETTINGS.ttsVoiceId30).toBe('longanlingxin');
-    expect(DEFAULT_SETTINGS.ttsVoiceId31).toBe('longanhuan_v3.1');
+    expect(DEFAULT_SETTINGS.ttsVoiceId).toBe('qwen-audio-3.0-tts-plus-longlanlingying');
+    expect(DEFAULT_SETTINGS.ttsVoiceId30).toBe('qwen-audio-3.0-tts-plus-longlanlingying');
+    expect(DEFAULT_SETTINGS.ttsVoiceId31).toBe('anyuqing_v3.1');
+    expect(DEFAULT_SETTINGS.ttsStylePreset).toBe('lively');
     expect(DEFAULT_SETTINGS.asrModel).toBe('qwen-audio-3.0-asr-flash');
     expect(DEFAULT_SETTINGS.ttsWsUrl).toBe('wss://cn-beijing.maas.qianwenaiapi.com/api-ws/v1/inference');
 
@@ -690,24 +691,24 @@ describe('Qwen TTS Quota & Auth Circuit-Breaker Classifier (shared/ttsError)', (
       {
         qwenVoiceProfile: 'train_30_plan',
         ttsVoiceId: 'longanlufeng',
-        ttsVoiceId30: 'longanlingxin',
-        ttsVoiceId31: 'longanhuan_v3.1',
+        ttsVoiceId30: 'qwen-audio-3.0-tts-plus-longlanlingying',
+        ttsVoiceId31: 'anyuqing_v3.1',
       },
       'prod_31_flash',
     );
     expect(to31Patch.qwenVoiceProfile).toBe('prod_31_flash');
     expect(to31Patch.ttsModel).toBe('qwen-audio-3.1-tts-flash');
     expect(to31Patch.asrModel).toBe('qwen3-asr-flash');
-    expect(to31Patch.ttsVoiceId).toBe('longanhuan_v3.1');
+    expect(to31Patch.ttsVoiceId).toBe('anyuqing_v3.1');
     expect(to31Patch.ttsVoiceId30).toBe('longanlufeng');
-    expect(to31Patch.ttsVoiceId31).toBe('longanhuan_v3.1');
+    expect(to31Patch.ttsVoiceId31).toBe('anyuqing_v3.1');
 
     const backTo30Patch = buildQwenProfileSwitchPatch(
       {
         qwenVoiceProfile: 'prod_31_flash',
         ttsVoiceId: 'qiaoxiaojiao_v3.1',
         ttsVoiceId30: to31Patch.ttsVoiceId30 ?? 'longanlufeng',
-        ttsVoiceId31: to31Patch.ttsVoiceId31 ?? 'longanhuan_v3.1',
+        ttsVoiceId31: to31Patch.ttsVoiceId31 ?? 'anyuqing_v3.1',
       },
       'train_30_plan',
     );
@@ -719,9 +720,18 @@ describe('Qwen TTS Quota & Auth Circuit-Breaker Classifier (shared/ttsError)', (
 
     expect(
       normalizeTtsVoiceForModel('longanlingxi', 'qwen-audio-3.0-tts-plus'),
-    ).toBe('longanlingxin');
+    ).toBe('qwen-audio-3.0-tts-plus-longlanlingying');
     expect(
       normalizeTtsVoiceForModel('longanhuan_v3.1', 'qwen-audio-3.0-tts-plus'),
+    ).toBe('qwen-audio-3.0-tts-plus-longlanlingying');
+    expect(
+      normalizeTtsVoiceForModel(
+        'qwen-audio-3.0-tts-plus-longlanlingying',
+        'qwen-audio-3.0-tts-plus',
+      ),
+    ).toBe('qwen-audio-3.0-tts-plus-longlanlingying');
+    expect(
+      normalizeTtsVoiceForModel('longanlingxin', 'qwen-audio-3.0-tts-plus'),
     ).toBe('longanlingxin');
     expect(
       normalizeTtsVoiceForModel('longanlufeng', 'qwen-audio-3.0-tts-plus'),
@@ -737,7 +747,13 @@ describe('Qwen TTS Quota & Auth Circuit-Breaker Classifier (shared/ttsError)', (
     ).toBe('longanhuan_v3.1');
     expect(
       normalizeTtsVoiceForModel('longanlufeng', 'qwen-audio-3.1-tts-flash'),
-    ).toBe('longanhuan_v3.1');
+    ).toBe('anyuqing_v3.1');
+    expect(
+      normalizeTtsVoiceForModel(
+        'qwen-audio-3.0-tts-plus-longlanlingying',
+        'qwen-audio-3.1-tts-flash',
+      ),
+    ).toBe('anyuqing_v3.1');
     expect(
       normalizeTtsVoiceForModel('qiaoxiaojiao_v3.1', 'qwen-audio-3.1-tts-plus'),
     ).toBe('longanhuan_v3.1');
@@ -1447,14 +1463,19 @@ describe('Step 2: Relative Cursor Look-At, Silent Mini-Theater & Daily Fortune (
     const first = extractNextStreamableSentence('哇靠！159万哈夫币！长官你太秀了吧，这把稳了！', 0);
     expect(first).toEqual({ sentence: '哇靠！159万哈夫币！', nextConsumed: 11 });
 
-    // Comma pause >= 16 chars flushes long second clause
-    const full = '哇靠！159万哈夫币！长官你刚才行政楼这波操作太丝滑了，对面完全没反应过来！';
-    const second = extractNextStreamableSentence(full, first!.nextConsumed);
+    // Short/medium comma clause (< 28 chars) waits for terminal punctuation to keep natural intonation
+    const mediumPartial = '哇靠！159万哈夫币！长官你刚才行政楼这波操作太丝滑了，对面';
+    expect(extractNextStreamableSentence(mediumPartial, first!.nextConsumed)).toBeNull();
+
+    // Long comma pause >= 28 chars flushes cleanly
+    const longClauseFull =
+      '哇靠！159万哈夫币！长官你刚才在零号大坝行政楼二楼东侧这波穿烟反杀操作太丝滑，对面完全没反应过来！';
+    const second = extractNextStreamableSentence(longClauseFull, first!.nextConsumed);
     expect(second).toEqual({
-      sentence: '长官你刚才行政楼这波操作太丝滑了，',
-      nextConsumed: full.indexOf('对面'),
+      sentence: '长官你刚才在零号大坝行政楼二楼东侧这波穿烟反杀操作太丝滑，',
+      nextConsumed: longClauseFull.indexOf('对面'),
     });
-    expect(full.slice(second!.nextConsumed)).toBe('对面完全没反应过来！');
+    expect(longClauseFull.slice(second!.nextConsumed)).toBe('对面完全没反应过来！');
   });
 });
 
@@ -1941,15 +1962,224 @@ describe('P2 Multi-Display, VAD Calibration & Hysteresis Lip-Sync', () => {
       expect(fs.existsSync(resolved), `Missing standalone V2 sprite: ${rel}`).toBe(true);
       expect(fs.statSync(resolved).size, `Empty standalone V2 sprite: ${rel}`).toBeGreaterThan(1000);
     }
+
+    for (const [actionKey, spec] of Object.entries(OUTFIT_SCENE_SPRITES.ai_unified)) {
+      expect(spec.offsetY ?? 0, `Unexpected non-zero offsetY on ai_unified.${actionKey}`).toBe(0);
+      expect(spec.scale, `Expected uniform scale 1.06 on ai_unified.${actionKey}`).toBe(1.06);
+      const resolved = path.resolve(publicDir, spec.src.replace(/^\.\//, ''));
+      expect(fs.existsSync(resolved), `Missing ai_unified sprite on disk: ${spec.src}`).toBe(true);
+    }
   });
 });
 
+describe('V2 Style A Companion Polish & Delta Force Memes', () => {
+  it('suppresses duplicate emotion tags on non-first chunks and lifts lively pitch gently for 3.0 voice', () => {
+    const firstChunk = buildQwenAudioHttpTtsBody({
+      text: '出大红啦！',
+      model: 'qwen-audio-3.0-tts-plus',
+      voice: 'longanlingxin',
+      emotion: 'happy',
+      enableInstruction: true,
+      enableEmotionTags: true,
+      stylePreset: 'lively',
+    });
+    expect(String(firstChunk.input.text)).toContain('[giggles]');
+    expect(Number(firstChunk.input.pitch)).toBeGreaterThan(1.0);
+    expect(String(firstChunk.input.instruction)).toContain('少女');
 
+    const followUpChunk = buildQwenAudioHttpTtsBody({
+      text: '赶紧塞安全箱！',
+      model: 'qwen-audio-3.0-tts-plus',
+      voice: 'qwen-audio-3.0-tts-plus-longlanlingying',
+      emotion: 'happy',
+      enableInstruction: true,
+      enableEmotionTags: false,
+      stylePreset: 'lively',
+    });
+    expect(String(followUpChunk.input.text)).toBe('赶紧塞安全箱！');
+    expect(Number(followUpChunk.input.pitch)).toBeGreaterThan(1.0);
+  });
 
+  it('auto-falls back to longanlingxin when Token Plan rejects extended 3.0 girl voice on HTTP 400', async () => {
+    const calls: Array<Record<string, unknown>> = [];
+    const mockMp3 = new Uint8Array([0x49, 0x44, 0x33, 0x04, 0x00, 0x01]);
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const parsed = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+      calls.push(parsed);
+      if (calls.length === 1) {
+        return new Response(
+          JSON.stringify({
+            code: 'InvalidParameter',
+            message: 'voice qwen-audio-3.0-tts-plus-longlanlingying is not supported',
+          }),
+          { status: 400, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      return new Response(mockMp3, {
+        status: 200,
+        headers: { 'content-type': 'audio/mpeg' },
+      });
+    });
 
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const res = await callQwenTts({
+        text: '牢二复活先溜啦！',
+        emotion: 'energetic',
+        settings: {
+          qwenVoiceProfile: 'train_30_plan',
+          dashscopeTokenPlanApiKey: 'sk-sp-fallback-test',
+          dashscopeApiKey: '',
+          dashscopeRegion: 'beijing',
+          dashscopeCustomUrl: '',
+          ttsModel: 'qwen-audio-3.0-tts-plus',
+          ttsVoiceId: 'qwen-audio-3.0-tts-plus-longlanlingying',
+          ttsEnableEmotionInstruction: true,
+          ttsStylePreset: 'lively',
+          ttsWsUrl: 'wss://cn-beijing.maas.qianwenaiapi.com/api-ws/v1/inference',
+        },
+      });
+      expect(res.ok).toBe(true);
+      expect(calls).toHaveLength(2);
+      expect((calls[0].input as Record<string, unknown>).voice).toBe(
+        'qwen-audio-3.0-tts-plus-longlanlingying',
+      );
+      expect((calls[1].input as Record<string, unknown>).voice).toBe('longanlingxin');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 
+  it('recognizes mainstream Douyin/Bilibili Delta Force slang, 12 viral meme quotes, and enriched context notes', async () => {
+    const {
+      DEFAULT_STREAMER_QUOTES,
+      detectStreamerQuoteInText,
+      recallStreamerQuotesForScene,
+    } = await import('../src/data/streamerQuotes');
 
+    const slangHits = detectSlangInText(
+      '普坝攒钱去绝航穿吴涛带仙丹，结果碰上哈基蜂保洁部部长、嘉豪打法、盾构浮力战神、邪恶猫猫头和幽默静步男，还被中控典狱长锁牢区，简直曼波了！今天各地彦祖上线八宝粥渔民赶海，遇到大漏勺捡时尚小垃圾坐飞鼠撤离！',
+      DEFAULT_SLANG_DICTIONARY,
+    );
+    const slangIds = slangHits.map((h) => h.entry.id);
+    for (const expectedId of [
+      'ditu_jiancheng',
+      'wutao_liutao',
+      'wujidan_xiandan',
+      'hajifeng',
+      'jiahao_weilong',
+      'dungou_fuli',
+      'xiee_maomaotou',
+      'youmo_jingbunan',
+      'zhongkong_dianyuzhang',
+      'manbo_jizhua',
+      'babaozhou',
+      'ganhai_feishu',
+      'daloushao',
+      'shishang_xiaolaji',
+    ]) {
+      expect(slangIds, `Missing mainstream slang detection: ${expectedId}`).toContain(expectedId);
+    }
 
+    const helmHits = detectSlangInText('自闭头听力头玻璃大炮鸟兽兽套狗师傅', DEFAULT_SLANG_DICTIONARY).map(
+      (h) => h.entry.id,
+    );
+    expect(helmHits).toContain('zibitou_tinglitou');
+    expect(helmHits).toContain('bolidapao');
+    expect(helmHits).toContain('niaoshoushou_yayi');
+    expect(helmHits).toContain('fenggou_taogou');
 
+    const slangNote = buildSlangContextNote('穿刘涛带仙丹打绝航', DEFAULT_SLANG_DICTIONARY);
+    expect(slangNote).toContain('六套');
+    expect(slangNote).toContain('用法提示');
 
+    const quoteCases: Array<[string, string]> = [
+      ['保洁部部长哈基蜂扫光小垃圾', 'meme-hajifeng-cleaner'],
+      ['冷知识威龙是龙，龙会飞', 'meme-weilong-dragon'],
+      ['这把13抖枪实在太嘉豪了', 'meme-jiahao-style'],
+      ['转角撞见剥蒜的情谊双拉', 'meme-peel-garlic'],
+      ['绝航遭遇航天公式化过就死', 'meme-space-formula'],
+      ['诶，怎么触发检视了？', 'meme-inspect-trigger'],
+      ['直接赛季安全箱宣传片开机', 'meme-safebox-ad'],
+      ['前面那队纯纯大漏勺', 'meme-big-colander'],
+      ['大声喊出天空属于哈夫克', 'meme-sky-haavk'],
+      ['今天中控典狱长发力了', 'meme-central-warden'],
+      ['跟我的盾牌说去吧盾构来了', 'meme-shield-buoyancy'],
+      ['今天八宝粥只办三件事猛攻', 'meme-babaozhou-menggong'],
+      ['大保险开出一袋水泥气死了', 'meme-dashabi'],
+    ];
+    for (const [utterance, expectedQuoteId] of quoteCases) {
+      expect(
+        detectStreamerQuoteInText(utterance, DEFAULT_STREAMER_QUOTES)[0]?.entry.id,
+        `Failed meme match for "${utterance}"`,
+      ).toBe(expectedQuoteId);
+    }
+
+    // Deterministic without seed, rotating across distinct seeds
+    expect(recallSlangForScene('game_start', DEFAULT_SLANG_DICTIONARY, 3).map((s) => s.id)).toEqual(
+      recallSlangForScene('game_start', DEFAULT_SLANG_DICTIONARY, 3).map((s) => s.id),
+    );
+    const rotA = recallSlangForScene('game_start', DEFAULT_SLANG_DICTIONARY, 3, 0).map((s) => s.id);
+    const rotB = recallSlangForScene('game_start', DEFAULT_SLANG_DICTIONARY, 3, 2).map((s) => s.id);
+    expect(rotA).not.toEqual(rotB);
+
+    const qRotA = recallStreamerQuotesForScene('game_start', DEFAULT_STREAMER_QUOTES, 2, 0).map((q) => q.id);
+    const qRotB = recallStreamerQuotesForScene('game_start', DEFAULT_STREAMER_QUOTES, 2, 3).map((q) => q.id);
+    expect(qRotA).not.toEqual(qRotB);
+  });
+
+  it('understands mainstream Delta Force memes in offline replies and persona prompt anchors', async () => {
+    const { DEFAULT_STREAMER_QUOTES } = await import('../src/data/streamerQuotes');
+    const ctx: OrchestratorContext = {
+      settings: DEFAULT_SETTINGS,
+      activeScene: 'greeting',
+      activeEmotion: 'energetic',
+      battleMemory: createEmptyDailyMemory('2026-12-09'),
+      passwordBundle: null,
+      marketPrices: REFERENCE_MARKET_PRICES,
+      blackSiteProfits: REFERENCE_BLACKSITE_PROFITS,
+      gunBuilds: META_GUN_BUILDS,
+      slangDictionary: DEFAULT_SLANG_DICTIONARY,
+      streamerQuotes: DEFAULT_STREAMER_QUOTES,
+      recentMessages: [],
+    };
+
+    const peelExplain = runOfflinePersonaReply('剥蒜的情谊是什么梗？', ctx);
+    expect(peelExplain.text).toContain('双拉');
+    expect(peelExplain.toolUsed).toContain('lookup_streamer_quote');
+
+    const wutaoExplain = runOfflinePersonaReply('什么是吴涛和仙丹？', ctx);
+    expect(wutaoExplain.text).toMatch(/吴涛|五套|仙丹/);
+    expect(wutaoExplain.toolUsed).toContain('lookup_slang');
+
+    const casualBanter = runOfflinePersonaReply('今天穿刘涛带仙丹去绝航', ctx);
+    expect(casualBanter.text).toContain('六套');
+    expect(casualBanter.toolUsed).toContain('lookup_slang');
+
+    const fullPrompt = buildHackclawSystemPrompt({
+      settings: { ...DEFAULT_SETTINGS, enableStreamerQuotes: true },
+      activeScene: 'greeting',
+      activeEmotion: 'energetic',
+      battleMemory: createEmptyDailyMemory('2026-12-09'),
+      userText: '这把穿吴涛去绝航',
+      slangDictionary: DEFAULT_SLANG_DICTIONARY,
+      streamerQuotes: DEFAULT_STREAMER_QUOTES,
+    });
+    expect(fullPrompt).toContain('吴涛/刘涛');
+    expect(fullPrompt).toContain('中控典狱长');
+    expect(fullPrompt).toContain('剥蒜的情谊');
+    expect(fullPrompt).toContain('八宝粥');
+
+    const livePrompt = buildHackclawSystemPrompt({
+      settings: DEFAULT_SETTINGS,
+      activeScene: 'greeting',
+      activeEmotion: 'energetic',
+      battleMemory: createEmptyDailyMemory('2026-12-09'),
+      userText: '看看画面',
+      slangDictionary: DEFAULT_SLANG_DICTIONARY,
+      promptMode: 'live_watch',
+    });
+    expect(livePrompt.length).toBeLessThan(fullPrompt.length * 0.55);
+  });
+});
 

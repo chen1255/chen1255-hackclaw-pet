@@ -29,7 +29,7 @@ export function sanitizeTextForNaturalTts(text: string): string {
     .replace(/\*\*|__|`/g, '')
     .replace(/[【】「」『』\[\]]/g, ' ')
     .replace(/[—–]{2,}|--+/g, '，')
-    .replace(/…+|\.{3,}/g, '，')
+    .replace(/…+|\.{3,}/g, '…')
     .replace(/！{2,}|!{2,}/g, '！')
     .replace(/？{2,}|\?{2,}/g, '？')
     .replace(/~{2,}|～{2,}/g, '～')
@@ -86,7 +86,7 @@ export function extractNextStreamableSentence(
     if (
       (isStrongExclaim && len >= 5) ||
       (isTerminal && len >= 8) ||
-      (isCommaPause && len >= 16) ||
+      (isCommaPause && len >= 28) ||
       (isTilde && len >= 12 && len < remaining.length)
     ) {
       const candidate = remaining.slice(0, len).trim();
@@ -488,8 +488,13 @@ class VoiceEngine {
     this.emitLipSync(0, false);
   }
 
-  private makeCacheKey(text: string, emotion: EmotionId | undefined, settings: UserSettings): string {
-    return `${settings.ttsModel}|${settings.ttsVoiceId}|${settings.ttsEnableEmotionInstruction ? 'ins' : 'std'}|${settings.ttsStylePreset ?? 'natural'}|r${settings.ttsSpeechRate ?? 1}|p${settings.ttsPitch ?? 1}|${emotion || 'neutral'}|${text}`;
+  private makeCacheKey(
+    text: string,
+    emotion: EmotionId | undefined,
+    settings: UserSettings,
+    suppressEmotionTags = false,
+  ): string {
+    return `${settings.ttsModel}|${settings.ttsVoiceId}|${settings.ttsEnableEmotionInstruction ? 'ins' : 'std'}|${settings.ttsStylePreset ?? 'lively'}|r${settings.ttsSpeechRate ?? 1}|p${settings.ttsPitch ?? 1}|${emotion || 'neutral'}${suppressEmotionTags ? '|notag' : ''}|${text}`;
   }
 
   private async fetchOrCacheChunk(
@@ -498,6 +503,7 @@ class VoiceEngine {
     voiceStyle: string | undefined,
     cacheable: boolean,
     settings: UserSettings,
+    suppressEmotionTags = false,
   ): Promise<{
     ok: boolean;
     audioDataUrl?: string;
@@ -506,7 +512,7 @@ class VoiceEngine {
     circuitOpen?: boolean;
     trippedCircuit?: boolean;
   }> {
-    const cacheKey = this.makeCacheKey(chunkText, emotion, settings);
+    const cacheKey = this.makeCacheKey(chunkText, emotion, settings, suppressEmotionTags);
     if (cacheable) {
       const cached = await runtimeBridge.audioCacheGet(cacheKey);
       if (cached) {
@@ -527,6 +533,7 @@ class VoiceEngine {
       text: chunkText,
       emotion,
       voiceStyle,
+      suppressEmotionTags,
       settings: {
         qwenVoiceProfile: settings.qwenVoiceProfile,
         dashscopeApiKey: settings.dashscopeApiKey,
@@ -539,7 +546,7 @@ class VoiceEngine {
         ttsEnableEmotionInstruction: settings.ttsEnableEmotionInstruction,
         ttsSpeechRate: settings.ttsSpeechRate ?? 1.0,
         ttsPitch: settings.ttsPitch ?? 1.0,
-        ttsStylePreset: settings.ttsStylePreset ?? 'natural',
+        ttsStylePreset: settings.ttsStylePreset ?? 'lively',
       },
     });
 
@@ -662,7 +669,7 @@ class VoiceEngine {
       ttsEnableEmotionInstruction: settings.ttsEnableEmotionInstruction,
       ttsSpeechRate: settings.ttsSpeechRate ?? 1.0,
       ttsPitch: settings.ttsPitch ?? 1.0,
-      ttsStylePreset: settings.ttsStylePreset ?? 'natural',
+      ttsStylePreset: settings.ttsStylePreset ?? 'lively',
     };
   }
 
@@ -902,6 +909,7 @@ class VoiceEngine {
             text: clean,
             emotion: overrideEmotion ?? emotion,
             voiceStyle: overrideVoiceStyle ?? voiceStyle,
+            suppressEmotionTags: currentIdx > 0,
             settings: this.buildTtsSettingsPayload(settings),
           },
           (ev: StreamTtsEvent) => {
@@ -1038,6 +1046,7 @@ class VoiceEngine {
         overrideVoiceStyle ?? voiceStyle,
         false,
         settings,
+        currentIdx > 0,
       ).then(async (res) => {
         if (!res.ok || !res.audioDataUrl) return { res, decoded: null as AudioBuffer | null };
         const decoded = await this.decodeAudioDataUrl(res.audioDataUrl);
@@ -1229,7 +1238,14 @@ class VoiceEngine {
           if (myGen !== this.speakGeneration) break;
           const nextPrefetch =
             i + 1 < chunks.length
-              ? this.fetchOrCacheChunk(chunks[i + 1], emotion, voiceStyle, false, settings).then(
+              ? this.fetchOrCacheChunk(
+                  chunks[i + 1],
+                  emotion,
+                  voiceStyle,
+                  false,
+                  settings,
+                  true,
+                ).then(
                   async (res) => ({
                     res,
                     decoded:
@@ -1273,7 +1289,7 @@ class VoiceEngine {
         settings.ttsVolume,
         settings.ttsSpeechRate ?? 1.0,
         settings.ttsPitch ?? 1.0,
-        settings.ttsStylePreset ?? 'natural',
+        settings.ttsStylePreset ?? 'lively',
       );
       return {
         mode: 'browser_tts',

@@ -136,7 +136,7 @@ const EMOTION_PROSODY: Record<EmotionId, { rate: number; pitch: number }> = {
 
 const VOICE_STYLE_PRESET_HINTS: Record<'natural' | 'lively' | 'cool' | 'sweet', string> = {
   natural: '请用自然流畅的中文表达，像真人朋友在语音频道日常聊天一样自然松弛，不要播音腔，停顿呼吸自然。',
-  lively: '请用自然流畅的中文表达，灵动活泼、语调轻快有少女感，像爱接梗开玩笑的元气开黑搭子。',
+  lively: '请用自然流畅的中文少女口吻表达，灵动活泼、语调轻快有呼吸停顿，拒绝播音腔，像爱接梗开玩笑的元气开黑搭子。',
   cool: '请用自然流畅的中文表达，微酷微哑、声线偏稳重冷静，像专业黑客干员在耳麦里淡定报点。',
   sweet: '请用自然流畅的中文表达，软萌温柔、尾音略带笑意与撒娇感，亲切粘人。',
 };
@@ -174,6 +174,7 @@ export function decorateTextWithQwenAudioTags(
 }
 
 function resolveQwenTtsProsodyAndInstruction(params: {
+  voice?: string;
   emotion?: EmotionId;
   voiceStyle?: string;
   enableInstruction?: boolean;
@@ -190,15 +191,24 @@ function resolveQwenTtsProsodyAndInstruction(params: {
     typeof params.pitchMultiplier === 'number' && Number.isFinite(params.pitchMultiplier)
       ? Math.max(0.85, Math.min(1.15, params.pitchMultiplier))
       : 1;
+  const effectiveStyle = params.stylePreset ?? 'lively';
   const presetPitchBias =
-    params.stylePreset === 'cool' ? 0.96 : params.stylePreset === 'sweet' ? 1.03 : 1.0;
+    effectiveStyle === 'cool'
+      ? 0.96
+      : effectiveStyle === 'sweet'
+        ? 1.03
+        : effectiveStyle === 'lively'
+          ? params.voice === 'longanlingxin'
+            ? 1.03
+            : 1.01
+          : 1.0;
   const finalRate = Number(Math.max(0.75, Math.min(1.25, prosody.rate * userRateMul)).toFixed(2));
   const finalPitch = Number(
     Math.max(0.8, Math.min(1.2, prosody.pitch * userPitchMul * presetPitchBias)).toFixed(2),
   );
   let instruction: string | undefined;
   if (params.enableInstruction) {
-    const presetHint = VOICE_STYLE_PRESET_HINTS[params.stylePreset ?? 'natural'];
+    const presetHint = VOICE_STYLE_PRESET_HINTS[effectiveStyle];
     const emoHint = params.emotion ? EMOTION_VOICE_INSTRUCTIONS[params.emotion] : '';
     const combined = [presetHint, params.voiceStyle, emoHint].filter(Boolean).join(' ');
     if (combined) {
@@ -762,7 +772,7 @@ export async function callQwenAudioWsTts(
   );
   const wsUrl = (payload.settings.ttsWsUrl || defaultWsUrl).trim();
   const model = (payload.settings.ttsModel || 'qwen-audio-3.1-tts-flash').trim();
-  const voice = normalizeTtsVoiceForModel(payload.settings.ttsVoiceId || 'longanhuan_v3.1', model);
+  const voice = normalizeTtsVoiceForModel(payload.settings.ttsVoiceId || 'anyuqing_v3.1', model);
   const cleanText = payload.text.trim().slice(0, 600);
   const taskId = crypto.randomUUID();
 
@@ -842,7 +852,7 @@ export async function callQwenAudioWsTts(
             cleanText,
             model,
             payload.emotion,
-            payload.settings.ttsEnableEmotionInstruction !== false,
+            payload.settings.ttsEnableEmotionInstruction !== false && !payload.suppressEmotionTags,
           );
           ws.send(
             JSON.stringify({
@@ -997,27 +1007,37 @@ export async function callQwenAudioHttpTts(
     apiKey,
   );
   const voice = normalizeTtsVoiceForModel(
-    payload.settings.ttsVoiceId || 'longanlingxin',
+    payload.settings.ttsVoiceId || 'qwen-audio-3.0-tts-plus-longlanlingying',
     model,
   );
   const cleanText = payload.text.trim().slice(0, 600);
-  let reqBody = buildQwenAudioHttpTtsBody({
-    text: cleanText,
-    model,
-    voice,
-    emotion: payload.emotion,
-    voiceStyle: payload.voiceStyle,
-    enableInstruction: payload.settings.ttsEnableEmotionInstruction,
-    enableEmotionTags: payload.settings.ttsEnableEmotionInstruction !== false,
-    speechRateMultiplier: payload.settings.ttsSpeechRate,
-    pitchMultiplier: payload.settings.ttsPitch,
-    stylePreset: payload.settings.ttsStylePreset,
-    format: 'mp3',
-  });
+  const buildBody = (targetVoice: string, includeInstruction: boolean) =>
+    buildQwenAudioHttpTtsBody({
+      text: cleanText,
+      model,
+      voice: targetVoice,
+      emotion: payload.emotion,
+      voiceStyle: payload.voiceStyle,
+      enableInstruction: includeInstruction,
+      enableEmotionTags:
+        payload.settings.ttsEnableEmotionInstruction !== false && !payload.suppressEmotionTags,
+      speechRateMultiplier: payload.settings.ttsSpeechRate,
+      pitchMultiplier: payload.settings.ttsPitch,
+      stylePreset: payload.settings.ttsStylePreset,
+      format: 'mp3',
+    });
 
-  for (let attempt = 0; attempt < 2; attempt += 1) {
+  let activeVoice = voice;
+  let withInstruction = Boolean(payload.settings.ttsEnableEmotionInstruction);
+  let retriedWithoutInstruction = false;
+  let retriedWithFallbackVoice = false;
+  let reqBody = buildBody(activeVoice, withInstruction);
+
+  for (let attempt = 0; attempt < 3; attempt += 1) {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 20000);
+    const canFallback30Voice =
+      activeVoice.startsWith('qwen-audio-3.0-tts-plus-') && !retriedWithFallbackVoice;
 
     try {
       const resp = await fetch(qwenAudioHttpTtsUrl, {
@@ -1033,10 +1053,26 @@ export async function callQwenAudioHttpTts(
       const contentType = (resp.headers.get('content-type') || '').toLowerCase();
       if (!resp.ok) {
         const data = (await resp.json().catch(() => null)) as Record<string, any> | null;
-        if (resp.status === 400 && attempt === 0 && reqBody.input.instruction) {
-          const { instruction: _omit, ...restInput } = reqBody.input;
-          reqBody = { ...reqBody, input: restInput };
-          continue;
+        if (resp.status === 400) {
+          const errLower = `${data?.code || ''} ${data?.message || ''} ${data?.error?.message || ''}`.toLowerCase();
+          if (
+            canFallback30Voice &&
+            (/voice|speaker|音色|invalid voice/.test(errLower) ||
+              !reqBody.input.instruction ||
+              retriedWithoutInstruction)
+          ) {
+            activeVoice = 'longanlingxin';
+            retriedWithFallbackVoice = true;
+            reqBody = buildBody(activeVoice, withInstruction);
+            continue;
+          }
+          if (!retriedWithoutInstruction && reqBody.input.instruction) {
+            retriedWithoutInstruction = true;
+            withInstruction = false;
+            const { instruction: _omit, ...restInput } = reqBody.input;
+            reqBody = { ...reqBody, input: restInput };
+            continue;
+          }
         }
         const code = data?.code ? `[${data.code}] ` : '';
         const errMsg = data?.message || data?.error?.message || `HTTP ${resp.status}`;
@@ -1082,7 +1118,17 @@ export async function callQwenAudioHttpTts(
 
       if (data?.code || data?.message) {
         const code = data?.code ? `[${data.code}] ` : '';
-        return { ok: false, error: `千问 TTS 失败: ${code}${data.message || '未知错误'}` };
+        const errText = `${code}${data.message || '未知错误'}`;
+        if (
+          canFallback30Voice &&
+          /invalidparameter|voice|speaker|音色|not supported|unsupported/i.test(errText)
+        ) {
+          activeVoice = 'longanlingxin';
+          retriedWithFallbackVoice = true;
+          reqBody = buildBody(activeVoice, withInstruction);
+          continue;
+        }
+        return { ok: false, error: `千问 TTS 失败: ${errText}` };
       }
 
       return { ok: false, error: '千问 TTS 未返回音频数据或 URL' };
@@ -1112,27 +1158,37 @@ export async function callQwenAudioHttpSseTtsStream(
     apiKey,
   );
   const voice = normalizeTtsVoiceForModel(
-    payload.settings.ttsVoiceId || 'longanlingxin',
+    payload.settings.ttsVoiceId || 'qwen-audio-3.0-tts-plus-longlanlingying',
     model,
   );
   const cleanText = payload.text.trim().slice(0, 600);
-  let reqBody = buildQwenAudioHttpTtsBody({
-    text: cleanText,
-    model,
-    voice,
-    emotion: payload.emotion,
-    voiceStyle: payload.voiceStyle,
-    enableInstruction: payload.settings.ttsEnableEmotionInstruction,
-    enableEmotionTags: payload.settings.ttsEnableEmotionInstruction !== false,
-    speechRateMultiplier: payload.settings.ttsSpeechRate,
-    pitchMultiplier: payload.settings.ttsPitch,
-    stylePreset: payload.settings.ttsStylePreset,
-    format: 'pcm',
-  });
+  const buildBody = (targetVoice: string, includeInstruction: boolean) =>
+    buildQwenAudioHttpTtsBody({
+      text: cleanText,
+      model,
+      voice: targetVoice,
+      emotion: payload.emotion,
+      voiceStyle: payload.voiceStyle,
+      enableInstruction: includeInstruction,
+      enableEmotionTags:
+        payload.settings.ttsEnableEmotionInstruction !== false && !payload.suppressEmotionTags,
+      speechRateMultiplier: payload.settings.ttsSpeechRate,
+      pitchMultiplier: payload.settings.ttsPitch,
+      stylePreset: payload.settings.ttsStylePreset,
+      format: 'pcm',
+    });
 
-  for (let attempt = 0; attempt < 2; attempt += 1) {
+  let activeVoice = voice;
+  let withInstruction = Boolean(payload.settings.ttsEnableEmotionInstruction);
+  let retriedWithoutInstruction = false;
+  let retriedWithFallbackVoice = false;
+  let reqBody = buildBody(activeVoice, withInstruction);
+
+  for (let attempt = 0; attempt < 3; attempt += 1) {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 20000);
+    const canFallback30Voice =
+      activeVoice.startsWith('qwen-audio-3.0-tts-plus-') && !retriedWithFallbackVoice;
 
     try {
       const resp = await fetch(qwenAudioHttpTtsUrl, {
@@ -1148,10 +1204,26 @@ export async function callQwenAudioHttpSseTtsStream(
 
       if (!resp.ok || !resp.body) {
         const data = (await resp.json().catch(() => null)) as Record<string, any> | null;
-        if (resp.status === 400 && attempt === 0 && reqBody.input.instruction) {
-          const { instruction: _omit, ...restInput } = reqBody.input;
-          reqBody = { ...reqBody, input: restInput };
-          continue;
+        if (resp.status === 400) {
+          const errLower = `${data?.code || ''} ${data?.message || ''} ${data?.error?.message || ''}`.toLowerCase();
+          if (
+            canFallback30Voice &&
+            (/voice|speaker|音色|invalid voice/.test(errLower) ||
+              !reqBody.input.instruction ||
+              retriedWithoutInstruction)
+          ) {
+            activeVoice = 'longanlingxin';
+            retriedWithFallbackVoice = true;
+            reqBody = buildBody(activeVoice, withInstruction);
+            continue;
+          }
+          if (!retriedWithoutInstruction && reqBody.input.instruction) {
+            retriedWithoutInstruction = true;
+            withInstruction = false;
+            const { instruction: _omit, ...restInput } = reqBody.input;
+            reqBody = { ...reqBody, input: restInput };
+            continue;
+          }
         }
         const code = data?.code ? `[${data.code}] ` : '';
         const errMsg = data?.message || data?.error?.message || `HTTP ${resp.status}`;
@@ -1223,6 +1295,17 @@ export async function callQwenAudioHttpSseTtsStream(
           const code = data?.code ? `[${data.code}] ` : '';
           streamError = `千问 TTS 失败: ${code}${data.message || '未知错误'}`;
         }
+        if (
+          !gotAudio &&
+          streamError &&
+          canFallback30Voice &&
+          /invalidparameter|voice|speaker|音色|not supported|unsupported/i.test(streamError)
+        ) {
+          activeVoice = 'longanlingxin';
+          retriedWithFallbackVoice = true;
+          reqBody = buildBody(activeVoice, withInstruction);
+          continue;
+        }
         onEvent({
           type: 'done',
           ok: gotAudio,
@@ -1279,6 +1362,18 @@ export async function callQwenAudioHttpSseTtsStream(
         await downloadFallbackAudioUrl(fallbackAudioUrl);
       }
 
+      if (
+        !gotAudio &&
+        streamError &&
+        canFallback30Voice &&
+        /invalidparameter|voice|speaker|音色|not supported|unsupported/i.test(streamError)
+      ) {
+        activeVoice = 'longanlingxin';
+        retriedWithFallbackVoice = true;
+        reqBody = buildBody(activeVoice, withInstruction);
+        continue;
+      }
+
       onEvent({
         type: 'done',
         ok: gotAudio,
@@ -1293,6 +1388,8 @@ export async function callQwenAudioHttpSseTtsStream(
       clearTimeout(timeout);
     }
   }
+
+  onEvent({ type: 'done', ok: false, error: '千问流式 TTS 调用失败' });
 }
 
 /**
@@ -1321,7 +1418,7 @@ export async function callQwenAudioWsTtsStream(
   );
   const wsUrl = (payload.settings.ttsWsUrl || defaultWsUrl).trim();
   const model = (payload.settings.ttsModel || 'qwen-audio-3.1-tts-flash').trim();
-  const voice = normalizeTtsVoiceForModel(payload.settings.ttsVoiceId || 'longanhuan_v3.1', model);
+  const voice = normalizeTtsVoiceForModel(payload.settings.ttsVoiceId || 'anyuqing_v3.1', model);
   const cleanText = payload.text.trim().slice(0, 600);
   const taskId = crypto.randomUUID();
 
@@ -1420,7 +1517,7 @@ export async function callQwenAudioWsTtsStream(
             cleanText,
             model,
             payload.emotion,
-            payload.settings.ttsEnableEmotionInstruction !== false,
+            payload.settings.ttsEnableEmotionInstruction !== false && !payload.suppressEmotionTags,
           );
           ws.send(
             JSON.stringify({
@@ -1556,7 +1653,7 @@ export async function createQwenAudioWsDuplexSession(
     apiKey,
   );
   const wsUrl = (payload.settings.ttsWsUrl || defaultWsUrl).trim();
-  const voice = normalizeTtsVoiceForModel(payload.settings.ttsVoiceId || 'longanhuan_v3.1', model);
+  const voice = normalizeTtsVoiceForModel(payload.settings.ttsVoiceId || 'anyuqing_v3.1', model);
   const taskId = crypto.randomUUID();
 
   let handle: Awaited<ReturnType<QwenWsTtsPool['acquire']>>;

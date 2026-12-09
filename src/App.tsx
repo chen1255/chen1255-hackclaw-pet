@@ -271,11 +271,39 @@ export const App: React.FC = () => {
           mergedSettings.ttsVoiceId30 || QWEN_VOICE_PROFILES.train_30_plan.defaultVoiceId,
           QWEN_VOICE_PROFILES.train_30_plan.ttsModel,
         );
+        mergedSettings.ttsVoiceId31 = normalizeTtsVoiceForModel(
+          mergedSettings.ttsVoiceId31 || QWEN_VOICE_PROFILES.prod_31_flash.defaultVoiceId,
+          QWEN_VOICE_PROFILES.prod_31_flash.ttsModel,
+        );
       }
       try {
         if (!localStorage.getItem('hackclaw_photo_2d_v1') && savedSettings.avatarMode === 'chibi_svg') {
           mergedSettings.avatarMode = 'photo_scene';
           localStorage.setItem('hackclaw_photo_2d_v1', '1');
+        }
+        if (!localStorage.getItem('hackclaw_voice_style_a_v1')) {
+          if (mergedSettings.ttsVoiceId30 === 'longanlingxin') {
+            mergedSettings.ttsVoiceId30 = QWEN_VOICE_PROFILES.train_30_plan.defaultVoiceId;
+          }
+          if (mergedSettings.ttsVoiceId31 === 'longanhuan_v3.1') {
+            mergedSettings.ttsVoiceId31 = QWEN_VOICE_PROFILES.prod_31_flash.defaultVoiceId;
+          }
+          if (
+            mergedSettings.qwenVoiceProfile === 'train_30_plan' &&
+            mergedSettings.ttsVoiceId === 'longanlingxin'
+          ) {
+            mergedSettings.ttsVoiceId = mergedSettings.ttsVoiceId30;
+          }
+          if (
+            mergedSettings.qwenVoiceProfile === 'prod_31_flash' &&
+            mergedSettings.ttsVoiceId === 'longanhuan_v3.1'
+          ) {
+            mergedSettings.ttsVoiceId = mergedSettings.ttsVoiceId31;
+          }
+          if (mergedSettings.ttsStylePreset === 'natural') {
+            mergedSettings.ttsStylePreset = 'lively';
+          }
+          localStorage.setItem('hackclaw_voice_style_a_v1', '1');
         }
       } catch {
         // ignore storage restrictions

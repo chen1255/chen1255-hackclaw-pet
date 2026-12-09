@@ -1046,6 +1046,7 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
     if (actionId === 'pass_water') return 'pass_water';
     if (actionId === 'unbox') return 'unbox';
     if (actionId === 'empty_pockets') return 'empty_pockets';
+    if (actionId === 'spin_dagger_sleep') return 'sleepy_doze';
     return null;
   })();
 
@@ -1169,10 +1170,11 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
           : 'drop-shadow(0 0 1.2px rgba(255, 255, 255, 0.62)) drop-shadow(0 7px 13px rgba(0, 0, 0, 0.4))';
     const effectiveFilter = baseSpec.filter ? `${baseSpec.filter} ${stickerShadow}` : stickerShadow;
 
+    const isUnifiedClipActive = Boolean(activeClipId);
     const stageCssVars = {
       '--hc-drag-tilt': `${dragTiltDeg.toFixed(1)}deg`,
-      '--hc-base-y': `${baseSpec.offsetY ?? 0}px`,
-      '--hc-base-scale': String(baseSpec.scale ?? 1),
+      '--hc-base-y': `${isUnifiedClipActive ? 0 : (baseSpec.offsetY ?? 0)}px`,
+      '--hc-base-scale': String(isUnifiedClipActive ? 1.06 : (baseSpec.scale ?? 1)),
       '--hc-prox-scale': String(proximityScale),
       '--hc-flip-x': shouldFlipX ? '-1' : '1',
     } as React.CSSProperties;
@@ -1209,6 +1211,9 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
               alt="骇爪小麦 2D 动画立绘"
               className="hc-photo-sprite"
               draggable={false}
+              onLoad={(e) => {
+                delete e.currentTarget.dataset.retried;
+              }}
               onError={(e) => {
                 const img = e.currentTarget;
                 if (!img.dataset.retried) {
@@ -1216,7 +1221,7 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
                   img.src = `${activeSrc}?r=${Date.now()}`;
                 } else if (img.dataset.retried === '1') {
                   img.dataset.retried = '2';
-                  img.src = './sprites/chibi_tactical_main.png';
+                  img.src = './sprites/anim/idle_0.webp';
                 }
               }}
               style={{

@@ -84,25 +84,23 @@ export const OUTFIT_SCENE_SPRITES: Record<OutfitId, Record<ActionId, SceneSprite
       filter: 'drop-shadow(0 0 12px rgba(45, 212, 191, 0.44))',
     }),
     headphones: sprite('ms_headphones.webp', 'rgba(56, 189, 248, 0.46)', {
-      scale: 1.08,
+      scale: 1.06,
       filter: 'drop-shadow(0 0 12px rgba(56, 189, 248, 0.4))',
     }),
     corner_hide: sprite('ms_corner_hide.webp', 'rgba(45, 212, 191, 0.24)', {
-      scale: 0.98,
-      offsetY: 8,
+      scale: 1.06,
       filter: 'brightness(0.96)',
     }),
     cheer_coins: sprite('anim/cheer_coins_0.webp', 'rgba(250, 204, 21, 0.48)', {
-      scale: 1.08,
+      scale: 1.06,
       filter: 'drop-shadow(0 0 14px rgba(250, 204, 21, 0.44))',
     }),
     takeoff: sprite('anim/red_loot_0.webp', 'rgba(248, 113, 113, 0.54)', {
-      scale: 1.08,
+      scale: 1.06,
       filter: 'drop-shadow(0 0 16px rgba(250, 204, 21, 0.48))',
     }),
     hold_head: sprite('anim/hold_head_0.webp', 'rgba(148, 163, 184, 0.3)', {
-      scale: 1.04,
-      offsetY: 4,
+      scale: 1.06,
       filter: 'saturate(0.95)',
     }),
     pass_water: sprite('anim/pass_water_0.webp', 'rgba(251, 191, 36, 0.42)', {
@@ -110,28 +108,25 @@ export const OUTFIT_SCENE_SPRITES: Record<OutfitId, Record<ActionId, SceneSprite
       filter: 'drop-shadow(0 0 10px rgba(251, 191, 36, 0.32))',
     }),
     empty_pockets: sprite('anim/empty_pockets_0.webp', 'rgba(148, 163, 184, 0.3)', {
-      scale: 1.04,
-      offsetY: 4,
+      scale: 1.06,
     }),
     stretch: sprite('anim/pass_water_2.webp', 'rgba(52, 211, 153, 0.44)', {
       scale: 1.06,
       filter: 'drop-shadow(0 0 10px rgba(52, 211, 153, 0.34))',
     }),
     yawn: sprite('ms_yawn.webp', 'rgba(129, 140, 248, 0.4)', {
-      scale: 1.04,
-      offsetY: 4,
+      scale: 1.06,
       filter: 'drop-shadow(0 0 10px rgba(129, 140, 248, 0.32))',
     }),
     spin_dagger_sleep: sprite('ms_sleep.webp', 'rgba(148, 163, 184, 0.28)', {
-      scale: 1.02,
-      offsetY: 8,
+      scale: 1.06,
     }),
     dodge: sprite('ms_dodge.webp', 'rgba(244, 114, 182, 0.48)', {
       scale: 1.06,
       filter: 'drop-shadow(0 0 12px rgba(244, 114, 182, 0.4))',
     }),
     unbox: sprite('anim/unbox_0.webp', 'rgba(52, 211, 153, 0.56)', {
-      scale: 1.08,
+      scale: 1.06,
       filter: 'drop-shadow(0 0 16px rgba(52, 211, 153, 0.48))',
     }),
   },

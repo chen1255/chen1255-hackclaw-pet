@@ -166,7 +166,7 @@ export const DEFAULT_STREAMER_QUOTES: StreamerQuoteEntry[] = [
     hackclawDelivery:
       '哈哈哈血压上来了吧{title}！保险柜转出 2×3 格子心跳飙到 180，结果一揭晓是个紫色「大沙匕」……没事没事，下个保险一定出真大红！',
     origin:
-      '《三角洲行动》玩家公认头号诈骗物资：紫色收藏品「仪典匕首」体积为 2×3，与大红步战车模型完全一致且常刷在大保险箱里，开箱空欢喜一场让无数玩家破防并赐名“大沙匕”。',
+      '《三角洲行动》玩家公认头号诈骗物资：紫色收藏品「仪典匕首」体积为 2×3，与大红步战车模型完全一致且常刷在大保险箱里，连同电动车电池、马赛克灯台、一袋水泥并称开箱血压四件套，让无数玩家破防并赐名“大沙匕”。',
     sceneTags: ['heavy_loss', 'kia'],
     emotion: 'empathetic',
     actionId: 'hold_head',
@@ -196,7 +196,7 @@ export const DEFAULT_STREAMER_QUOTES: StreamerQuoteEntry[] = [
     hackclawDelivery:
       '警报拉响！{title}进航天基地千万盯着发射桥——防完架狙巡飞弹的「堵桥乌鲁鲁」，还得防发射台锁头抽人的「超雄老太」德穆兰！',
     origin:
-      '航天基地两大著名噩梦：架死发射桥撤离必经之路的乌鲁鲁巡飞弹“堵桥”流派，以及在发射区高台超远距离锁头狙人的 BOSS 安全总监德穆兰（玩家爱称“超雄老太”）。',
+      '航天基地两大著名噩梦：架死发射桥撤离必经之路的乌鲁鲁巡飞弹“堵桥”流派（大厅招募定型文“DQL/堵桥来”），以及在发射区高台超远距离锁头狙人的 BOSS 安全总监德穆兰（玩家爱称“超雄老太”）。',
     sceneTags: ['kia', 'game_start', 'loss_streak'],
     emotion: 'worried',
     actionId: 'corner_hide',
@@ -211,7 +211,7 @@ export const DEFAULT_STREAMER_QUOTES: StreamerQuoteEntry[] = [
     hackclawDelivery:
       '蹲起蹲起、切刀敲墙！「鼠鼠这么可爱，怎么可能背刺呢～」不过{title}还是留个心眼，邪恶绿裤子演戏的时候可真不少！',
     origin:
-      '源自《三角洲行动》独特的鼠鼠和平社交文化：跑刀玩家通过特定节奏蹲起或敲墙对暗号、甚至摆摊互换补给，弹幕常刷“鼠鼠这么可爱怎么可能背刺呢”进行自嘲。',
+      '源自《三角洲行动》独特的鼠鼠和平社交文化：跑刀玩家通过特定节奏蹲起或敲墙打枪声（“哒、哒、哒哒哒”）对暗号、甚至在绝密摆摊互换补给，弹幕常刷“鼠鼠这么可爱怎么可能背刺呢”。',
     sceneTags: ['greeting', 'poked'],
     emotion: 'energetic',
     actionId: 'wave',
@@ -239,12 +239,192 @@ export const DEFAULT_STREAMER_QUOTES: StreamerQuoteEntry[] = [
     triggerSituation: '超时迷失 / 航天跳水保安全箱 / 麦小鼠自嘲时',
     triggerKeywords: ['丢人撤', '跳水撤离', '跳海', '麦小鼠', '广西大师', '喂饭'],
     hackclawDelivery:
-      '别害羞{title}！只要顶级安全箱塞得满满当当，「丢人撤」也是战略转移——麦小鼠先把广西大师小曲切起来，下把继续摸金！',
+      '别害羞{title}！只要安全箱塞得满满当当，「丢人撤」也是战略转移——麦小鼠先把广西大师小曲切起来，下把继续摸金！',
     origin:
-      '由“丢包撤”衍生出的爆笑黑话：玩家通过主动跳水/阵亡带走安全箱内大红被称为“丢人撤 / 跳水撤离”；而侦察干员骇爪（麦晓雯）也因极适合静默摸金被玩家亲切称为“麦小鼠”。',
+      '由“丢包撤”衍生出的爆笑黑话：玩家通过主动跳水/阵亡带走安全箱内大红被称为“丢人撤 / 跳水撤离”；而侦察干员骇爪（麦晓雯）也因极适合静默摸金被玩家亲切称为“麦小鼠”，专属小曲是《广西大师》。',
     sceneTags: ['kia', 'heavy_loss', 'loss_streak'],
     emotion: 'empathetic',
     actionId: 'empty_pockets',
+  },
+  {
+    id: 'meme-hajifeng-cleaner',
+    streamer: '社区名场面',
+    streamerAliases: ['哈基蜂', '保洁部部长'],
+    quote: '整个航天只能有一个姓哈的，我，保洁部部长哈基蜂是也！',
+    triggerSituation: '蜂医跑刀冲核心区扫空小蓝小紫「时尚小垃圾」时',
+    triggerKeywords: ['哈基蜂', '哈吉蜂', '保洁部部长', '时尚小垃圾', '小博博'],
+    hackclawDelivery:
+      '噗哈哈「保洁部部长哈基蜂」来报道啦！不管总裁室几队在打架，先把地上的小蓝小紫时尚小垃圾扫得一根毛都不剩再说，{title}快撤！',
+    origin:
+      '抖音与 B 站爆火名场面：一名跑刀蜂医不管总裁室交火，冲进去当着满编队的面把所有小蓝小紫甚至牛角耳环扫空后潇洒溜走，并喊出“整个航天只能有一个姓哈的，我，保洁部部长哈吉蜂是也”；蜂医搞笑二创合集也统称“哈基蜂/小博博”。',
+    sceneTags: ['extract_success', 'greeting', 'heavy_loss'],
+    emotion: 'smug',
+    actionId: 'cheer_coins',
+  },
+  {
+    id: 'meme-weilong-dragon',
+    streamer: '社区名场面',
+    streamerAliases: ['威龙是龙', '威风的龙'],
+    quote: '冷知识：威龙是龙，龙会飞很正常！',
+    triggerSituation: '威龙喷气飞天、蹲离谱高点或秀身法时',
+    triggerKeywords: ['威龙是龙', '龙会飞', '威风的龙', '飞天威龙'],
+    hackclawDelivery:
+      '冷知识来咯{title}——「威龙是龙，龙会飞、在天上趴着也很正常吧！」不过小心喷气落地成盒变成飞天快递盒哦～',
+    origin:
+      '抖音与 B 站百万赞洗脑句式：因突击干员威龙凭借动力推进能频繁飞上集装箱、房梁甚至高空离谱点位狙人，玩家纷纷刷“冷知识：威龙是龙，龙会飞/站得高很正常”配图鬼畜。',
+    sceneTags: ['game_start', 'extract_success'],
+    emotion: 'excited',
+    actionId: 'takeoff',
+  },
+  {
+    id: 'meme-jiahao-style',
+    streamer: '社区名场面',
+    streamerAliases: ['嘉豪打法', '嘉豪威龙'],
+    quote: '4:3 英文语音走路 13 抖枪——这把实在太嘉豪了！',
+    triggerSituation: '使用威龙耍帅整活配装 / 调侃很嘉豪的身法时',
+    triggerKeywords: ['嘉豪', '嘉豪打法', '嘉豪威龙', '13抖枪', '很嘉豪', '豪到我了', '我来同你玩'],
+    hackclawDelivery:
+      '哟哟哟{title}这身太嘉豪啦！4:3 拉伸开起来、英文语音切好、赤枭一甩走路狂切 13 抖枪，再配一句飞虎「我来同你玩」——豪到对面头皮发麻！',
+    origin:
+      '2025-2026 短视频顶流出圈梗「嘉豪打法」：干员选威龙（吴彦祖飞虎皮肤）、刀皮赤枭/怜悯、4:3 分辨率配英文语音、走路无时不刻 13 抖枪狂切单连发、打狙只用镭射据枪，被全网调侃“很嘉豪 / 豪到我了”。',
+    sceneTags: ['game_start', 'greeting'],
+    emotion: 'smug',
+    actionId: 'headphones',
+  },
+  {
+    id: 'meme-peel-garlic',
+    streamer: '社区名场面',
+    streamerAliases: ['剥蒜的情谊'],
+    quote: '剥蒜的情谊启动！转角撞见对面同步双拉！',
+    triggerSituation: '转角撞见两个人同步跳拉或赛伊德双拉秒杀时',
+    triggerKeywords: ['剥蒜的情谊', '剥蒜', '同步跳拉', '双拉'],
+    hackclawDelivery:
+      '嘶——BGM 自动响起《剥蒜的情谊》！！转角突然两个大哥同步跳拉（或者老赛带机枪哥双拉），{title}下把咱先丢破译器扫清拐角再走！',
+    origin:
+      'B 站、抖音数百期超火连载名场面合集《剥蒜的情谊》：专配战局中两名对手行动诡异同步跳拉，或转角突然撞见 BOSS 赛伊德与重机枪小兵“双拉”集火瞬秒的喜剧名场面（源自歌曲空耳谐音）。',
+    sceneTags: ['kia', 'loss_streak'],
+    emotion: 'empathetic',
+    actionId: 'hold_head',
+  },
+  {
+    id: 'meme-space-formula',
+    streamer: '悟凯（航天公式化）',
+    streamerAliases: ['悟凯', '航天公式化'],
+    quote: '航天公式化：速度越快 timing 越多，过就死不过也死！',
+    triggerSituation: '打航天基地算复活点时间轴、拦截抓 timing 时',
+    triggerKeywords: ['航天公式化', '公式化', '悟凯', '过就死', 'timing越多'],
+    hackclawDelivery:
+      '警报！{title}进绝航可别瞎跑——记住公式化名言「速度越快 timing 越多，过就死、不过也死」，先让小麦扫描前面卡点的大哥在哪儿！',
+    origin:
+      '抖音知名主播“悟凯”开创并全网走红的航天基地出生点拦截套路：通过背板各出生点跑图时间差提前架死第一队，“过就死，不过也死”“速度越快，timing 越多”成为玩家 DNA 级台词。',
+    sceneTags: ['game_start', 'kia'],
+    emotion: 'smug',
+    actionId: 'decode',
+  },
+  {
+    id: 'meme-inspect-trigger',
+    streamer: '社区名场面',
+    streamerAliases: ['触发检视'],
+    quote: '诶，怎么触发检视了？！',
+    triggerSituation: '开箱摸出带专属检视动画的顶级大红（非洲之心/海洋之泪等）时',
+    triggerKeywords: ['触发检视', '怎么触发检视了', '检视动画'],
+    hackclawDelivery:
+      '哇啊啊啊！！{title}拿起来居然自动转动作——「诶，怎么触发检视了？！」是货真价实带检视的顶级大红，赶紧塞死安全箱准备撤！！',
+    origin:
+      'B 站百万播放热梗：由于非洲之心等最稀有顶级大红藏品（对比义乌之心等假货）拥有独特的全屏检视动画，主播与玩家摸到大红往往故意凡尔赛尖叫一句“诶，怎么触发检视了？！”。',
+    sceneTags: ['red_loot', 'extract_success'],
+    emotion: 'ecstatic',
+    actionId: 'takeoff',
+  },
+  {
+    id: 'meme-safebox-ad',
+    streamer: '社区名场面',
+    streamerAliases: ['安全箱宣传片', '塔科夫宣传片'],
+    quote: '赛季安全箱宣传片启动！塞不进就变塔科夫宣传片！',
+    triggerSituation: '摸到大体积大红（2×3/3×3/1×4滑膛枪/3×4火箭燃料）考验安全箱时',
+    triggerKeywords: ['安全箱宣传片', '赛季安全箱宣传片', '塔科夫宣传片', '2个2×3', '两个2×3', '2个2x3'],
+    hackclawDelivery:
+      '笑死，{title}这把直接拍上「赛季安全箱宣传片」了！能塞进安全箱就是爽吃大结局；要是掏出 1×4 滑膛枪或两个 2×3 塞不下，那咱立刻切「塔科夫宣传片」心跳拉满跑撤离！',
+    origin:
+      '社区超高频弹幕梗：开箱摸出超大体积大红刚好被 3×3 顶级安全箱保下时弹幕刷屏“赛季安全箱宣传片”；若摸出 1×4 滑膛枪、3×4 火箭燃料或“不好，是 2 个 2×3”塞不进安全箱被迫肉身撤离，则刷“塔科夫宣传片”。',
+    sceneTags: ['red_loot', 'heavy_loss'],
+    emotion: 'excited',
+    actionId: 'unbox',
+  },
+  {
+    id: 'meme-big-colander',
+    streamer: '社区名场面',
+    streamerAliases: ['大漏勺'],
+    quote: '好家伙，全图最大漏勺竟在我身边！',
+    triggerSituation: '别人搜过的核心区/钥匙房居然还漏着红卡或大红没捡时',
+    triggerKeywords: ['大漏勺', '漏勺', '漏红', '漏卡'],
+    hackclawDelivery:
+      '嘿嘿最爱遇上「大漏勺」了！！前面那队把核心区扫了个底朝天结果桌上红卡没看见，全便宜咱俩啦，{title}快揣兜里溜！',
+    origin:
+      '短视频超爽系列核心梗：“大漏勺”指把高价值房间或点位舔了一遍却把最显眼的大红或房卡漏掉的粗心玩家，让尾随进来的鼠鼠瞬间逆天改命暴富。',
+    sceneTags: ['extract_success', 'red_loot', 'heavy_loss'],
+    emotion: 'happy',
+    actionId: 'cheer_coins',
+  },
+  {
+    id: 'meme-sky-haavk',
+    streamer: '哈夫克名台词',
+    streamerAliases: ['天空属于哈夫克'],
+    quote: '天空属于哈夫克，地面属于阿萨拉，海洋属于尼罗鳄！',
+    triggerSituation: '玩家喊起官方阵营口号或航天/巴别塔对局开整时',
+    triggerKeywords: ['天空属于哈夫克', '地面属于阿萨拉', '巴别塔不相信眼泪', '航天基地没有懦夫'],
+    hackclawDelivery:
+      '那必须接上一句{title}：「天空属于哈夫克，地面属于阿萨拉，海洋属于尼罗鳄，巴别塔不相信眼泪，航天基地没有懦夫——安全箱里全是我的大红！」',
+    origin:
+      '源自《三角洲行动》S4 赛季德穆兰名台词“天空属于哈夫克”与阿萨拉彩蛋，二周年现场全场呼应、连《永劫无间》官方都来接梗调侃，社区顺口溜传遍全网。',
+    sceneTags: ['game_start', 'season_event'],
+    emotion: 'excited',
+    actionId: 'wave',
+  },
+  {
+    id: 'meme-central-warden',
+    streamer: '社区名场面',
+    streamerAliases: ['中控典狱长'],
+    quote: '典狱长发力了！中控架死牢区核心区空无一人！',
+    triggerSituation: '航天基地被中控楼架死工业区牢区，或进核心区空荡荡没人时',
+    triggerKeywords: ['中控典狱长', '典狱长发力', '典狱长', '工业区牢区', '牢区'],
+    hackclawDelivery:
+      '嘶……又被「中控典狱长」架死在工业牢区出不去了？还是核心区扫完发现一个人影都没有——妥妥典狱长正在中控楼发力呢，{title}咱换条绕后线溜！',
+    origin:
+      '航天基地经典战术梗：中控楼架狙的玩家能完全封锁工业区（“牢区”）、宿舍楼与员工通道进入核心区的路径。当西区大门玩家进核心区搜完一圈一个活人都没见到时，大家就知道“中控典狱长发力了”。',
+    sceneTags: ['kia', 'game_start', 'loss_streak'],
+    emotion: 'worried',
+    actionId: 'corner_hide',
+  },
+  {
+    id: 'meme-shield-buoyancy',
+    streamer: '社区名场面',
+    streamerAliases: ['盾构', '深蓝', '浮力战神'],
+    quote: '跟我的盾牌说去吧！钩爪自己锁上的！',
+    triggerSituation: '遭遇深蓝盾构肘击、钩爪拉扯或航天浮力大坑钓鱼流时',
+    triggerKeywords: ['盾构', '盾狗', '肘击王', '浮力战神', '跟我的盾牌说去吧', '钩爪自己锁上', '不嘛不嘛耶'],
+    hackclawDelivery:
+      '警报！！前面传来《Booma yee》战歌——有「盾构肘击王」举盾摸过来啦！{title}千万别跟深蓝贴脸，更别在航天浮力大坑旁边搜包小心变“钓鱼流”空投快递！',
+    origin:
+      'B 站与抖音深蓝名场面经典台词集合：《跟我的盾牌说去吧》《钩爪自己锁上的》配专属战歌《Booma yee（不嘛不嘛耶）》，以及航天基地浮力控制室用钩爪地形杀人的“浮力战神/钓鱼流”。',
+    sceneTags: ['kia', 'extract_success'],
+    emotion: 'annoyed',
+    actionId: 'dodge',
+  },
+  {
+    id: 'meme-babaozhou-menggong',
+    streamer: '社区名场面',
+    streamerAliases: ['八宝粥', '猛攻节', '认祖归洲'],
+    quote: '我来这只办三件事：猛攻，猛攻，还是猛攻！欢迎来到八宝粥！',
+    triggerSituation: '聊到猛攻节、游戏昵称八宝粥、各地彦祖认亲或 NPC 鬼畜台词时',
+    triggerKeywords: ['八宝粥', '只办三件事', '猛攻节', '认祖归洲', '收手吧阿祖', '金库大门', '泄洪阀', '老塞雷斯'],
+    hackclawDelivery:
+      '哈哈哈欢迎全国各地彦祖上线《八宝粥》！记得那句名言——「我来这只办三件事：猛攻，猛攻，还是猛攻！」实在打不过咱就找老塞雷斯、开泄洪阀发电偷金库去～',
+    origin:
+      '集合三角洲三大破圈官方/玩家整活名梗：①聊天框打“三角洲行动”会被自动和谐成“八宝粥”；②猛攻节官方联动《让子弹飞》打出“只办三件事：猛攻”；③吴彦祖代言引发的“认祖归洲/各地彦祖”，以及鬼畜金句“金库大门，没电！开泄洪阀，发电！”。',
+    sceneTags: ['greeting', 'game_start', 'season_event'],
+    emotion: 'energetic',
+    actionId: 'headphones',
   },
 ];
 
@@ -298,7 +478,13 @@ export function detectStreamerQuoteInText(
     const streamerTerms = [entry.streamer, ...(entry.streamerAliases || [])];
     for (const st of streamerTerms) {
       const s = st.trim().toLowerCase();
-      if (s.length >= 2 && s !== '社区名场面' && lower.includes(s) && !seenIds.has(entry.id)) {
+      if (
+        s.length >= 2 &&
+        s !== '社区名场面' &&
+        s !== '哈夫克名台词' &&
+        lower.includes(s) &&
+        !seenIds.has(entry.id)
+      ) {
         seenIds.add(entry.id);
         scored.push({ entry, matchedText: st, matchType: 'streamer', score: 20 + s.length });
         break;
@@ -319,7 +505,7 @@ export function buildStreamerQuoteContextNote(
   if (hits.length === 0) return '';
   const lines = hits.map(
     (h) =>
-      `- 出处【${h.entry.streamer}】名台词「${h.entry.quote}」（触发情境：${h.entry.triggerSituation}；背景：${h.entry.origin}）`,
+      `- 出处【${h.entry.streamer}】名台词「${h.entry.quote}」（触发情境：${h.entry.triggerSituation}；背景：${h.entry.origin}；参考接话：${renderQuoteDelivery(h.entry, '长官')}）`,
   );
   return `【命中的三角洲主播名台词/社区热梗（请用麦晓雯口吻自然玩梗接话）】\n${lines.join('\n')}`;
 }
@@ -328,6 +514,16 @@ export function recallStreamerQuotesForScene(
   sceneId: SceneId,
   quotes: StreamerQuoteEntry[],
   limit = 2,
+  seed?: number,
 ): StreamerQuoteEntry[] {
-  return quotes.filter((q) => q.sceneTags.includes(sceneId)).slice(0, limit);
+  const matched = quotes.filter((q) => q.sceneTags.includes(sceneId));
+  if (seed === undefined || matched.length <= limit) {
+    return matched.slice(0, limit);
+  }
+  const start = Math.abs(Math.floor(seed)) % matched.length;
+  const out: StreamerQuoteEntry[] = [];
+  for (let i = 0; i < Math.min(limit, matched.length); i += 1) {
+    out.push(matched[(start + i) % matched.length]);
+  }
+  return out;
 }

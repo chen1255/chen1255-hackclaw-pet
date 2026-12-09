@@ -770,17 +770,17 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             <label className="field-label">声线与说话风格预设（千问指令 + 本地语音双生效）</label>
             <select
               className="select"
-              value={settings.ttsStylePreset ?? 'natural'}
+              value={settings.ttsStylePreset ?? 'lively'}
               onChange={(e) =>
                 onUpdateSettings({
                   ttsStylePreset: e.target.value as UserSettings['ttsStylePreset'],
                 })
               }
             >
-              <option value="natural">自然连麦少女（松弛像真人聊天 · 推荐）</option>
-              <option value="lively">元气活泼搭子（轻快爱接梗）</option>
-              <option value="cool">冷静黑客干员（偏稳重微酷御姐）</option>
+              <option value="lively">元气活泼搭子（轻快自然爱接梗 · 推荐）</option>
+              <option value="natural">自然连麦少女（松弛像真人聊天）</option>
               <option value="sweet">软萌粘人小麦（温柔略带笑意）</option>
+              <option value="cool">冷静黑客干员（偏稳重微酷御姐）</option>
             </select>
           </div>
 

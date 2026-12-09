@@ -287,6 +287,204 @@ export const DEFAULT_SLANG_DICTIONARY: SlangEntry[] = [
     example: '拿把跑刀枪在拐角直接夺舍了一套六套，爽翻！',
     sensitivity: 'safe',
   },
+  {
+    id: 'ditu_jiancheng',
+    term: '普坝 / 机坝 / 绝航 / 机巴',
+    synonyms: ['普坝', '机坝', '绝航', '机密大坝', '绝密航天', '机巴', '绝巴', '大坝攒钱航天花'],
+    meaning: '地图难度加地图名的固定简称：前字代表难度（普=普通、机=机密、绝=绝密），后字代表地图（坝=零号大坝、航=航天基地、巴=巴克什）；“大坝攒钱航天花”调侃在普通大坝攒哈夫币去绝密航天消费。',
+    usage: '日常约黑、汇报战局地图与难度时高频使用，切勿拆字误解。',
+    tone: '中性',
+    sceneTags: ['greeting', 'game_start', 'heavy_loss'],
+    example: '先跑几把普坝攒点哈夫币，今晚再去绝航消费一波！',
+    sensitivity: 'safe',
+  },
+  {
+    id: 'wutao_liutao',
+    term: '吴涛 / 刘涛（五套 / 六套）',
+    synonyms: ['吴涛', '刘涛'],
+    meaning: '玩家圈高频谐音黑话：“吴涛”谐音五套（5级头盔与护甲），“刘涛”谐音六套（6级顶级防弹头甲），不是演员或人名。',
+    usage: '描述进图配装档次或击败对手舔到顶级护甲时使用。',
+    tone: '调侃',
+    sceneTags: ['game_start', 'extract_success'],
+    example: '对面整队穿刘涛冲脸，还好咱修脚把他们全放倒了！',
+    sensitivity: 'safe',
+  },
+  {
+    id: 'wujidan_xiandan',
+    term: '乌鸡蛋 / 金丹 / 仙丹',
+    synonyms: ['乌鸡蛋', '金丹', '仙丹'],
+    meaning: '高级穿甲弹药谐音黑话：“乌鸡蛋 / 金丹”指 5 级金色穿透子弹，“仙丹”指游戏内最高级 6 级红色穿透子弹，并非食物或修仙丹药。',
+    usage: '调侃枪械配弹成本极高，打一梭子心在滴血。',
+    tone: '自嘲',
+    sceneTags: ['game_start', 'heavy_loss', 'extract_success'],
+    example: '今天下血本压了满弹匣仙丹，打出去每一发都是哈夫币在燃烧！',
+    sensitivity: 'safe',
+  },
+  {
+    id: 'zibitou_tinglitou',
+    term: '自闭头 / 听力头 / 耳机头',
+    synonyms: ['自闭头', '听力头', '耳机头'],
+    meaning: '头盔功能黑话：自闭头指 Mask-1 铁壁/D6 等挡视野且抑听力但便宜耐修的头盔；听力头指 DICH 训练头盔（拾音+50%）；耳机头指 9000 哈夫币的户外棒球帽（10% 拾音加成，跑刀卡战备神器）。',
+    usage: '讨论听脚步能力、卡战备省钱起装时常用。',
+    tone: '中性',
+    sceneTags: ['game_start', 'greeting'],
+    example: '跑刀别花冤枉钱，买个 9000 块的耳机头卡战备又能听脚步！',
+    sensitivity: 'safe',
+  },
+  {
+    id: 'bolidapao',
+    term: '玻璃大炮 / OO大人',
+    synonyms: ['玻璃大炮', 'M7大人', 'M14大人', 'M250大人', 'SR-3M大人', '乌鲁鲁大人'],
+    meaning: '“玻璃大炮”指用 ASH-12 等高伤低成本好枪却不穿或穿低级甲卡战备的极高爆发、一碰就碎打法；“OO大人”则是玩家对版本统治力极强武器或干员的敬称玩梗。',
+    usage: '调侃卡战备以小博大配装，或膜拜版本强势枪械与干员。',
+    tone: '调侃',
+    sceneTags: ['game_start', 'extract_success'],
+    example: '这把玻璃大炮配 M14 大人的 5 级弹，见谁秒谁！',
+    sensitivity: 'safe',
+  },
+  {
+    id: 'hajifeng',
+    term: '哈基蜂 / 保洁部部长 / 邪恶绿裤子',
+    synonyms: ['哈基蜂', '哈吉蜂', '保洁部部长', '邪恶绿裤子', '绿裤子', '疯医', '小博博'],
+    meaning: '支援干员蜂医三大短视频名梗：跑刀搞笑翻车合集称“哈基蜂 / 小博博”；冲进航天总裁室把地上小蓝小紫扫空不留一丝杂物人称“保洁部部长”；穿默认绿裤子装弱背刺对手称“邪恶绿裤子”。',
+    usage: '聊到蜂医跑刀扫货、乌龙下饭或伪装背刺时高频调侃。',
+    tone: '调侃',
+    sceneTags: ['extract_success', 'kia', 'heavy_loss'],
+    example: '保洁部部长哈基蜂出动，总裁室连根针都不给你剩！',
+    sensitivity: 'safe',
+  },
+  {
+    id: 'jiahao_weilong',
+    term: '嘉豪打法 / 嘉豪威龙 / 威龙是龙',
+    synonyms: ['嘉豪', '嘉豪打法', '嘉豪威龙', '威龙是龙', '13抖枪', '很嘉豪', '豪到我了', '我来同你玩'],
+    meaning: '短视频爆火的威龙炫酷整活打法（4:3 画面+英文语音+吴彦祖飞虎皮+赤枭/怜悯刀皮+老赛甲+走路狂切 13 抖枪与单连发+镭射据枪）；“威龙是龙”则调侃威龙喷气飞天蹲高点的抽象名场面（仅限游戏内打法调侃）。',
+    usage: '形容玩家操作花哨、节奏极快或威龙飞上离谱高点时使用。',
+    tone: '调侃',
+    sceneTags: ['game_start', 'greeting', 'extract_success'],
+    example: '冷知识：威龙是龙，龙喷气飞到集装箱顶上趴着很正常吧！',
+    sensitivity: 'safe',
+  },
+  {
+    id: 'dungou_fuli',
+    term: '盾构 / 肘击王 / 浮力战神',
+    synonyms: ['盾构', '盾狗', '肘击王', '浮力战神', '钓鱼流', '深蓝'],
+    meaning: '干员深蓝社区热梗：开防弹盾并用钩爪强行拉人打近战肘击人称“盾构 / 肘击王”；在航天基地浮力控制室大坑靠钩爪+盾推搞地形杀称“浮力战神”或“钓鱼流”。',
+    usage: '吐槽被举盾肘击支配，或玩浮力大坑钓鱼阴人流派时提起。',
+    tone: '吐槽',
+    sceneTags: ['kia', 'game_start'],
+    example: '路过航天浮力坑小心点，万一蹲着个浮力战神一钩子把你拽下去！',
+    sensitivity: 'safe',
+  },
+  {
+    id: 'xiee_maomaotou',
+    term: '邪恶猫猫头 / 邪恶白裤子',
+    synonyms: ['邪恶猫猫头', '猫猫头', '邪恶白裤子', '白裤子', '露娜杀心重'],
+    meaning: '干员露娜的明日方舟联动外观「黑·天际线」因戴猫耳帽与白色紧身裤而得名，配合露娜双进攻道具技能留下的“露娜杀心重”印象，与蜂医“邪恶绿裤子”并称。',
+    usage: '看到穿猫耳红皮的猛攻露娜冲脸抓人时调侃。',
+    tone: '调侃',
+    sceneTags: ['game_start', 'kia'],
+    example: '远处闪过一只邪恶猫猫头，快躲电箭，露娜杀心重着呢！',
+    sensitivity: 'safe',
+  },
+  {
+    id: 'youmo_jingbunan',
+    term: '幽默静步男 / 神秘静步男',
+    synonyms: ['幽默静步男', '神秘静步男', '无名'],
+    meaning: '突击干员无名的社区调侃绰号：常指部分玩家开大以为隐身直接从容易被猜到的位置正面突脸，结果当场白给的下饭名场面。',
+    usage: '幽默调侃绕后偷袭不成反而正面撞枪口的无名玩家。',
+    tone: '调侃',
+    sceneTags: ['kia', 'heavy_loss'],
+    example: '对面来了个神秘静步男想偷背身，结果破译器早把他扫出来了！',
+    sensitivity: 'safe',
+  },
+  {
+    id: 'fenggou_taogou',
+    term: '疯狗 / 套狗师傅 / 老登',
+    synonyms: ['疯狗', '套狗师傅', '疾风', '比特', '老登', '银翼'],
+    meaning: '干员外号合集：疾风开紧急回避栓绳强突且倒地自动拉回，人称“疯狗”；比特用蜘蛛捕网直接捆住疾风令其拉回失效，戏称“套狗师傅”；银翼（兰登·哈里森）年龄最大谐音称“老登”。',
+    usage: '开黑聊干员技能克制关系与角色昵称时高频使用。',
+    tone: '调侃',
+    sceneTags: ['game_start', 'extract_success'],
+    example: '对面选疾风乱冲别慌，放比特套狗师傅一张网直接拿下！',
+    sensitivity: 'safe',
+  },
+  {
+    id: 'niaoshoushou_yayi',
+    term: '鸟兽兽 / 一勺料汁 / 牙医',
+    synonyms: ['鸟兽兽', '一勺料汁', '牙医', '假牙流', '老黑'],
+    meaning: '工程干员黑话：乌鲁鲁因名字空耳得名“鸟兽兽”，巡飞弹配BGM《天真的橡皮》别名“一勺料汁”；牧羊人（老黑）用破片雷与声波陷阱持续磨甲搞对手心态，结合音效梗“我的假牙”称“牙医 / 假牙流”。',
+    usage: '讨论乌鲁鲁巡飞弹、或牧羊人消耗对手护甲恶心人战术时使用。',
+    tone: '调侃',
+    sceneTags: ['game_start', 'kia'],
+    example: '乌鲁鲁巡飞弹飞过来了，快躲天上那波“一勺料汁”！',
+    sensitivity: 'safe',
+  },
+  {
+    id: 'daloushao',
+    term: '大漏勺',
+    synonyms: ['大漏勺', '漏勺', '漏红', '漏卡'],
+    meaning: '并非厨房漏勺，专指玩家把核心区或钥匙房搜了个遍却粗心遗漏了角落大红藏品或桌面红卡，被后来进门的跑刀鼠鼠轻松捡漏的爆笑名场面。',
+    usage: '捡漏别人搜剩下的宝物或自嘲自己没仔细翻容器时常用。',
+    tone: '庆祝',
+    sceneTags: ['extract_success', 'red_loot'],
+    example: '总裁室刚被猛攻队清完，桌上还躺着张红卡，前面那队纯纯大漏勺！',
+    sensitivity: 'safe',
+  },
+  {
+    id: 'zhongkong_dianyuzhang',
+    term: '中控典狱长 / 牢区',
+    synonyms: ['中控典狱长', '典狱长', '牢区', '牢一', '牢二', '工业区牢区'],
+    meaning: '不是潮汐监狱 Boss 格赫罗斯，而是航天基地中控楼高架架狙的玩家：他们封死被称为“牢区”的工业区、宿舍楼与员工通道，让外围玩家寸步难行，核心区空无一人时大家便调侃“典狱长发力了”。',
+    usage: '吐槽航天出生点被中控架死坐牢，或进核心区发现没人时调侃。',
+    tone: '自嘲',
+    sceneTags: ['game_start', 'kia', 'loss_streak'],
+    example: '跑了五分钟核心区连个脚步都没有，妥妥是中控典狱长发力把牢区锁死了！',
+    sensitivity: 'safe',
+  },
+  {
+    id: 'shishang_xiaolaji',
+    term: '时尚小垃圾 / 电子宠物 / 臭鼬套',
+    synonyms: ['时尚小垃圾', '电子宠物', '臭鼬套'],
+    meaning: '“时尚小垃圾”戏称满地便宜好看的小蓝小紫杂物；大佬在绝密看到打掉不回本的萌新摆摊鼠鼠，带着一起逛图叫养“电子宠物”；低成本大弹挂跑刀配装称“臭鼬套”。',
+    usage: '描述鼠鼠和平社交、收编萌新或纯捡小物件发育的日常。',
+    tone: '自嘲',
+    sceneTags: ['greeting', 'heavy_loss', 'extract_success'],
+    example: '身上全装满时尚小垃圾，要是撞见清图大佬希望人家收我当电子宠物！',
+    sensitivity: 'safe',
+  },
+  {
+    id: 'babaozhou',
+    term: '八宝粥 / 认祖归洲',
+    synonyms: ['八宝粥', '认祖归洲', '各地彦祖', '收手吧阿祖', '二洲年'],
+    meaning: '“八宝粥”是官方彩蛋，在游戏内聊天框输入“三角洲行动”会自动替换成“八宝粥”（绝不是早餐喝的粥）；“认祖归洲 / 各地彦祖”源自吴彦祖代言引发的玩家以“XX 彦祖”认亲的社区狂欢。',
+    usage: '社区玩梗自称、打招呼调侃《三角洲行动》时常用。',
+    tone: '调侃',
+    sceneTags: ['greeting', 'season_event'],
+    example: '欢迎各位各地彦祖上线《八宝粥》，今天先从哪张图开整？',
+    sensitivity: 'safe',
+  },
+  {
+    id: 'ganhai_feishu',
+    term: '渔民赶海 / 飞鼠撤离 / 双子星',
+    synonyms: ['赶海', '渔民赶海', '飞鼠撤离', '飞鼠', '双子星', '女老板', '红鼠窝'],
+    meaning: '地图与护航黑话：在潮汐监狱外围水域刮地皮搜三角蚌叫“渔民赶海”；走巴克什巴别塔交两张狗牌翼装飞走叫“飞鼠撤离”；护航常见红狼+威龙两打手配选蛊辅助的“女老板”阵容叫“双子星”；“红鼠窝”为社区热门整活地图/打法梗。',
+    usage: '交流监狱/巴克什特殊玩法路线及组队整活阵容时使用。',
+    tone: '中性',
+    sceneTags: ['extract_success', 'game_start'],
+    example: '这局进监狱不敢打架，咱们直接下水当一回渔民赶海捞大珍珠！',
+    sensitivity: 'safe',
+  },
+  {
+    id: 'manbo_jizhua',
+    term: '曼波了 / 鸡爪流 / 红皮大蟑螂',
+    synonyms: ['曼波了', '曼波', '鸡爪流', '扶起来也是流口水', '阿萨拉小兵', '红皮大蟑螂'],
+    meaning: '“曼波了”指呆萌或下饭失误；“鸡爪流”指刻意压低战损骗匹配机制；被红狼夺舍扒光后拉起来毫无战斗力叫“扶起来也是流口水 / 成阿萨拉小兵”；骇爪联动红皮“维什戴尔”因发型与广东背景被玩家戏称“红皮大蟑螂”。',
+    usage: '调侃失误、匹配玄学、夺舍名场面及骇爪红皮外号。',
+    tone: '调侃',
+    sceneTags: ['kia', 'poked', 'heavy_loss'],
+    example: '刚那枪打得也太曼波了，差点被对面摸过来直接给咱们变阿萨拉小兵！',
+    sensitivity: 'safe',
+  },
 ];
 
 export interface DetectedSlangHit {
@@ -302,8 +500,11 @@ export function detectSlangInText(text: string, dictionary: SlangEntry[]): Detec
   for (const entry of dictionary) {
     const candidates = [entry.term, ...entry.synonyms].filter(Boolean);
     for (const candidate of candidates) {
-      // Split composite titles like "出红 / 大红"
-      const parts = candidate.split('/').map((s) => s.trim()).filter(Boolean);
+      // Split composite titles like "吴涛 / 刘涛（五套 / 六套）" into clean matchable tokens
+      const parts = candidate
+        .split(/[\/（）()]/)
+        .map((s) => s.trim())
+        .filter(Boolean);
       for (const part of parts) {
         if (part.length >= 2 && lower.includes(part.toLowerCase()) && !seenIds.has(entry.id)) {
           seenIds.add(entry.id);
@@ -314,25 +515,42 @@ export function detectSlangInText(text: string, dictionary: SlangEntry[]): Detec
       if (seenIds.has(entry.id)) break;
     }
   }
-  return hits;
+  return hits.sort((a, b) => b.matchedText.length - a.matchedText.length);
 }
 
 /**
  * Normalize user input by appending structured slang interpretations for LLM context (PRD §9).
  */
 export function buildSlangContextNote(text: string, dictionary: SlangEntry[]): string {
-  const hits = detectSlangInText(text, dictionary);
+  const hits = detectSlangInText(text, dictionary).slice(0, 4);
   if (hits.length === 0) return '';
-  const lines = hits.map((h) => `- 「${h.matchedText}」(${h.entry.term})：${h.entry.meaning}`);
-  return `【已识别的用户三角洲黑话】\n${lines.join('\n')}`;
+  const lines = hits.map(
+    (h) =>
+      `- 「${h.matchedText}」(${h.entry.term}｜语气:${h.entry.tone})：${h.entry.meaning} 用法提示：${h.entry.usage}（例：“${h.entry.example}”）`,
+  );
+  return `【已识别的用户三角洲黑话（切勿按字面误解）】\n${lines.join('\n')}`;
 }
 
 /**
- * Recall 1-3 relevant slang entries for the active scene (PRD §9 RAG injection).
+ * Recall 1-3 relevant slang entries for the active scene (PRD §9 RAG injection),
+ * rotating deterministically when a seed is supplied.
  */
-export function recallSlangForScene(sceneId: SceneId, dictionary: SlangEntry[], limit = 3): SlangEntry[] {
+export function recallSlangForScene(
+  sceneId: SceneId,
+  dictionary: SlangEntry[],
+  limit = 3,
+  seed?: number,
+): SlangEntry[] {
   const matched = dictionary.filter((entry) => entry.sceneTags.includes(sceneId));
-  return matched.slice(0, limit);
+  if (seed === undefined || matched.length <= limit) {
+    return matched.slice(0, limit);
+  }
+  const start = Math.abs(Math.floor(seed)) % matched.length;
+  const out: SlangEntry[] = [];
+  for (let i = 0; i < Math.min(limit, matched.length); i += 1) {
+    out.push(matched[(start + i) % matched.length]);
+  }
+  return out;
 }
 
 /**
@@ -342,9 +560,11 @@ export function detectExplainIntent(
   text: string,
   dictionary: SlangEntry[],
 ): { isExplain: boolean; target?: SlangEntry; rawTerm?: string } {
-  const explainPattern = /(?:什么是|啥是|啥意思|什么意思|怎么理解|科普一下|解释一下)\s*[「“"']?([\u4e00-\u9fa5a-zA-Z0-9]{2,10})[」”"']?/;
+  const explainPattern =
+    /(?:什么是|啥是|啥意思|什么意思|怎么理解|科普一下|解释一下|什么梗|啥梗)\s*[「“"']?([\u4e00-\u9fa5a-zA-Z0-9×]{2,12})[」”"']?/;
   const match = text.match(explainPattern);
-  const trailingPattern = /[「“"']?([\u4e00-\u9fa5a-zA-Z0-9]{2,8})[」”"']?\s*(?:是什么意思|啥意思|是什么)/;
+  const trailingPattern =
+    /[「“"']?([\u4e00-\u9fa5a-zA-Z0-9×]{2,10})[」”"']?\s*(?:是什么意思|啥意思|是什么|什么梗|啥梗)/;
   const match2 = text.match(trailingPattern);
   const rawTerm = match?.[1] || match2?.[1];
 

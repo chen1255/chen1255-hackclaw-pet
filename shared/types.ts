@@ -446,6 +446,7 @@ export interface TtsRequestPayload {
   text: string;
   emotion?: EmotionId;
   voiceStyle?: string;
+  suppressEmotionTags?: boolean;
   settings: Pick<
     UserSettings,
     | 'dashscopeApiKey'

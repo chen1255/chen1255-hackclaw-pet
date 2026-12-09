@@ -180,11 +180,14 @@ const HY4_TOOLS = [
     type: 'function',
     function: {
       name: 'lookup_slang',
-      description: '查询三角洲黑话词典，获取准确释义与用法，适合新手科普。',
+      description: '查询三角洲黑话与短视频热梗词典，获取准确释义与用法，适合新手科普与防误解。',
       parameters: {
         type: 'object',
         properties: {
-          term: { type: 'string', description: '黑话词条，如 卡战备、鼠鼠、老六、非洲之心' },
+          term: {
+            type: 'string',
+            description: '黑话或热梗词条，如 卡战备、普坝、绝航、吴涛、仙丹、自闭头、哈基蜂、嘉豪打法、盾构、大漏勺、中控典狱长、八宝粥',
+          },
         },
       },
     },
@@ -222,11 +225,14 @@ const HY4_TOOLS = [
     type: 'function',
     function: {
       name: 'lookup_streamer_quote',
-      description: '查询《三角洲行动》知名主播名台词与社区热梗语录（如杨齐家「金图纸一个宝贝～」「拯救大兵」、苏醒「花来」、老飞宇「肥肥得吃」、大沙匕、义乌之心、堵桥等）及其出处与触发场景。',
+      description: '查询《三角洲行动》知名主播名台词与抖音/B站热梗语录（如杨齐家「金图纸一个宝贝～」、苏醒「花来」、老飞宇「肥肥得吃」、保洁部部长哈基蜂、嘉豪威龙、剥蒜的情谊、航天公式化、怎么触发检视了、赛季安全箱宣传片、大漏勺、中控典狱长、八宝粥等）及其出处与触发场景。',
       parameters: {
         type: 'object',
         properties: {
-          query: { type: 'string', description: '主播名、台词或触发场景，如 杨齐家、金图纸、花来、肥肥得吃、大沙匕' },
+          query: {
+            type: 'string',
+            description: '主播名、热梗或触发场景，如 杨齐家、花来、肥肥得吃、哈基蜂、嘉豪、剥蒜的情谊、航天公式化、大漏勺、八宝粥',
+          },
         },
       },
     },
@@ -482,19 +488,19 @@ export function extractPartialStructuredReply(rawStream: string): PartialStructu
 
 export function inferEmotionFromPartialText(text: string, fallback: EmotionId): EmotionId {
   if (!text) return fallback;
-  if (/(?:出大红|大红|非洲之心|海洋之泪|呼吸机|金条|起飞|发财|暴富|百万|千万|肥肥得吃)/.test(text)) {
+  if (/(?:出大红|大红|非洲之心|海洋之泪|呼吸机|起飞|发财|暴富|百万|千万|肥肥得吃|触发检视|安全箱宣传片|大漏勺)/.test(text)) {
     return 'ecstatic';
   }
   if (/(?:连倒|连败|别上头|喝口水|深呼吸|稳住心态|先歇|别急|抱抱|缓缓)/.test(text)) {
     return 'worried';
   }
-  if (/(?:丢包|撤离失败|行动失败|被淘汰|阵亡|寄了|盒了|亏麻|没撤出来|太惨)/.test(text)) {
+  if (/(?:丢包|撤离失败|行动失败|被淘汰|阵亡|寄了|盒了|亏麻|没撤出来|太惨|流口水|剥蒜|典狱长|曼波了|被堵桥)/.test(text)) {
     return 'sad';
   }
   if (/(?:嘘|小声|别出声|静步|听脚步|老六|小心身后)/.test(text)) {
     return 'quiet';
   }
-  if (/(?:别戳|烦死|哼|切|别乱摸|发型会乱)/.test(text)) {
+  if (/(?:别戳|烦死|哼|切|别乱摸|发型会乱|耳麦要歪)/.test(text)) {
     return 'annoyed';
   }
   if (/(?:哈欠|太晚了|早点睡|困了|熬夜|修仙)/.test(text)) {
@@ -873,7 +879,7 @@ export function runOfflinePersonaReply(
   }
 
   // 7. Battle story / slang understanding (F-31)
-  if (/(?:出红|大红|非洲之心|海洋之泪|呼吸机)/.test(userText)) {
+  if (/(?:出红|大红|非洲之心|海洋之泪|呼吸机|触发检视|安全箱宣传片)/.test(userText)) {
     return {
       text: `大红！！${title}这波欧气直接拉满！快塞进安全箱锁死，顺便点个「出大红」战报让我给你放烟花起飞！`,
       emotion: 'ecstatic',
@@ -895,12 +901,12 @@ export function runOfflinePersonaReply(
     };
   }
 
-  if (/(?:老六|阵亡|白给|落地成盒|死了|被阴|亏麻|破产)/.test(userText)) {
+  if (/(?:老六|阵亡|白给|落地成盒|死了|被阴|亏麻|破产|流口水|曼波了|被堵桥|双拉)/.test(userText)) {
     const isBroke = /(?:亏麻|破产|没钱)/.test(userText);
     return {
       text: isBroke
         ? `咱俩现在都是真·鼠鼠了……口袋翻出来比脸都干净。没事${title}，先去查个今日密码门，跑刀两把大坝很快就能缓过来！`
-        : `又被老六背刺了？别气别气${title}，只要安全箱里还有点家底就不算全亏，喝口水下把咱们用破译器把他揪出来！`,
+        : `又被老六或双拉背刺了？别气别气${title}，只要安全箱里还有点家底就不算全亏，喝口水下把咱们用破译器把他揪出来！`,
       emotion: isBroke ? 'empathetic' : 'sad',
       action_id: isBroke ? 'empty_pockets' : 'hold_head',
       need_tts: true,
@@ -935,11 +941,16 @@ export function runOfflinePersonaReply(
   const slangHits = detectSlangInText(userText, ctx.slangDictionary);
   if (slangHits.length > 0) {
     const first = slangHits[0];
+    const extraHint = slangHits
+      .slice(0, 2)
+      .map((h) => `${h.matchedText}（${h.entry.term}）`)
+      .join('、');
     return {
-      text: `收到${title}，聊到「${first.matchedText}」我可太懂了！今天你已撤离 ${ctx.battleMemory.extractions} 把、阵亡 ${ctx.battleMemory.deaths} 把。需要查今日密码、物价行情、特勤处利润或者改枪码直接点我，接上 Hy4 flash Key 后我还能跟你畅聊全图战术哦～`,
+      text: `哈哈懂你意思啦${title}！一聊到 ${extraHint} 我就来劲——${first.entry.meaning} 套句咱们圈内话：“${first.entry.example}” 今天你已撤离 ${ctx.battleMemory.extractions} 把，需要查密码或改枪码随时喊我！`,
       emotion: 'energetic',
       action_id: 'wave',
       need_tts: true,
+      toolUsed: ['lookup_slang'],
       isDemo: true,
     };
   }
