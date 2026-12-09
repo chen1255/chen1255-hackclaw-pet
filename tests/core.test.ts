@@ -80,6 +80,11 @@ import {
   resolveSpeakingMouthFrameWithHysteresis,
 } from '../src/components/HackclawAvatar';
 import { OUTFIT_SCENE_SPRITES } from '../src/data/spriteManifest';
+import { MAP_INTEL_GUIDES } from '../src/data/mapKnowledge';
+import {
+  AUTO_WATCH_SPEAK_COOLDOWN_MS,
+  COMBAT_QUIET_HOLD_MS,
+} from '../src/hooks/useLiveScreenWatch';
 import type { StructuredMatchRecord } from '../shared/types';
 
 describe('Multi-source Daily Password Cross-Validation (PRD §8.2)', () => {
@@ -2205,6 +2210,12 @@ describe('V2 Style A Companion Polish & Delta Force Memes', () => {
 
     expect(extractPartialJsonText('<think>内部推演中')).toBe('');
     expect(extractPartialJsonText('用户问的是两个黑话的含义，我需要先调用lookup_slang')).toBe('');
+    expect(extractPartialJsonText('【调用工具】{"tool":"lookup_slang"')).toBe('');
+    expect(
+      stripLeakedReasoningText(
+        '【调用工具】{"tool":"lookup_slang"}\n【工具结果】中控典狱长指中控架狙。',
+      ),
+    ).toBe('中控典狱长指中控架狙。');
     expect(extractPartialJsonText('<think>完成</think>{"text": "破译成功')).toBe('破译成功');
 
     const multiIntent = detectExplainIntent('什么是中控典狱长和哈基蜂保洁部部长？', DEFAULT_SLANG_DICTIONARY);
@@ -2274,6 +2285,88 @@ describe('V2 Style A Companion Polish & Delta Force Memes', () => {
     expect(liveSilentPrompt).toContain('"silent":true');
     expect(liveSilentPrompt).toContain('86.1/84千克');
     expect(liveSilentPrompt).toContain('肥得流油');
+  });
+
+  it('enforces 5-tier scene noise reduction and fixes Delta Force wording, tense & game-logic errors', () => {
+    // 1. Runtime cooldowns
+    expect(COMBAT_QUIET_HOLD_MS).toBeGreaterThanOrEqual(10_000);
+    expect(AUTO_WATCH_SPEAK_COOLDOWN_MS).toBeGreaterThanOrEqual(25_000);
+
+    // 2. noise_tier parsing & S0_silent streaming suppression
+    const s0Parsed = parseStructuredReply(
+      '{"noise_tier":"S0_silent","emotion":"quiet","action_id":"headphones","text":"不应该说出来"}',
+      'energetic',
+      'wave',
+    );
+    expect(s0Parsed.silent).toBe(true);
+    expect(s0Parsed.noise_tier).toBe('S0_silent');
+    expect(s0Parsed.text).toBe('');
+    expect(s0Parsed.need_tts).toBe(false);
+
+    expect(extractPartialJsonText('{"noise_tier":"S0_silent","text":"不输出')).toBe('');
+    expect(extractPartialStructuredReply('{"noise_tier":"S0_silent","text":"静默')).toEqual({
+      text: '',
+      emotion: 'quiet',
+      actionId: 'headphones',
+    });
+
+    const s3Parsed = parseStructuredReply(
+      '{"noise_tier":"S3_settlement","silent":false,"emotion":"happy","action_id":"cheer_coins","text":"绝航这一千三百多万稳稳带出来了！","need_tts":true,"battle_outcome":"extract_success"}',
+      'energetic',
+      'wave',
+    );
+    expect(s3Parsed.noise_tier).toBe('S3_settlement');
+    expect(s3Parsed.battle_outcome).toBe('extract_success');
+
+    // 3. Static game data corrections (scenes.ts, gameKnowledge.ts, mapKnowledge.ts, slang.ts)
+    const allSceneLines = Object.values(SCENE_MATRIX).flatMap((def) => [
+      ...def.lines.gentle,
+      ...def.lines.normal,
+      ...def.lines.spicy,
+    ]);
+    for (const line of allSceneLines) {
+      expect(line).not.toContain('移动大漏勺');
+      expect(line).not.toMatch(/塞不进安全箱.*(?:直奔|直接冲|(?<!别)走)丢包撤/);
+    }
+    expect(SCENE_MATRIX.red_loot.lines.spicy[2]).toContain('别走丢包撤');
+
+    const oceanTear = REFERENCE_MARKET_PRICES.find((item) => item.id === 'tear-of-ocean')!;
+    expect(oceanTear.price).toBeGreaterThanOrEqual(20_000_000);
+    expect(oceanTear.note).toContain('潮汐监狱');
+
+    const layali = MAP_INTEL_GUIDES.find((m) => m.mapId === 'layali')!;
+    expect(JSON.stringify(layali)).not.toContain('海洋之泪');
+
+    const space = MAP_INTEL_GUIDES.find((m) => m.mapId === 'space')!;
+    const dropPack = space.extractions.find((e) => e.name.includes('丢包'))!;
+    expect(dropPack.name).toContain('水平试车间');
+    expect(dropPack.condition).toContain('绝密仅 1 人');
+    expect(space.hackclawTip).toContain('切忌走丢包');
+
+    // 4. Stratified 5-tier prompts + tense & wording accuracy anchors
+    const common = {
+      settings: DEFAULT_SETTINGS,
+      activeScene: 'greeting' as const,
+      activeEmotion: 'energetic' as const,
+      battleMemory: createEmptyDailyMemory('2026-12-09'),
+      userText: '穿刘涛带仙丹去绝航',
+      slangDictionary: DEFAULT_SLANG_DICTIONARY,
+    };
+    const fullPrompt = buildHackclawSystemPrompt(common);
+    const livePrompt = buildHackclawSystemPrompt({ ...common, promptMode: 'live_watch' });
+
+    expect(livePrompt.length).toBeLessThan(fullPrompt.length * 0.55);
+    for (const tier of ['S0_silent', 'S2_loot_highlight', 'S3_settlement']) {
+      expect(livePrompt).toContain(tier);
+      expect(fullPrompt).toContain(tier);
+    }
+    expect(fullPrompt).toContain('S1_combat_brief');
+    expect(fullPrompt).toContain('S4_lobby_chat');
+    expect(fullPrompt).toContain('严禁再喊“赶紧撤');
+    expect(livePrompt).toContain('严禁再喊“赶紧撤');
+    expect(fullPrompt).toContain('倒了');
+    expect(fullPrompt).toContain('趴地上');
+    expect(fullPrompt).toContain('百万起步');
   });
 });
 

@@ -914,7 +914,7 @@ export const App: React.FC = () => {
         visionMode?: 'screenshot' | 'live_screen' | 'live_watch' | 'settlement';
         forceVoice?: boolean;
       },
-    ) => {
+    ): Promise<{ spoke: boolean; silent: boolean }> => {
       lastActivityRef.current = Date.now();
       const today = getTodayDateStr();
       const currentCount = dailyUsage.date === today ? dailyUsage.count : 0;
@@ -928,7 +928,7 @@ export const App: React.FC = () => {
       );
       if (hasCloudKey && currentCount >= settings.dailyMessageLimit) {
         showToast(`已达到今日对话额度上限 (${settings.dailyMessageLimit})，可在设置中调整`);
-        return;
+        return { spoke: false, silent: true };
       }
 
       const isSyntheticLiveCapture =
@@ -1064,7 +1064,7 @@ export const App: React.FC = () => {
           streamSpeaker.cancel();
           setActiveEmotion(reply.emotion || 'quiet');
           setActiveAction(reply.action_id || 'headphones');
-          return;
+          return { spoke: false, silent: true };
         }
 
         let nextScene = reply.scene_id ?? activeScene;
@@ -1230,6 +1230,7 @@ export const App: React.FC = () => {
         } else {
           streamSpeaker.cancel();
         }
+        return { spoke: true, silent: false };
       } catch (err) {
         streamSpeaker.cancel();
         throw err;

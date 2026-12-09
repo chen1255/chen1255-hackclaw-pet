@@ -88,11 +88,11 @@ export const REFERENCE_MARKET_PRICES: MarketItemPrice[] = [
     name: '海洋之泪',
     category: '大红藏品',
     tier: 'red',
-    price: 8650000,
-    changePct: 0.9,
+    price: 27000000,
+    changePct: 2.1,
     updatedAt: '参考行情（配置 coolxi 可拉取实时价）',
     source: '社区参考基准',
-    note: '顶级红色藏品，高爆率点位常见于机密/绝密保险柜',
+    note: '潮汐监狱专属顶级 1x1 红色藏品，当前版本参考价高于非洲之心，出货立刻塞安全箱',
   },
   {
     id: 'ventilator',
@@ -147,7 +147,7 @@ export const REFERENCE_MARKET_PRICES: MarketItemPrice[] = [
     changePct: 0.5,
     updatedAt: '参考行情（配置 coolxi 可拉取实时价）',
     source: '社区参考基准',
-    note: '航天基地标志性大红，体积大建议团队护送撤离',
+    note: '航天基地标志性 3x4 大体积大红，塞不进安全箱只能背在包里，严禁走丢包撤，建议走拉闸或飞升撤离',
   },
   {
     id: 'ammo-556-m995',
@@ -316,7 +316,8 @@ export const GAME_ANNOUNCEMENTS: GameAnnouncement[] = [
 ];
 
 /**
- * Standard entry gear-value thresholds (卡战备参考, sourced from eleven data_source.py)
+ * Standard minimum entry gear-value thresholds (最低「卡战备」进图门槛参考，sourced from eleven data_source.py).
+ * Note: Actual full 六套（6头+6甲）+ 满改枪 + 红弹（仙丹）loadouts cost 1.5M~2.5M+（百万起步）.
  */
 export const GEAR_VALUE_THRESHOLDS = [
   { tier: '机密 · 零号大坝', minValue: 112500 },

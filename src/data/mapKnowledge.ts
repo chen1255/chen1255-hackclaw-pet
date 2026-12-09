@@ -54,7 +54,7 @@ export const MAP_INTEL_GUIDES: MapIntelGuide[] = [
       {
         name: '钻石皇后酒店国王房',
         tier: 'S',
-        lootHighlight: '顶配保险柜 + 桌面顶级大红（海洋之泪/非洲之心）',
+        lootHighlight: '顶配保险柜 + 桌面顶级大红（非洲之心/呼吸机/名贵藏品）',
         tip: '酒店核心必争之地，机密场建议满编或带烟雾弹速摸速撤。',
       },
       {
@@ -137,11 +137,11 @@ export const MAP_INTEL_GUIDES: MapIntelGuide[] = [
       },
     ],
     extractions: [
-      { name: '发射区拉闸撤离', condition: '拉闸后全图警报，桥头必有拦截队伍', risk: '高' },
-      { name: '火箭燃料飞升撤离', condition: '完成飞升任务，全队高光撤离', risk: '高' },
-      { name: '丢包撤离点（无背包）', condition: '无背包条件触发，出大红保底神技', risk: '中' },
+      { name: '双闸撤离（离心室/蓝室等拉闸点）', condition: '拉闸后全图警报，桥头与核心区周边极易遇堵桥/劝架队', risk: '高' },
+      { name: '飞升者任务撤离', condition: '开局中期接取飞升者行动并坚守发射区，待火箭升空全队撤离', risk: '高' },
+      { name: '水平试车间丢包撤离', condition: '机密限 3 人 / 绝密仅 1 人，须卸下背包，仅适合跑刀或已把大红塞进安全箱时保底', risk: '中' },
     ],
-    hackclawTip: '航天中控桥与核心区死角多，过桥前开破译器确认对岸人数；如果摸到大红没把握打撤离架，直接丢包撤最稳！',
+    hackclawTip: '航天中控桥与核心区死角多，过桥前开破译器确认对岸人数；只有大红已经塞进安全箱、没把握打拉闸架时才考虑丢包撤，背着火箭燃料等大体积大红切忌走丢包！',
   },
   {
     mapId: 'prison',
@@ -153,7 +153,7 @@ export const MAP_INTEL_GUIDES: MapIntelGuide[] = [
       {
         name: '行政区典狱长办公室',
         tier: 'S',
-        lootHighlight: '高阶保险柜 + 稀有机密藏品',
+        lootHighlight: '高阶保险柜 + 潮汐监狱专属顶级大红「海洋之泪」',
         tip: '行政区一楼楼梯拐角就是密码门，顺路一起收。',
       },
       {

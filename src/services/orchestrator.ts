@@ -3,6 +3,7 @@ import type {
   AssistantStructuredReply,
   BlackSiteProfit,
   ChatMessage,
+  CompanionNoiseTier,
   DailyBattleMemory,
   DailyPasswordBundle,
   EmotionId,
@@ -433,6 +434,13 @@ function executeLocalTool(
 }
 
 const VALID_OUTCOMES = new Set(['extract_success', 'red_loot', 'kia', 'heavy_loss'] as const);
+const VALID_NOISE_TIERS = new Set<CompanionNoiseTier>([
+  'S0_silent',
+  'S1_combat_brief',
+  'S2_loot_highlight',
+  'S3_settlement',
+  'S4_lobby_chat',
+]);
 
 const LEAKED_META_SENTENCE_RE =
   /^(?:用户(?:问的是|正在问|询问|问了|提到|想要|说的是)|(?:我|现在)?需要(?:先)?调用\s*[a-z_]+|需要先调用\s*[a-z_]+|根据(?:实时)?快照|我有实时快照数据|需要按(?:麦晓雯|骇爪|角色|人设)风格|直接引用快照|带门位描述|(?:严格)?按(?:照)?(?:人设|协议|要求)|(?:不能|严禁)编造)[^。！？\n]*(?:[。！？\n]+|$)/;
@@ -445,6 +453,8 @@ export function stripLeakedReasoningText(raw: string, suppressTrailingPartial = 
   let text = raw
     .replace(/<think>[\s\S]*?<\/think>/gi, '')
     .replace(/<think>[\s\S]*$/gi, '')
+    .replace(/^\s*【调用工具】[^\n]*(?:\n+|$)/gm, '')
+    .replace(/^\s*【工具结果】\s*/gm, '')
     .trimStart();
 
   for (let i = 0; i < 6; i += 1) {
@@ -471,8 +481,13 @@ export function extractPartialJsonText(rawStream: string): string {
     .trimStart()
     .replace(/^```(?:json)?\s*/i, '');
   if (!withoutThink) return '';
-  if (/"silent"\s*:\s*true\b/i.test(withoutThink)) return '';
+  if (/"silent"\s*:\s*true\b/i.test(withoutThink) || /"noise_tier"\s*:\s*"S0_silent"/i.test(withoutThink)) {
+    return '';
+  }
   if (!withoutThink.startsWith('{')) {
+    if (/^【(?:调用工具|工具结果)】/.test(withoutThink)) {
+      return '';
+    }
     return stripLeakedReasoningText(withoutThink, true);
   }
   const match = withoutThink.match(/"text"\s*:\s*"/);
@@ -513,7 +528,7 @@ export function extractPartialStructuredReply(rawStream: string): PartialStructu
     .replace(/<think>[\s\S]*$/gi, '')
     .trimStart()
     .replace(/^```(?:json)?\s*/i, '');
-  if (/"silent"\s*:\s*true\b/i.test(trimmed)) {
+  if (/"silent"\s*:\s*true\b/i.test(trimmed) || /"noise_tier"\s*:\s*"S0_silent"/i.test(trimmed)) {
     return { text: '', emotion: 'quiet', actionId: 'headphones' };
   }
   const text = extractPartialJsonText(rawStream);
@@ -589,7 +604,11 @@ export function parseStructuredReply(
       const parsed = JSON.parse(candidate) as Record<string, any>;
       if (!parsed || typeof parsed !== 'object') return null;
       const readable = extractReadableTextFromObject(parsed);
-      if (parsed.silent === true || (parsed.need_tts === false && !readable)) {
+      const noiseTier =
+        typeof parsed.noise_tier === 'string' && VALID_NOISE_TIERS.has(parsed.noise_tier as CompanionNoiseTier)
+          ? (parsed.noise_tier as CompanionNoiseTier)
+          : undefined;
+      if (parsed.silent === true || noiseTier === 'S0_silent' || (parsed.need_tts === false && !readable)) {
         return {
           text: '',
           emotion:
@@ -602,6 +621,7 @@ export function parseStructuredReply(
               : 'headphones',
           need_tts: false,
           silent: true,
+          noise_tier: 'S0_silent',
         };
       }
       if (!readable) return null;
@@ -658,6 +678,7 @@ export function parseStructuredReply(
             ? (parsed.action_id as ActionId)
             : fallbackAction,
         need_tts: parsed.need_tts !== false,
+        ...(noiseTier ? { noise_tier: noiseTier } : {}),
         battle_outcome: outcome,
         ...(matchDetail ? { match_detail: matchDetail } : {}),
       };
@@ -820,13 +841,14 @@ export function runOfflinePersonaReply(
     }
     if (explain.targets && explain.targets.length > 1) {
       const multiDefs = explain.targets
-        .map((entry) => `「${entry.term}」：${entry.meaning}`)
+        .map((entry) => `${entry.term}说的是${entry.meaning.replace(/。$/, '')}`)
         .join('；');
       return {
-        text: `${title}一次问了几个好玩的梗呢！${multiDefs}——新手${title}慢慢熟就行，以后局里听见随时喊我解码！`,
+        text: `${multiDefs}。`,
         emotion: 'energetic',
         action_id: 'decode',
         need_tts: true,
+        noise_tier: 'S4_lobby_chat',
         toolUsed: ['lookup_slang'],
         isDemo: true,
       };
@@ -1183,12 +1205,12 @@ export async function sendHackclawMessage(params: {
 
   const defaultVisionPrompt =
     visionMode === 'settlement'
-      ? '判断是否为《三角洲行动》撤离成功、撤离/行动失败、淘汰者卡或背包出大红，准确填 battle_outcome，用 15~35 字像真熟人一样吐槽或祝贺（只说大数约数如“一千三百万”、血量消耗，彻底忽略负重公斤数和小数耐久；勿把「个人物资」左下角负数「当前战局消耗」误判成亏损，局外「装备价值」仓库页勿填 extract_success）。'
+      ? '【S3 赛后结算】判断是绿色「撤离成功」还是红色「撤离失败/淘汰者」结算页，准确填 battle_outcome，noise_tier 填 "S3_settlement"，用 12~30 字已完成时态短评（撤离成功说“带出来了/撤出来了/吃爽了”，严禁再喊“赶紧撤/快走/塞安全箱”！只说大数约数、血量消耗，忽略负重公斤和小数耐久；勿把「个人物资」左下角负数「当前战局消耗」误判亏损，局外「装备价值」仓库页勿填 extract_success）。'
       : visionMode === 'live_watch'
-        ? '【自动伴看】若画面处于正在交火对枪、开镜架枪、倒地等拉救、静步听脚步或无聊空旷跑图，直接静默不输出内容：{"silent":true,"emotion":"quiet","action_id":"headphones","text":"","need_tts":false}；只有明确摸出大红、开高价值箱子或结算时才说 1 句短人话（10~28 字，只谈收获约数/血量/消耗，彻底忽略负重几公斤、小数耐久与配件清单；勿把当前战局消耗误判成亏损，局外装备价值仓库页勿填 extract_success）。'
+        ? '【自动伴看·先分层降噪】先判 noise_tier：① 处于第一人称（交火/开镜/黑白去色倒地/顶部「驻守区域」守撤离点倒计时，哪怕左下角飘过普通拾取提示条也必须静默！/跑图/加载）或局外 `装备价值` 仓库浏览 → 一律静默：{"noise_tier":"S0_silent","silent":true,"emotion":"quiet","action_id":"headphones","text":"","need_tts":false}；② 只要打开局内「个人物资/背包/安全箱」界面（见 `本局收获` 或 `当前战局消耗` 且格内有暗红底大红品如坦克模型/半身像等） → 必须开口且 `noise_tier":"S2_loot_highlight"`、`silent":false`、`battle_outcome":"red_loot"`（10~22字局内进行时，绝不静默！）；③ 绿标「撤离成功」或红标「撤离失败/淘汰者」结算页 → `S3_settlement`（12~30字已完成时态，严禁对已撤离页喊“赶紧撤”！）。只看收获约数/消耗/血量，彻底忽略负重公斤、小数耐久与配件清单；勿把当前战局消耗误判亏损，局外装备价值仓库页静默且勿填 extract_success。'
         : visionMode === 'live_screen'
-          ? '像真队友扫一眼你屏幕随口说句人话：如果正在打架或倒地只回 5~14 字极短提示（如“倒了先报位置等队友拉”“残血先打药”）；非交火高光说 1~2 句约数收益、血量或消耗赔赚（彻底忽略负重公斤数、护甲小数耐久和配件名；勿把当前战局消耗误判亏损，局外仓库页勿填 extract_success）。'
-          : '像熟人搭子看你发来的战局截图随口点评：只抓大红、收获约数、血量状态或战备消耗赔赚（彻底忽略负重几公斤与小数耐久，不要播音长篇分析），准确填 battle_outcome（勿把当前战局消耗误判成亏损，局外装备价值仓库页勿填 extract_success）。';
+          ? '【主动看屏·按场景分层】先判 noise_tier：① 只要画面是第一人称正在打架、残血、**整个画面黑白/灰白去色且视角偏低（已倒地等拉救）**或顶部有「驻守区域」等守撤离点倒计时 → **最高优先归 `S1_combat_brief`**，严控 ≤12 字（黑白倒地必须叫“倒了/倒地”如“倒了先报方向等拉”，守撤离点倒计时直接叫守点如“守住这二十秒”，**严禁被地上摆件/拾取提示条带偏去聊大红**，也严禁说“趴地上”！）；② 局内「个人物资」背包/开箱出大红 → `S2_loot_highlight`，10~22 字局内口语（“摸出/塞保险/找机会撤”）；③ 绿色撤离成功/红色失败结算 → `S3_settlement`，12~30 字已完成时态（已撤离严禁再喊“赶紧撤”！）；④ 大厅仓库配装 → `S4_lobby_chat`，吐槽羡慕且严禁填 `extract_success`。只说大数约数和消耗血量，彻底忽略负重几公斤、小数耐久和配件名；勿把当前战局消耗误判亏损。'
+          : '【截图点评·按场景分层】先判场景再说话：局内出大红用 S2_loot_highlight（局内时态“摸出/塞保险/找机会撤”）；绿色撤离成功/失败结算用 S3_settlement（已完成时态“带出来了/撤出来了”，严禁喊“赶紧撤”！）；第一人称战斗/黑白倒地用 S1_combat_brief（≤12字，叫“倒了”绝不叫“趴地上”）；局外仓库配装用 S4_lobby_chat（严禁填 extract_success）。只看大红、收获约数、血量或战备消耗赔赚，忽略负重公斤数与小数耐久，准确填 battle_outcome（勿把当前战局消耗误判亏损）。';
 
   const userContent:
     | string
@@ -1321,6 +1343,7 @@ export async function sendHackclawMessage(params: {
     }
 
     const finalContent = msg1.content || '';
+    const hasFakeToolLeak = /【(?:调用工具|工具结果)】/.test(finalContent);
     const parsed = parseStructuredReply(
       finalContent,
       imageDataUrl ? 'excited' : isPasswordQuery ? 'smug' : 'energetic',
@@ -1332,13 +1355,14 @@ export async function sendHackclawMessage(params: {
         explainCheck.isExplain &&
         explainCheck.targets &&
         explainCheck.targets.length > 0 &&
-        parsed.text.length < 68 &&
-        /(?:翻词典|查词典|查一下|帮你查|这就查|查一查)/.test(parsed.text)
+        (hasFakeToolLeak ||
+          (parsed.text.length < 68 && /(?:翻词典|查词典|查一下|帮你查|这就查|查一查)/.test(parsed.text)))
       ) {
         const dictReply = runOfflinePersonaReply(userText, ctx);
         return {
           ...dictReply,
           isDemo: false,
+          noise_tier: 'S4_lobby_chat',
           emotion: parsed.emotion,
           action_id: diversifyActionId(dictReply.action_id, parsed.emotion, recentAssistantActions),
         };

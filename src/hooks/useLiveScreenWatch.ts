@@ -8,6 +8,9 @@ import { getTodayDateStr } from '../services/defaults';
 import { voiceEngine } from '../services/voiceEngine';
 import type { DrawerTab } from '../components/CompanionDrawer';
 
+export const COMBAT_QUIET_HOLD_MS = 10_000;
+export const AUTO_WATCH_SPEAK_COOLDOWN_MS = 25_000;
+
 interface UseLiveScreenWatchParams {
   hydrated: boolean;
   inElectron: boolean;
@@ -23,7 +26,7 @@ interface UseLiveScreenWatchParams {
       visionMode?: 'screenshot' | 'live_screen' | 'live_watch' | 'settlement';
       forceVoice?: boolean;
     },
-  ) => Promise<void>;
+  ) => Promise<{ spoke: boolean; silent: boolean } | void>;
   onFastReflexEvent?: (kind: 'red_loot_flash' | 'low_hp_danger') => void;
   setActiveAction: Dispatch<SetStateAction<ActionId>>;
   setBubbleText: Dispatch<SetStateAction<string | null>>;
@@ -58,6 +61,7 @@ export function useLiveScreenWatch({
   const lastEdgeLumaRef = useRef<number[] | null>(null);
   const inCombatUntilRef = useRef(0);
   const combatQuietRef = useRef(false);
+  const lastAutoSpokeAtRef = useRef(0);
   const lastRedReflexAtRef = useRef(0);
   const lastLowHpReflexAtRef = useRef(0);
   const consecutiveCombatProbesRef = useRef(0);
@@ -102,6 +106,13 @@ export function useLiveScreenWatch({
         mode === 'auto' &&
         settings.enableCombatQuietMode !== false &&
         Date.now() < inCombatUntilRef.current
+      ) {
+        return;
+      }
+      if (
+        mode === 'auto' &&
+        lastAutoSpokeAtRef.current > 0 &&
+        Date.now() - lastAutoSpokeAtRef.current < AUTO_WATCH_SPEAK_COOLDOWN_MS
       ) {
         return;
       }
@@ -174,15 +185,18 @@ export function useLiveScreenWatch({
 
         const promptText =
           mode === 'settlement'
-            ? '（检测到疑似对局结算画面）判断撤离成败、收益或淘汰结果并给出反应！'
+            ? '（检测到疑似对局结算画面）判断是已撤离成功还是撤离失败/淘汰，注意这是赛后已结束界面，只用已完成时态短评（绝不说“赶紧撤”）。'
             : mode === 'auto'
-              ? '（伴看抓帧）看看当前画面里正在发生什么？'
-              : '看看当前画面，帮我点评一下！';
+              ? '（伴看抓帧）先判场景层级：第一人称交火/倒地/守撤离点倒计时/跑图/加载或局外装备价值仓库一律静默 silent:true；但若打开局内「个人物资」背包出大红（见本局收获+红品）或赛后结算，必须开口说一句短人话。'
+              : '看看当前画面，按场景层级给一句贴合战况的简短点评。';
 
-        await handleSendMessage(promptText, cap.dataUrl, {
+        const sendResult = await handleSendMessage(promptText, cap.dataUrl, {
           visionMode: mode === 'settlement' ? 'settlement' : mode === 'auto' ? 'live_watch' : 'live_screen',
           forceVoice: true,
         });
+        if (mode === 'auto' && sendResult && sendResult.spoke) {
+          lastAutoSpokeAtRef.current = Date.now();
+        }
       } finally {
         isCapturingRef.current = false;
         if (mode === 'manual') {
@@ -211,6 +225,7 @@ export function useLiveScreenWatch({
       setCombatQuietActive(false);
       combatQuietRef.current = false;
       inCombatUntilRef.current = 0;
+      lastAutoSpokeAtRef.current = 0;
       consecutiveCombatProbesRef.current = 0;
       redLootStreakRef.current = 0;
       prevEdgeMotionRef.current = 0;
@@ -235,6 +250,7 @@ export function useLiveScreenWatch({
     const intervalSec = Math.max(6, Math.min(60, settings.liveWatchIntervalSec || 12));
     lastWatchLumaRef.current = null;
     lastEdgeLumaRef.current = null;
+    lastAutoSpokeAtRef.current = 0;
     consecutiveCombatProbesRef.current = 0;
     redLootStreakRef.current = 0;
     prevEdgeMotionRef.current = 0;
@@ -347,7 +363,7 @@ export function useLiveScreenWatch({
             consecutiveCombatProbesRef.current >= 2 ||
             (sig.motionScore >= 52 && sig.darkUiRatio < 0.45)
           ) {
-            inCombatUntilRef.current = now + 6000;
+            inCombatUntilRef.current = now + COMBAT_QUIET_HOLD_MS;
             if (!combatQuietRef.current) {
               combatQuietRef.current = true;
               setCombatQuietActive(true);
@@ -355,7 +371,7 @@ export function useLiveScreenWatch({
           }
         } else {
           consecutiveCombatProbesRef.current = 0;
-          if (combatQuietRef.current && (sig.motionScore <= 14 || now >= inCombatUntilRef.current)) {
+          if (combatQuietRef.current && now >= inCombatUntilRef.current) {
             inCombatUntilRef.current = 0;
             combatQuietRef.current = false;
             setCombatQuietActive(false);
@@ -390,11 +406,14 @@ export function useLiveScreenWatch({
               });
               if (!cancelled && cap.ok && cap.dataUrl) {
                 lastWatchLumaRef.current = cap.lumaSamples ?? null;
-                await handleSendMessage(
-                  '（本地已秒级触发出大红提醒）请看清背包里具体是什么红色品质大红物资和大概价值，顺口补一句25字以内的具体夸夸或提醒撤离，不要重复说“出大红了”。',
+                const redResult = await handleSendMessage(
+                  '（本地已秒级触发出大红提醒）这是局内摸红瞬间：看清背包/安全箱里具体是什么红品和大概价值，用10~22字局内口语顺口补一句（只报大数约数、不提负重公斤和小数耐久、别重复喊“出大红了”）。',
                   cap.dataUrl,
                   { visionMode: 'live_watch', forceVoice: true },
                 );
+                if (redResult && redResult.spoke) {
+                  lastAutoSpokeAtRef.current = Date.now();
+                }
               }
             } finally {
               isCapturingRef.current = false;
@@ -402,6 +421,13 @@ export function useLiveScreenWatch({
           }
         } else if (sig.event === 'low_hp_danger' && now - lastLowHpReflexAtRef.current >= 25000) {
           lastLowHpReflexAtRef.current = now;
+          if (settings.enableCombatQuietMode !== false) {
+            inCombatUntilRef.current = Math.max(inCombatUntilRef.current, now + COMBAT_QUIET_HOLD_MS);
+            if (!combatQuietRef.current) {
+              combatQuietRef.current = true;
+              setCombatQuietActive(true);
+            }
+          }
           onFastReflexRef.current?.('low_hp_danger');
         } else {
           const settledOnDarkScreen =

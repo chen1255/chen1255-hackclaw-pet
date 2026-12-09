@@ -386,12 +386,20 @@ export interface MapIntelGuide {
   hackclawTip: string;
 }
 
+export type CompanionNoiseTier =
+  | 'S0_silent'
+  | 'S1_combat_brief'
+  | 'S2_loot_highlight'
+  | 'S3_settlement'
+  | 'S4_lobby_chat';
+
 export interface AssistantStructuredReply {
   text: string;
   emotion: EmotionId;
   action_id: ActionId;
   need_tts: boolean;
   silent?: boolean;
+  noise_tier?: CompanionNoiseTier;
   scene_id?: SceneId;
   battle_outcome?: 'extract_success' | 'red_loot' | 'kia' | 'heavy_loss';
   match_detail?: MatchReportDetail;

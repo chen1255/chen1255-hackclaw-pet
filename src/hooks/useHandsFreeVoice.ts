@@ -38,10 +38,10 @@ interface UseHandsFreeVoiceParams {
     userText: string,
     imageDataUrl?: string,
     options?: {
-      visionMode?: 'screenshot' | 'live_screen' | 'live_watch';
+      visionMode?: 'screenshot' | 'live_screen' | 'live_watch' | 'settlement';
       forceVoice?: boolean;
     },
-  ) => Promise<void>;
+  ) => Promise<{ spoke: boolean; silent: boolean } | void>;
   onBargeIn?: () => void;
   setDrawerOpen: Dispatch<SetStateAction<boolean>>;
   setDrawerTab: Dispatch<SetStateAction<DrawerTab>>;
