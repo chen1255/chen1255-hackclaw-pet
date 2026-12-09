@@ -104,7 +104,7 @@ export const DEFAULT_STREAMER_QUOTES: StreamerQuoteEntry[] = [
     triggerSituation: '研究黑科技改枪 / 准备全装冲锋时',
     triggerKeywords: ['林树', '科研改枪', '科研', '武将杯', '腰射流'],
     hackclawDelivery:
-      '科研配装同步完毕！{title}端好这套黑科技改枪方案，先让我甩个破译器扫点，咱们直接正面平推！',
+      '科研配装同步完毕！{title}端好这套黑科技改枪方案，先让我开破译器扫点，咱们直接正面平推！',
     origin:
       '抖音千万粉丝三角洲头部主播「林树」以硬核科研改枪方案（如腰射流科研改法）和“林树武将杯”赛事闻名，玩家换上新奇高伤改枪时常戏称“开启科研”。',
     sceneTags: ['game_start', 'greeting'],
@@ -295,11 +295,11 @@ export const DEFAULT_STREAMER_QUOTES: StreamerQuoteEntry[] = [
     id: 'meme-peel-garlic',
     streamer: '社区名场面',
     streamerAliases: ['剥蒜的情谊'],
-    quote: '剥蒜的情谊启动！转角撞见对面同步双拉！',
+    quote: '转角触发《剥蒜的情谊》！对面同步双拉！',
     triggerSituation: '转角撞见两个人同步跳拉或赛伊德双拉秒杀时',
     triggerKeywords: ['剥蒜的情谊', '剥蒜', '同步跳拉', '双拉'],
     hackclawDelivery:
-      '嘶——BGM 自动响起《剥蒜的情谊》！！转角突然两个大哥同步跳拉（或者老赛带机枪哥双拉），{title}下把咱先丢破译器扫清拐角再走！',
+      '嘶——BGM 自动响起《剥蒜的情谊》！！转角突然两个大哥同步跳拉（或者老赛带机枪哥双拉），{title}下把咱先开破译器扫清拐角、顺手放闪光巡飞器再走！',
     origin:
       'B 站、抖音数百期超火连载名场面合集《剥蒜的情谊》：专配战局中两名对手行动诡异同步跳拉，或转角突然撞见 BOSS 赛伊德与重机枪小兵“双拉”集火瞬秒的喜剧名场面（源自歌曲空耳谐音）。',
     sceneTags: ['kia', 'loss_streak'],

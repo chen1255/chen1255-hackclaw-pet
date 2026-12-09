@@ -23,12 +23,15 @@ import {
   extractPartialJsonText,
   extractPartialStructuredReply,
   inferEmotionFromPartialText,
+  looksLikeLeakedReasoning,
   parseStructuredReply,
   runOfflinePersonaReply,
   sanitizeHistoryForLlm,
+  sendHackclawMessage,
   stripLeakedReasoningText,
   type OrchestratorContext,
 } from '../src/services/orchestrator';
+import { runtimeBridge } from '../src/services/bridge';
 import { ANIMATION_SEQUENCES } from '../src/data/animationManifest';
 import {
   extractNextStreamableSentence,
@@ -36,10 +39,12 @@ import {
 } from '../src/services/voiceEngine';
 import { DEFAULT_SETTINGS, createEmptyDailyMemory } from '../src/services/defaults';
 import {
+  GEAR_VALUE_THRESHOLDS,
   META_GUN_BUILDS,
   REFERENCE_BLACKSITE_PROFITS,
   REFERENCE_MARKET_PRICES,
 } from '../src/data/gameKnowledge';
+import { DEFAULT_STREAMER_QUOTES } from '../src/data/streamerQuotes';
 import {
   buildQwenAudioHttpTtsBody,
   buildQwenWsRunTaskPayload,
@@ -2367,6 +2372,231 @@ describe('V2 Style A Companion Polish & Delta Force Memes', () => {
     expect(fullPrompt).toContain('倒了');
     expect(fullPrompt).toContain('趴地上');
     expect(fullPrompt).toContain('百万起步');
+  });
+
+  it('unwraps double-escaped JSON outputs and validates Cycle 2 skill verbs, bosses, market & slang accuracy', () => {
+    // 1. Double-serialized and backslash-escaped JSON recovery
+    const doubleSerialized = JSON.stringify(
+      JSON.stringify({
+        noise_tier: 'S4_lobby_chat',
+        silent: false,
+        emotion: 'annoyed',
+        action_id: 'hold_head',
+        text: '发射桥那帮堵桥乌鲁鲁真烦，下次走双拉闸吧！',
+        need_tts: true,
+        battle_outcome: 'heavy_loss',
+      }),
+    );
+    const parsedDouble = parseStructuredReply(doubleSerialized, 'energetic', 'wave');
+    expect(parsedDouble.noise_tier).toBe('S4_lobby_chat');
+    expect(parsedDouble.text).toBe('发射桥那帮堵桥乌鲁鲁真烦，下次走双拉闸吧！');
+    expect(parsedDouble.battle_outcome).toBe('heavy_loss');
+
+    const rawEscaped =
+      '{\\"noise_tier\\":\\"S4_lobby_chat\\",\\"silent\\":false,\\"emotion\\":\\"annoyed\\",\\"action_id\\":\\"hold_head\\",\\"text\\":\\"别硬冲发射桥，让蜂医短烟灭火或转双拉闸！\\",\\"need_tts\\":true}';
+    const parsedEscaped = parseStructuredReply(rawEscaped, 'energetic', 'wave');
+    expect(parsedEscaped.noise_tier).toBe('S4_lobby_chat');
+    expect(parsedEscaped.text).toBe('别硬冲发射桥，让蜂医短烟灭火或转双拉闸！');
+    expect(extractPartialJsonText('{\\"noise_tier\\":\\"S4_lobby_chat\\",\\"text\\":\\"发射桥')).toBe('发射桥');
+    expect(extractPartialJsonText('{\\"noise_tier\\":\\"S0_silent\\",\\"text\\":\\"不输出')).toBe('');
+
+    const leakedTruncated =
+      '【已注入的权威工具结果】\n以下是系统已调用工具返回的真实数据：\n- lookup_slang(中控典狱长): xxx\n{"noise_tier":"S4_lobby_chat","emotion":"energetic","action_id":"decode","text":"俩人差着十万八千里呢';
+    const recoveredTruncated = parseStructuredReply(leakedTruncated, 'happy', 'wave');
+    expect(recoveredTruncated.text).toBe('俩人差着十万八千里呢');
+    expect(recoveredTruncated.emotion).toBe('energetic');
+    expect(recoveredTruncated.action_id).toBe('decode');
+
+    // 2. Hackclaw skill verb & meme accuracy in streamerQuotes.ts
+    for (const q of DEFAULT_STREAMER_QUOTES) {
+      const combined = `${q.quote} ${q.hackclawDelivery} ${q.origin}`;
+      expect(combined).not.toMatch(/(?:丢|扔|甩)个?破译器/);
+      expect(combined).not.toContain('剥蒜的情谊启动');
+    }
+
+    // 3. New authentic web-verified slang detections
+    for (const sample of ['冲行政楼大免保', '当心食人鼠背刺', '组装室出大油了', '牢太在发射区架枪', '高级咖啡豆就是压缩六套']) {
+      expect(detectSlangInText(sample, DEFAULT_SLANG_DICTIONARY).length).toBeGreaterThanOrEqual(1);
+    }
+
+    // 4. Map knowledge & market threshold updates
+    const dam = MAP_INTEL_GUIDES.find((m) => m.mapId === 'dam')!;
+    expect(dam.hackclawTip).toContain('60 米');
+    expect(dam.hackclawTip).toContain('闪光巡飞器');
+
+    const prison = MAP_INTEL_GUIDES.find((m) => m.mapId === 'prison')!;
+    expect(prison.gearThresholds).toContain('78 万');
+    expect(JSON.stringify(prison)).toContain('格赫罗斯');
+
+    const space = MAP_INTEL_GUIDES.find((m) => m.mapId === 'space')!;
+    expect(JSON.stringify(space)).toContain('12 分钟');
+
+    expect(REFERENCE_MARKET_PRICES.some((i) => i.name === '万金泪冠')).toBe(true);
+    expect(REFERENCE_MARKET_PRICES.some((i) => i.name === '主战坦克模型')).toBe(true);
+    expect(GEAR_VALUE_THRESHOLDS.some((g) => g.tier.includes('潮汐监狱') && g.minValue === 780000)).toBe(true);
+  });
+
+  it('detects and repairs unwrapped chain-of-thought drafts without speaking raw analysis', async () => {
+    const leakedSample =
+      '1. 潮汐监狱的典狱长和中控典狱长是不是同一个人？\n2. 海洋之泪大概值多少钱？\n\n让我根据上下文信息来回答：\n- 用户语气偏好奇求科普，属于大厅闲聊场景\n我需要控制字数在50~95字范围内，';
+    expect(looksLikeLeakedReasoning(leakedSample)).toBe(true);
+    expect(looksLikeLeakedReasoning('中控典狱长指航天中控高架狙人的玩家，监狱Boss才叫格赫罗斯。')).toBe(false);
+
+    expect(extractPartialJsonText(leakedSample)).toBe('');
+    expect(
+      extractPartialJsonText(
+        `${leakedSample}\n{"noise_tier":"S4_lobby_chat","text":"格赫罗斯才是监狱真典狱长`,
+      ),
+    ).toBe('格赫罗斯才是监狱真典狱长');
+
+    const origStream = runtimeBridge.chatStreamWithHy4Flash;
+    const origChat = runtimeBridge.chatWithHy4Flash;
+    let repairCalls = 0;
+    try {
+      runtimeBridge.chatStreamWithHy4Flash = async (_payload, onEvent) => {
+        onEvent({
+          type: 'done',
+          ok: true,
+          message: { role: 'assistant', content: leakedSample },
+        });
+      };
+      runtimeBridge.chatWithHy4Flash = async () => {
+        repairCalls += 1;
+        return {
+          ok: true,
+          message: {
+            role: 'assistant',
+            content: JSON.stringify({
+              noise_tier: 'S4_lobby_chat',
+              silent: false,
+              emotion: 'smug',
+              action_id: 'decode',
+              text: '俩人不是一回事：中控典狱长是航天架狙玩家，监狱真Boss叫格赫罗斯；海洋之泪两千七百万，监狱战备七十八万！',
+              need_tts: true,
+            }),
+          },
+        };
+      };
+
+      const ctx: OrchestratorContext = {
+        settings: DEFAULT_SETTINGS,
+        hasEnvLlmKey: true,
+        hasEnvDashscopeKey: false,
+        activeScene: 'greeting',
+        activeEmotion: 'energetic',
+        battleMemory: createEmptyDailyMemory('2026-12-09'),
+        longTermNotes: [],
+        passwordBundle: null,
+        marketPrices: REFERENCE_MARKET_PRICES,
+        blackSiteProfits: REFERENCE_BLACKSITE_PROFITS,
+        gunBuilds: META_GUN_BUILDS,
+        slangDictionary: DEFAULT_SLANG_DICTIONARY,
+        streamerQuotes: DEFAULT_STREAMER_QUOTES,
+        recentMessages: [],
+      };
+
+      const repaired = await sendHackclawMessage({
+        userText: '潮汐监狱典狱长和中控典狱长是一个人吗？海洋之泪和战备呢？',
+        ctx,
+      });
+      expect(repairCalls).toBe(1);
+      expect(repaired.noise_tier).toBe('S4_lobby_chat');
+      expect(repaired.text).toContain('格赫罗斯');
+      expect(looksLikeLeakedReasoning(repaired.text)).toBe(false);
+
+      const scopedPrompt = buildHackclawSystemPrompt({
+        ...ctx,
+        userText: '今天航天基地密码门密码是多少？',
+        passwordBundle: {
+          date: '2026-12-09',
+          fetchedAt: '2026-12-09T09:00:00Z',
+          entries: [
+            {
+              mapId: 'dam',
+              mapName: '零号大坝',
+              password: '0713',
+              status: 'verified',
+              sources: ['coolxi', 'eleven'],
+              updatedAt: '2026-12-09T09:00:00Z',
+            },
+            {
+              mapId: 'space',
+              mapName: '航天基地',
+              password: null,
+              status: 'unverified',
+              sources: [],
+              updatedAt: '2026-12-09T09:00:00Z',
+            },
+          ],
+          sourceHealth: { coolxi: 'ok', eleven: 'ok', tmini: 'ok' },
+        },
+      });
+      expect(scopedPrompt).toContain('航天基地：暂未更新');
+      expect(scopedPrompt).not.toContain('0713');
+
+      expect(looksLikeLeakedReasoning('这俩梗我上下文里已经有了，直接给你唠明白。')).toBe(true);
+      runtimeBridge.chatStreamWithHy4Flash = async (_payload, onEvent) => {
+        onEvent({
+          type: 'done',
+          ok: true,
+          message: {
+            role: 'assistant',
+            content: JSON.stringify({
+              noise_tier: 'S4_lobby_chat',
+              silent: false,
+              emotion: 'happy',
+              action_id: 'decode',
+              text: '这就给你唠明白。',
+              need_tts: true,
+            }),
+          },
+        });
+      };
+      const explainRecovered = await sendHackclawMessage({
+        userText: '中控典狱长和哈基蜂保洁部部长啥意思？',
+        ctx,
+      });
+      expect(explainRecovered.text).toContain('中控');
+      expect(explainRecovered.text).toContain('蜂医');
+      expect(explainRecovered.text).not.toContain('上下文');
+
+      expect(looksLikeLeakedReasoning('无需调用工具，直接回答。')).toBe(true);
+      runtimeBridge.chatStreamWithHy4Flash = async (_payload, onEvent) => {
+        onEvent({
+          type: 'done',
+          ok: true,
+          message: { role: 'assistant', content: '无需调用工具，直接回答。' },
+        });
+      };
+      runtimeBridge.chatWithHy4Flash = async () => ({ ok: false, error: 'stub' });
+      const pwdRecovered = await sendHackclawMessage({
+        userText: '今天零号大坝密码多少',
+        ctx: {
+          ...ctx,
+          passwordBundle: {
+            date: '2026-12-09',
+            fetchedAt: '2026-12-09T09:00:00Z',
+            entries: [
+              {
+                mapId: 'dam',
+                mapName: '零号大坝',
+                password: '0713',
+                status: 'verified',
+                sources: ['coolxi', 'eleven'],
+                locationHint: '主变电站下方地下通道入口右侧密码门',
+                updatedAt: '2026-12-09T09:00:00Z',
+              },
+            ],
+            sourceHealth: { coolxi: 'ok', eleven: 'ok', tmini: 'ok' },
+          },
+        },
+      });
+      expect(pwdRecovered.text).toContain('0713');
+      expect(looksLikeLeakedReasoning(pwdRecovered.text)).toBe(false);
+    } finally {
+      runtimeBridge.chatStreamWithHy4Flash = origStream;
+      runtimeBridge.chatWithHy4Flash = origChat;
+    }
   });
 });
 

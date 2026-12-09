@@ -268,6 +268,11 @@ function executeLocalTool(
       };
     }
     const query = String(args.map_name || '').trim();
+    const matchedDef = query
+      ? DELTA_MAPS.find(
+          (m) => m.name.includes(query) || query.includes(m.name) || m.aliases.some((a) => query.includes(a)),
+        )
+      : undefined;
     const matched = query
       ? bundle.entries.filter((e) => {
           const mapDef = DELTA_MAPS.find((m) => m.name === e.mapName);
@@ -278,7 +283,21 @@ function executeLocalTool(
           );
         })
       : bundle.entries;
-    const list = matched.length > 0 ? matched : bundle.entries;
+    const list =
+      matched.length > 0
+        ? matched
+        : matchedDef
+          ? [
+              {
+                mapId: matchedDef.id,
+                mapName: matchedDef.name,
+                password: null,
+                status: 'unverified' as const,
+                sources: [],
+                updatedAt: bundle.fetchedAt,
+              },
+            ]
+          : bundle.entries;
     return {
       result: JSON.stringify({
         date: bundle.date,
@@ -307,7 +326,7 @@ function executeLocalTool(
       return {
         result: JSON.stringify({
           status: 'not_found',
-          message: `物价库暂未收录「${args.keyword}」，请勿编造价格。`,
+          message: `本地参考物价库暂未收录「${args.keyword}」的行情：请直接如实说明“本地物价库暂未收录这件的参考价”，严禁编造价格，也严禁质疑玩家叫错了名字或硬猜成别的物品！`,
         }),
       };
     }
@@ -453,7 +472,9 @@ export function stripLeakedReasoningText(raw: string, suppressTrailingPartial = 
   let text = raw
     .replace(/<think>[\s\S]*?<\/think>/gi, '')
     .replace(/<think>[\s\S]*$/gi, '')
-    .replace(/^\s*【调用工具】[^\n]*(?:\n+|$)/gm, '')
+    .replace(/^\s*【(?:调用工具|已注入的权威工具结果|工具返回|系统提示)】[^\n]*(?:\n+|$)/gm, '')
+    .replace(/^\s*以下是系统已调用工具返回的真实数据[^\n]*(?:\n+|$)/gm, '')
+    .replace(/^\s*-\s*(?:lookup_slang|get_map_intel|get_market_prices|get_daily_passwords|get_blacksite_profits|get_gun_builds|lookup_streamer_quote)\([^\n]*(?:\n+|$)/gm, '')
     .replace(/^\s*【工具结果】\s*/gm, '')
     .trimStart();
 
@@ -470,22 +491,74 @@ export function stripLeakedReasoningText(raw: string, suppressTrailingPartial = 
   return text;
 }
 
+export function looksLikeLeakedReasoning(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return false;
+  if (
+    /(?:让我根据上下文|根据上下文信息|上下文明确提到|上下文中提到了|上下文(?:里|中)?(?:已经)?有|我上下文里|我需要控制字数|我应该用\s*\d+|用户语气偏|属于大厅闲聊场景|(?:无需|不需要|不用|不必)(?:额外)?调用?工具|(?:^|[，,。；;:\s])直接回答[。！!]?$|直接切入要点|用大白话把这|让我按(?:照)?(?:要求|人设)|【(?:已注入的权威工具结果|调用工具|工具返回)】|以下是系统已调用工具)/.test(
+      trimmed,
+    )
+  ) {
+    return true;
+  }
+  return /^\s*1\.\s+[^\n]+\n[\s\S]*?(?:让我|我应该|我需要|上下文)/.test(trimmed);
+}
+
+function unescapeBackslashJson(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
+    try {
+      const inner = JSON.parse(trimmed);
+      if (typeof inner === 'string' && inner.trim()) {
+        return inner.trim();
+      }
+    } catch {
+      // fall through to manual unescape
+    }
+  }
+  if (/^\s*\{\\"/.test(trimmed) || /\\"(?:noise_tier|text|silent|emotion)\\"\s*:/.test(trimmed)) {
+    const core =
+      trimmed.startsWith('"') && trimmed.endsWith('"') ? trimmed.slice(1, -1) : trimmed;
+    return core
+      .replace(/\\\\/g, '\\')
+      .replace(/\\"/g, '"')
+      .replace(/\\n/g, '\n')
+      .replace(/\\t/g, ' ');
+  }
+  return null;
+}
+
 /**
  * Live streaming extractor: reads the growing `"text": "..."` value out of a partially streamed
  * JSON object so users see smooth Chinese text streaming instead of raw JSON syntax.
  */
 export function extractPartialJsonText(rawStream: string): string {
-  const withoutThink = rawStream
+  let withoutThink = rawStream
     .replace(/<think>[\s\S]*?<\/think>/gi, '')
     .replace(/<think>[\s\S]*$/gi, '')
     .trimStart()
     .replace(/^```(?:json)?\s*/i, '');
   if (!withoutThink) return '';
+  const maybeUnescaped = unescapeBackslashJson(withoutThink);
+  if (maybeUnescaped) {
+    withoutThink = maybeUnescaped.trimStart();
+  } else if (/^"?\{\\"/.test(withoutThink)) {
+    withoutThink = withoutThink.replace(/^"/, '').replace(/\\"/g, '"');
+  }
+  const laterJsonIdx = withoutThink.search(/\{\s*"(?:noise_tier|silent|emotion|action_id|text)"/);
+  if (laterJsonIdx > 0) {
+    withoutThink = withoutThink.slice(laterJsonIdx);
+  }
   if (/"silent"\s*:\s*true\b/i.test(withoutThink) || /"noise_tier"\s*:\s*"S0_silent"/i.test(withoutThink)) {
     return '';
   }
   if (!withoutThink.startsWith('{')) {
-    if (/^【(?:调用工具|工具结果)】/.test(withoutThink)) {
+    if (
+      /^【(?:调用工具|工具结果|已注入的权威工具结果|工具返回)】/.test(withoutThink) ||
+      looksLikeLeakedReasoning(withoutThink) ||
+      /^\s*1\.\s+/.test(withoutThink)
+    ) {
       return '';
     }
     return stripLeakedReasoningText(withoutThink, true);
@@ -523,11 +596,14 @@ export interface PartialStructuredReply {
 }
 
 export function extractPartialStructuredReply(rawStream: string): PartialStructuredReply {
-  const trimmed = rawStream
+  let trimmed = rawStream
     .replace(/<think>[\s\S]*?<\/think>/gi, '')
     .replace(/<think>[\s\S]*$/gi, '')
     .trimStart()
     .replace(/^```(?:json)?\s*/i, '');
+  if (/^"?\{\\"/.test(trimmed)) {
+    trimmed = trimmed.replace(/^"/, '').replace(/\\"/g, '"');
+  }
   if (/"silent"\s*:\s*true\b/i.test(trimmed) || /"noise_tier"\s*:\s*"S0_silent"/i.test(trimmed)) {
     return { text: '', emotion: 'quiet', actionId: 'headphones' };
   }
@@ -599,25 +675,32 @@ export function parseStructuredReply(
   const trimmed = withoutThink.trim();
   const unwrapped = trimmed.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
 
-  const tryObject = (candidate: string): AssistantStructuredReply | null => {
+  const tryObject = (candidate: string, depth = 0): AssistantStructuredReply | null => {
     try {
-      const parsed = JSON.parse(candidate) as Record<string, any>;
-      if (!parsed || typeof parsed !== 'object') return null;
-      const readable = extractReadableTextFromObject(parsed);
+      const parsed = JSON.parse(candidate) as unknown;
+      if (typeof parsed === 'string' && depth < 2) {
+        const inner = parsed.trim();
+        if (inner.startsWith('{') || inner.startsWith('"')) {
+          return tryObject(inner, depth + 1);
+        }
+      }
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+      const obj = parsed as Record<string, any>;
+      const readable = extractReadableTextFromObject(obj);
       const noiseTier =
-        typeof parsed.noise_tier === 'string' && VALID_NOISE_TIERS.has(parsed.noise_tier as CompanionNoiseTier)
-          ? (parsed.noise_tier as CompanionNoiseTier)
+        typeof obj.noise_tier === 'string' && VALID_NOISE_TIERS.has(obj.noise_tier as CompanionNoiseTier)
+          ? (obj.noise_tier as CompanionNoiseTier)
           : undefined;
-      if (parsed.silent === true || noiseTier === 'S0_silent' || (parsed.need_tts === false && !readable)) {
+      if (obj.silent === true || noiseTier === 'S0_silent' || (obj.need_tts === false && !readable)) {
         return {
           text: '',
           emotion:
-            typeof parsed.emotion === 'string' && VALID_EMOTIONS.has(parsed.emotion as EmotionId)
-              ? (parsed.emotion as EmotionId)
+            typeof obj.emotion === 'string' && VALID_EMOTIONS.has(obj.emotion as EmotionId)
+              ? (obj.emotion as EmotionId)
               : 'quiet',
           action_id:
-            typeof parsed.action_id === 'string' && VALID_ACTIONS.has(parsed.action_id as ActionId)
-              ? (parsed.action_id as ActionId)
+            typeof obj.action_id === 'string' && VALID_ACTIONS.has(obj.action_id as ActionId)
+              ? (obj.action_id as ActionId)
               : 'headphones',
           need_tts: false,
           silent: true,
@@ -627,10 +710,10 @@ export function parseStructuredReply(
       if (!readable) return null;
       const cleanedReadable = stripLeakedReasoningText(readable) || readable;
       const outcome =
-        typeof parsed.battle_outcome === 'string' && VALID_OUTCOMES.has(parsed.battle_outcome as any)
-          ? (parsed.battle_outcome as AssistantStructuredReply['battle_outcome'])
+        typeof obj.battle_outcome === 'string' && VALID_OUTCOMES.has(obj.battle_outcome as any)
+          ? (obj.battle_outcome as AssistantStructuredReply['battle_outcome'])
           : undefined;
-      const rawDetail = parsed.match_detail;
+      const rawDetail = obj.match_detail;
       let matchDetail: MatchReportDetail | undefined;
       if (rawDetail && typeof rawDetail === 'object' && !Array.isArray(rawDetail)) {
         const d = rawDetail as Record<string, unknown>;
@@ -670,14 +753,14 @@ export function parseStructuredReply(
       return {
         text: filterOutputSafety(cleanedReadable),
         emotion:
-          typeof parsed.emotion === 'string' && VALID_EMOTIONS.has(parsed.emotion as EmotionId)
-            ? (parsed.emotion as EmotionId)
+          typeof obj.emotion === 'string' && VALID_EMOTIONS.has(obj.emotion as EmotionId)
+            ? (obj.emotion as EmotionId)
             : fallbackEmotion,
         action_id:
-          typeof parsed.action_id === 'string' && VALID_ACTIONS.has(parsed.action_id as ActionId)
-            ? (parsed.action_id as ActionId)
+          typeof obj.action_id === 'string' && VALID_ACTIONS.has(obj.action_id as ActionId)
+            ? (obj.action_id as ActionId)
             : fallbackAction,
-        need_tts: parsed.need_tts !== false,
+        need_tts: obj.need_tts !== false,
         ...(noiseTier ? { noise_tier: noiseTier } : {}),
         battle_outcome: outcome,
         ...(matchDetail ? { match_detail: matchDetail } : {}),
@@ -696,14 +779,28 @@ export function parseStructuredReply(
     if (embedded) return embedded;
   }
 
-  // Last-resort partial JSON text salvage if response truncated mid-JSON
-  const salvaged = extractPartialJsonText(unwrapped);
-  if (salvaged && unwrapped.startsWith('{')) {
+  const unescaped = unescapeBackslashJson(unwrapped);
+  if (unescaped) {
+    const fromUnescaped = tryObject(unescaped);
+    if (fromUnescaped) return fromUnescaped;
+    const unescapedJsonMatch = unescaped.match(/\{[\s\S]*\}/);
+    if (unescapedJsonMatch) {
+      const embeddedUnescaped = tryObject(unescapedJsonMatch[0]);
+      if (embeddedUnescaped) return embeddedUnescaped;
+    }
+  }
+
+  // Last-resort partial JSON text salvage if response truncated mid-JSON (including after leaked prefix)
+  const partialJsonIdx = unwrapped.search(/\{\s*"(?:noise_tier|silent|emotion|action_id|text)"/);
+  const salvagedSource = partialJsonIdx >= 0 ? unwrapped.slice(partialJsonIdx) : unwrapped;
+  const salvaged = extractPartialJsonText(salvagedSource);
+  if (salvaged && (salvagedSource.trimStart().startsWith('{') || partialJsonIdx >= 0)) {
+    const partialMeta = extractPartialStructuredReply(salvagedSource);
     const cleanedSalvaged = stripLeakedReasoningText(salvaged) || salvaged;
     return {
       text: filterOutputSafety(cleanedSalvaged),
-      emotion: fallbackEmotion,
-      action_id: fallbackAction,
+      emotion: partialMeta.emotion ?? fallbackEmotion,
+      action_id: partialMeta.actionId ?? fallbackAction,
       need_tts: true,
     };
   }
@@ -1209,7 +1306,7 @@ export async function sendHackclawMessage(params: {
       : visionMode === 'live_watch'
         ? '【自动伴看·先分层降噪】先判 noise_tier：① 处于第一人称（交火/开镜/黑白去色倒地/顶部「驻守区域」守撤离点倒计时，哪怕左下角飘过普通拾取提示条也必须静默！/跑图/加载）或局外 `装备价值` 仓库浏览 → 一律静默：{"noise_tier":"S0_silent","silent":true,"emotion":"quiet","action_id":"headphones","text":"","need_tts":false}；② 只要打开局内「个人物资/背包/安全箱」界面（见 `本局收获` 或 `当前战局消耗` 且格内有暗红底大红品如坦克模型/半身像等） → 必须开口且 `noise_tier":"S2_loot_highlight"`、`silent":false`、`battle_outcome":"red_loot"`（10~22字局内进行时，绝不静默！）；③ 绿标「撤离成功」或红标「撤离失败/淘汰者」结算页 → `S3_settlement`（12~30字已完成时态，严禁对已撤离页喊“赶紧撤”！）。只看收获约数/消耗/血量，彻底忽略负重公斤、小数耐久与配件清单；勿把当前战局消耗误判亏损，局外装备价值仓库页静默且勿填 extract_success。'
         : visionMode === 'live_screen'
-          ? '【主动看屏·按场景分层】先判 noise_tier：① 只要画面是第一人称正在打架、残血、**整个画面黑白/灰白去色且视角偏低（已倒地等拉救）**或顶部有「驻守区域」等守撤离点倒计时 → **最高优先归 `S1_combat_brief`**，严控 ≤12 字（黑白倒地必须叫“倒了/倒地”如“倒了先报方向等拉”，守撤离点倒计时直接叫守点如“守住这二十秒”，**严禁被地上摆件/拾取提示条带偏去聊大红**，也严禁说“趴地上”！）；② 局内「个人物资」背包/开箱出大红 → `S2_loot_highlight`，10~22 字局内口语（“摸出/塞保险/找机会撤”）；③ 绿色撤离成功/红色失败结算 → `S3_settlement`，12~30 字已完成时态（已撤离严禁再喊“赶紧撤”！）；④ 大厅仓库配装 → `S4_lobby_chat`，吐槽羡慕且严禁填 `extract_success`。只说大数约数和消耗血量，彻底忽略负重几公斤、小数耐久和配件名；勿把当前战局消耗误判亏损。'
+          ? '**⚠️ 当前是玩家主动点击「看屏」，严禁返回 S0_silent 或 silent:true（必须开口回复）！**【主动看屏·按场景分层】先判 noise_tier：① 只要画面是第一人称正在打架、残血、**整个画面黑白/灰白去色且视角偏低（已倒地等拉救，此时自己按不了手术包/打药！）**或顶部有「驻守区域」等守撤离点倒计时 → **最高优先归 `S1_combat_brief`（silent 必须为 false）**，严控 ≤12 字（黑白倒地必须叫“倒了/倒地”如“倒了，报点等拉”，**严禁沉默、严禁说“打手术包/打药”或“趴地上”**；守撤离点倒计时直接叫守点如“守住这二十秒”，**严禁被地上摆件/拾取提示条带偏去聊大红**！）；② 局内「个人物资」背包/开箱出大红 → `S2_loot_highlight`，10~22 字局内口语（“摸出/塞保险/找机会撤”）；③ 绿色撤离成功/红色失败结算 → `S3_settlement`，12~30 字已完成时态（已撤离严禁再喊“赶紧撤”！）；④ 大厅仓库配装 → `S4_lobby_chat`，吐槽羡慕且严禁填 `extract_success`。只说大数约数和消耗血量，彻底忽略负重几公斤、小数耐久和配件名；勿把当前战局消耗误判亏损。'
           : '【截图点评·按场景分层】先判场景再说话：局内出大红用 S2_loot_highlight（局内时态“摸出/塞保险/找机会撤”）；绿色撤离成功/失败结算用 S3_settlement（已完成时态“带出来了/撤出来了”，严禁喊“赶紧撤”！）；第一人称战斗/黑白倒地用 S1_combat_brief（≤12字，叫“倒了”绝不叫“趴地上”）；局外仓库配装用 S4_lobby_chat（严禁填 extract_success）。只看大红、收获约数、血量或战备消耗赔赚，忽略负重公斤数与小数耐久，准确填 battle_outcome（勿把当前战局消耗误判亏损）。';
 
   const userContent:
@@ -1261,21 +1358,65 @@ export async function sendHackclawMessage(params: {
     }
   };
 
+  const llmSettings = {
+    llmBaseUrl: ctx.settings.llmBaseUrl,
+    llmApiKey: ctx.settings.llmApiKey,
+    llmModel: ctx.settings.llmModel,
+    disableThinking: ctx.settings.disableThinking,
+    qwenVoiceProfile: ctx.settings.qwenVoiceProfile,
+    dashscopeApiKey: ctx.settings.dashscopeApiKey,
+    dashscopeTokenPlanApiKey: ctx.settings.dashscopeTokenPlanApiKey,
+    dashscopeRegion: ctx.settings.dashscopeRegion,
+    dashscopeCustomUrl: ctx.settings.dashscopeCustomUrl,
+  };
+
+  const repairIfReasoningLeaked = async (
+    rawContent: string,
+    parsed: AssistantStructuredReply,
+    fallbackEmotion: EmotionId,
+    fallbackAction: ActionId,
+  ): Promise<AssistantStructuredReply> => {
+    if (parsed.silent || !looksLikeLeakedReasoning(parsed.text)) {
+      return parsed;
+    }
+    try {
+      const retry = await runtimeBridge.chatWithHy4Flash({
+        messages: [
+          ...messages,
+          { role: 'assistant', content: rawContent },
+          {
+            role: 'user',
+            content:
+              '停止分析草稿，不要列点或解释规则。现在只输出一行严格合法的 JSON 对象（第一个字符必须是 {），把简洁自然的最终口语回复写在 text 字段里。',
+          },
+        ],
+        settings: llmSettings,
+        enableTools: false,
+      });
+      if (retry.ok && retry.message?.content) {
+        const reparsed = parseStructuredReply(
+          retry.message.content,
+          fallbackEmotion,
+          fallbackAction,
+        );
+        if (reparsed.silent || !looksLikeLeakedReasoning(reparsed.text)) {
+          return reparsed;
+        }
+      }
+    } catch {
+      // Fall through to safe local fallback so CoT never reaches UI/TTS
+    }
+    return {
+      ...runOfflinePersonaReply(userText, ctx, imageDataUrl),
+      isDemo: false,
+    };
+  };
+
   try {
     // Round 1 (streaming SSE with non-streaming fallback & Function Calling enabled unless image analysis)
     const firstResp = await callRoundWithSyncFallback({
       messages,
-      settings: {
-        llmBaseUrl: ctx.settings.llmBaseUrl,
-        llmApiKey: ctx.settings.llmApiKey,
-        llmModel: ctx.settings.llmModel,
-        disableThinking: ctx.settings.disableThinking,
-        qwenVoiceProfile: ctx.settings.qwenVoiceProfile,
-        dashscopeApiKey: ctx.settings.dashscopeApiKey,
-        dashscopeTokenPlanApiKey: ctx.settings.dashscopeTokenPlanApiKey,
-        dashscopeRegion: ctx.settings.dashscopeRegion,
-        dashscopeCustomUrl: ctx.settings.dashscopeCustomUrl,
-      },
+      settings: llmSettings,
       tools: HY4_TOOLS,
       enableTools: !imageDataUrl,
     });
@@ -1316,23 +1457,19 @@ export async function sendHackclawMessage(params: {
 
       const secondResp = await callRoundWithSyncFallback({
         messages,
-        settings: {
-          llmBaseUrl: ctx.settings.llmBaseUrl,
-          llmApiKey: ctx.settings.llmApiKey,
-          llmModel: ctx.settings.llmModel,
-          disableThinking: ctx.settings.disableThinking,
-          qwenVoiceProfile: ctx.settings.qwenVoiceProfile,
-          dashscopeApiKey: ctx.settings.dashscopeApiKey,
-          dashscopeTokenPlanApiKey: ctx.settings.dashscopeTokenPlanApiKey,
-          dashscopeRegion: ctx.settings.dashscopeRegion,
-          dashscopeCustomUrl: ctx.settings.dashscopeCustomUrl,
-        },
+        settings: llmSettings,
         tools: HY4_TOOLS,
         enableTools: true,
       });
 
       if (secondResp.ok && secondResp.message?.content) {
-        const parsed = parseStructuredReply(secondResp.message.content, 'smug', 'decode');
+        const parsedRaw = parseStructuredReply(secondResp.message.content, 'smug', 'decode');
+        const parsed = await repairIfReasoningLeaked(
+          secondResp.message.content,
+          parsedRaw,
+          'smug',
+          'decode',
+        );
         return {
           ...parsed,
           action_id: diversifyActionId(parsed.action_id, parsed.emotion, recentAssistantActions),
@@ -1343,12 +1480,15 @@ export async function sendHackclawMessage(params: {
     }
 
     const finalContent = msg1.content || '';
-    const hasFakeToolLeak = /【(?:调用工具|工具结果)】/.test(finalContent);
-    const parsed = parseStructuredReply(
-      finalContent,
-      imageDataUrl ? 'excited' : isPasswordQuery ? 'smug' : 'energetic',
-      imageDataUrl ? 'cheer_coins' : isPasswordQuery ? 'decode' : 'wave',
-    );
+    const defaultEmo = imageDataUrl ? 'excited' : isPasswordQuery ? 'smug' : 'energetic';
+    const defaultAct = imageDataUrl ? 'cheer_coins' : isPasswordQuery ? 'decode' : 'wave';
+    const parsedRaw = parseStructuredReply(finalContent, defaultEmo, defaultAct);
+    const parsed = await repairIfReasoningLeaked(finalContent, parsedRaw, defaultEmo, defaultAct);
+    const hasFakeToolLeak =
+      /【(?:调用工具|工具结果|已注入的权威工具结果|工具返回)】/.test(parsed.text) ||
+      (/【(?:调用工具|工具结果|已注入的权威工具结果|工具返回)】/.test(finalContent) &&
+        !parsed.noise_tier &&
+        parsed.text.length < 68);
     if (!imageDataUrl && toolsUsed.length === 0) {
       const explainCheck = detectExplainIntent(userText, ctx.slangDictionary);
       if (
@@ -1356,7 +1496,11 @@ export async function sendHackclawMessage(params: {
         explainCheck.targets &&
         explainCheck.targets.length > 0 &&
         (hasFakeToolLeak ||
-          (parsed.text.length < 68 && /(?:翻词典|查词典|查一下|帮你查|这就查|查一查)/.test(parsed.text)))
+          (parsed.text.length < 68 &&
+            /(?:翻词典|查词典|查一下|帮你查|这就查|查一查|上下文|唠明白|讲明白|说清楚|给你解释|给你唠|这就说)/.test(
+              parsed.text,
+            )) ||
+          (explainCheck.targets.length >= 2 && parsed.text.length < 34))
       ) {
         const dictReply = runOfflinePersonaReply(userText, ctx);
         return {
