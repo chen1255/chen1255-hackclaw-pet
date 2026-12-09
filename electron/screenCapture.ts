@@ -19,10 +19,12 @@ export async function captureScreenFrame(
   mainWindow: BrowserWindow | null,
   targetDisplayId: number | null,
   options?: ScreenCaptureOptions,
+  skipOpacityFade = false,
 ): Promise<ScreenCaptureResult> {
   const lightOnly = Boolean(options?.lightOnly);
   let prevOpacity = 1;
-  const canFadeWindow = !lightOnly && Boolean(mainWindow && !mainWindow.isDestroyed());
+  const canFadeWindow =
+    !lightOnly && !skipOpacityFade && Boolean(mainWindow && !mainWindow.isDestroyed());
 
   if (canFadeWindow && mainWindow) {
     try {
@@ -74,12 +76,49 @@ export async function captureScreenFrame(
       };
     }
 
-    const jpegBuf = thumb.toJPEG(84);
+    let outputThumb = thumb;
+    if (
+      (options?.cropRegion === 'inventory' || options?.cropRegion === 'settlement') &&
+      size.width >= 320 &&
+      size.height >= 180
+    ) {
+      try {
+        const hudW = Math.min(size.width, Math.round((size.height * 16) / 9));
+        const hudX = Math.floor((size.width - hudW) / 2);
+        const rawRect =
+          options.cropRegion === 'inventory'
+            ? {
+                x: hudX + Math.floor(hudW * 0.34),
+                y: Math.floor(size.height * 0.08),
+                width: Math.floor(hudW * 0.56),
+                height: Math.floor(size.height * 0.88),
+              }
+            : {
+                x: hudX + Math.floor(hudW * 0.08),
+                y: Math.floor(size.height * 0.06),
+                width: Math.floor(hudW * 0.84),
+                height: Math.floor(size.height * 0.88),
+              };
+        const cropX = Math.max(0, Math.min(size.width - 16, rawRect.x));
+        const cropY = Math.max(0, Math.min(size.height - 16, rawRect.y));
+        const cropW = Math.max(16, Math.min(size.width - cropX, rawRect.width));
+        const cropH = Math.max(16, Math.min(size.height - cropY, rawRect.height));
+        const cropped = thumb.crop({ x: cropX, y: cropY, width: cropW, height: cropH });
+        if (cropped && !cropped.isEmpty()) {
+          outputThumb = cropped;
+        }
+      } catch {
+        outputThumb = thumb;
+      }
+    }
+
+    const outSize = outputThumb.getSize();
+    const jpegBuf = outputThumb.toJPEG(84);
     return {
       ok: true,
       dataUrl: `data:image/jpeg;base64,${jpegBuf.toString('base64')}`,
-      width: size.width,
-      height: size.height,
+      width: outSize.width,
+      height: outSize.height,
       lumaSamples,
       visualSignal,
     };

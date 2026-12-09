@@ -10,15 +10,16 @@ import {
 import {
   QWEN_VOICE_PROFILES,
   buildQwenProfileSwitchPatch,
+  hasActiveQwenEnvKey,
   isQianwenPaygApiKey,
   isTokenPlanApiKey,
   normalizeTtsVoiceForModel,
 } from '@shared/qwenProfile';
-import type { QwenVoiceProfileId, ToxicLevel, UserSettings } from '@shared/types';
+import type { EnvKeyStatus, QwenVoiceProfileId, ToxicLevel, UserSettings } from '@shared/types';
 
 interface SettingsPanelProps {
   settings: UserSettings;
-  envKeyStatus?: { hasEnvLlmKey: boolean; hasEnvDashscopeKey: boolean };
+  envKeyStatus?: EnvKeyStatus;
   prewarmState?: { running: boolean; done: number; total: number; summary?: string };
   onUpdateSettings: (patch: Partial<UserSettings>) => void;
   onTestVoice: (override?: Partial<UserSettings>) => void;
@@ -39,8 +40,13 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
 }) => {
   const activeProfile: QwenVoiceProfileId = settings.qwenVoiceProfile || 'train_30_plan';
   const activeProfileCfg = QWEN_VOICE_PROFILES[activeProfile];
-  const has30PlanKey = Boolean(settings.dashscopeTokenPlanApiKey?.trim());
-  const has31PaygKey = Boolean(settings.dashscopeApiKey?.trim());
+  const has30PlanKey = Boolean(
+    settings.dashscopeTokenPlanApiKey?.trim() || envKeyStatus?.hasEnvTokenPlanKey,
+  );
+  const has31PaygKey = Boolean(
+    settings.dashscopeApiKey?.trim() || envKeyStatus?.hasEnvPaygKey,
+  );
+  const activeProfileEnvReady = hasActiveQwenEnvKey(activeProfile, envKeyStatus);
 
   const handleSelectProfile = (target: QwenVoiceProfileId) => {
     onUpdateSettings(buildQwenProfileSwitchPatch(settings, target));
@@ -287,7 +293,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
           <div className="section-title">
             <Volume2 size={14} color="var(--accent-teal)" />
             <span>千问语音（3.0 套餐训练 / 3.1 极速实测 · 双套一键切换）</span>
-            {envKeyStatus?.hasEnvDashscopeKey && (
+            {activeProfileEnvReady && (
               <span className="status-badge verified">环境变量已就绪</span>
             )}
           </div>
@@ -727,6 +733,14 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             />
           </label>
           <label className="toggle-row">
+            <span>仅在《三角洲行动》前台窗口时触发自动伴看与探针（防切屏后台误抓）</span>
+            <input
+              type="checkbox"
+              checked={settings.liveWatchOnlyInGame !== false}
+              onChange={(e) => onUpdateSettings({ liveWatchOnlyInGame: e.target.checked })}
+            />
+          </label>
+          <label className="toggle-row">
             <span>端侧出红 / 残血 150ms 秒级快触发（伴看期间零闪烁、不耗 Token）</span>
             <input
               type="checkbox"
@@ -748,6 +762,14 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               type="checkbox"
               checked={Boolean(settings.handsFreeRequireWakeWord)}
               onChange={(e) => onUpdateSettings({ handsFreeRequireWakeWord: e.target.checked })}
+            />
+          </label>
+          <label className="toggle-row">
+            <span>免按键语音每句话都强制附带截屏（关闭则仅说出看屏关键词时截屏，省流更快）</span>
+            <input
+              type="checkbox"
+              checked={Boolean(settings.handsFreeAlwaysAttachScreen)}
+              onChange={(e) => onUpdateSettings({ handsFreeAlwaysAttachScreen: e.target.checked })}
             />
           </label>
           <label className="toggle-row">

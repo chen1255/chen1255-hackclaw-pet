@@ -5,8 +5,8 @@ import {
   matchesWakeWord,
   shouldAttachScreenForUtterance,
 } from '@shared/vadDetector';
-import { resolveActiveQwenApiKey } from '@shared/qwenProfile';
-import type { UserSettings } from '@shared/types';
+import { hasActiveQwenEnvKey, resolveActiveQwenApiKey } from '@shared/qwenProfile';
+import type { EnvKeyStatus, UserSettings } from '@shared/types';
 import { runtimeBridge } from '../services/bridge';
 import { voiceEngine } from '../services/voiceEngine';
 import type { DrawerTab } from '../components/CompanionDrawer';
@@ -30,8 +30,8 @@ interface UseHandsFreeVoiceParams {
   hydrated: boolean;
   inElectron: boolean;
   settings: UserSettings;
-  envKeyStatus: { hasEnvLlmKey: boolean; hasEnvDashscopeKey: boolean };
-  liveWatchEnabled: boolean;
+  envKeyStatus: EnvKeyStatus;
+  combatQuietActive?: boolean;
   isSendingRef: MutableRefObject<boolean>;
   handleSendMessage: (
     userText: string,
@@ -52,7 +52,7 @@ export function useHandsFreeVoice({
   inElectron,
   settings,
   envKeyStatus,
-  liveWatchEnabled,
+  combatQuietActive = false,
   isSendingRef,
   handleSendMessage,
   onBargeIn,
@@ -76,15 +76,13 @@ export function useHandsFreeVoice({
 
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
-  const liveWatchRef = useRef(liveWatchEnabled);
-  liveWatchRef.current = liveWatchEnabled;
   const handleSendRef = useRef(handleSendMessage);
   handleSendRef.current = handleSendMessage;
   const onBargeInRef = useRef(onBargeIn);
   onBargeInRef.current = onBargeIn;
 
   const hasDashscopeKey = Boolean(
-    resolveActiveQwenApiKey(settings) || envKeyStatus.hasEnvDashscopeKey,
+    resolveActiveQwenApiKey(settings) || hasActiveQwenEnvKey(settings.qwenVoiceProfile, envKeyStatus),
   );
 
   const stopMonitor = useCallback(async () => {
@@ -164,7 +162,8 @@ export function useHandsFreeVoice({
                 }
                 const wantsVision =
                   inElectron &&
-                  (shouldAttachScreenForUtterance(transcript) || liveWatchRef.current);
+                  (shouldAttachScreenForUtterance(transcript) ||
+                    Boolean(curSettings.handsFreeAlwaysAttachScreen));
                 if (wantsVision) {
                   const cap = await runtimeBridge.captureActiveScreen();
                   if (cap.ok && cap.dataUrl) {
@@ -291,8 +290,12 @@ export function useHandsFreeVoice({
   }, [handsFreeEnabled, hasDashscopeKey, setDrawerOpen, setDrawerTab, showToast, startMonitor, stopMonitor]);
 
   useEffect(() => {
-    detectorRef.current?.setSensitivity(settings.handsFreeSensitivity ?? 'normal');
-  }, [settings.handsFreeSensitivity]);
+    const effectiveSensitivity =
+      combatQuietActive && !settings.handsFreeRequireWakeWord
+        ? 'low'
+        : settings.handsFreeSensitivity ?? 'normal';
+    detectorRef.current?.setSensitivity(effectiveSensitivity);
+  }, [combatQuietActive, settings.handsFreeRequireWakeWord, settings.handsFreeSensitivity]);
 
   useEffect(() => {
     detectorRef.current?.setAllowBargeIn(settings.handsFreeAllowBargeIn !== false);

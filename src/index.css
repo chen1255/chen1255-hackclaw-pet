@@ -1428,7 +1428,10 @@ body.electron-transparent .companion-drawer {
   border-radius: 50%;
   pointer-events: none;
   filter: blur(7px);
-  transition: background 0.35s ease;
+  transform: scale(var(--hc-aura-scale, 1));
+  opacity: var(--hc-aura-opacity, 0.72);
+  transition: background 0.35s ease, transform 0.08s ease-out, opacity 0.08s ease-out;
+  will-change: transform, opacity;
 }
 
 .hc-photo-rig {
@@ -1454,7 +1457,7 @@ body.electron-transparent .companion-drawer {
 }
 
 .hc-speaking .hc-photo-rig {
-  animation: hc-speaking-bounce 0.48s ease-in-out infinite;
+  animation-play-state: paused;
 }
 
 @keyframes hc-speaking-bounce {
@@ -1748,8 +1751,22 @@ body.electron-transparent .companion-drawer {
   height: 100%;
   object-fit: contain;
   pointer-events: none;
+  transform:
+    perspective(650px)
+    rotateX(calc(var(--hc-tilt-rx, 0deg) * 0.65))
+    rotateY(calc(var(--hc-tilt-ry, 0deg) * 0.65))
+    rotate(calc(var(--hc-drag-tilt, 0deg) + var(--hc-lean-deg, 0deg) + var(--hc-speak-nod, 0deg)))
+    translateY(calc(var(--hc-base-y, 0px) + var(--hc-speak-lift, 0px)))
+    scale(
+      calc(var(--hc-base-scale, 1) * var(--hc-prox-scale, 1) * var(--hc-speak-sx, 1) * var(--hc-flip-x, 1)),
+      calc(var(--hc-base-scale, 1) * var(--hc-prox-scale, 1) * var(--hc-speak-sy, 1))
+    );
   transition: transform 0.14s ease-out, filter 0.25s ease;
   will-change: transform;
+}
+
+.hc-speaking .hc-photo-sprite {
+  transition: transform 0.05s linear, filter 0.25s ease;
 }
 
 .hc-photo-sprite-ghost {

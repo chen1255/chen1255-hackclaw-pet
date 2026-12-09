@@ -1,5 +1,5 @@
 import type { EmotionId, SceneId, StreamTtsEvent, UserSettings } from '@shared/types';
-import { resolveActiveQwenApiKey } from '@shared/qwenProfile';
+import { isTokenPlanApiKey, resolveActiveQwenApiKey } from '@shared/qwenProfile';
 import { isNonRetryableTtsError, shouldUseQwenWsTts } from '@shared/ttsError';
 import { DELTA_FORCE_ASR_HOTWORDS } from '../data/gameKnowledge';
 import { SCENE_MATRIX, pickSceneLine } from '../data/scenes';
@@ -79,10 +79,12 @@ export function extractNextStreamableSentence(
     const ch = remaining[i];
     const len = i + 1;
     const isTerminal = /[。！？!?\n;；]/.test(ch);
+    const isStrongExclaim = /[！？!?]/.test(ch);
     const isCommaPause = /[，,]/.test(ch);
     const isTilde = /[～~]/.test(ch);
 
     if (
+      (isStrongExclaim && len >= 5) ||
       (isTerminal && len >= 8) ||
       (isCommaPause && len >= 16) ||
       (isTilde && len >= 12 && len < remaining.length)
@@ -662,8 +664,13 @@ class VoiceEngine {
     let smoothedAmp = 0;
     let rafActive = false;
     let closed = false;
+    let hasScheduledAny = false;
     const drainWaiters: Array<() => void> = [];
     const timeData = new Uint8Array(analyser.fftSize);
+    let pendingArrays: Float32Array[] = [];
+    let pendingSampleCount = 0;
+    let pendingSampleRate = 24000;
+    let pendingMinGapSec = 0;
 
     const resolveWaitersIfDrained = () => {
       if (this.scheduledPcmSources.size === 0 || generation !== this.speakGeneration) {
@@ -704,13 +711,24 @@ class VoiceEngine {
       this.rafId = requestAnimationFrame(tick);
     };
 
-    const schedulePcm = (samples: Float32Array, sampleRate = 24000, minGapSec = 0) => {
+    const emitBuffer = (samples: Float32Array, sampleRate: number, minGapSec: number) => {
       if (closed || generation !== this.speakGeneration || samples.length === 0) return;
       if (ctx.state === 'suspended') {
         void ctx.resume();
       }
+
+      const isRecoveringFromUnderrun = hasScheduledAny && ctx.currentTime + 0.015 > nextStartTime;
       const buffer = ctx.createBuffer(1, samples.length, sampleRate);
-      buffer.getChannelData(0).set(samples);
+      if (isRecoveringFromUnderrun) {
+        const ramped = new Float32Array(samples);
+        const fadeSamples = Math.min(72, ramped.length);
+        for (let i = 0; i < fadeSamples; i += 1) {
+          ramped[i] *= i / fadeSamples;
+        }
+        buffer.getChannelData(0).set(ramped);
+      } else {
+        buffer.getChannelData(0).set(samples);
+      }
 
       const source = ctx.createBufferSource();
       source.buffer = buffer;
@@ -718,6 +736,7 @@ class VoiceEngine {
 
       const startAt = Math.max(ctx.currentTime + 0.02, nextStartTime + minGapSec);
       nextStartTime = startAt + buffer.duration;
+      hasScheduledAny = true;
 
       this.scheduledPcmSources.add(source);
       source.onended = () => {
@@ -733,7 +752,46 @@ class VoiceEngine {
       startLipSyncLoop();
     };
 
+    const flush = (extraMinGapSec = 0) => {
+      if (closed || pendingSampleCount === 0) return;
+      const merged =
+        pendingArrays.length === 1
+          ? pendingArrays[0]
+          : (() => {
+              const out = new Float32Array(pendingSampleCount);
+              let offset = 0;
+              for (const arr of pendingArrays) {
+                out.set(arr, offset);
+                offset += arr.length;
+              }
+              return out;
+            })();
+      const rate = pendingSampleRate;
+      const gap = Math.max(pendingMinGapSec, extraMinGapSec);
+      pendingArrays = [];
+      pendingSampleCount = 0;
+      pendingMinGapSec = 0;
+      emitBuffer(merged, rate, gap);
+    };
+
+    const schedulePcm = (samples: Float32Array, sampleRate = 24000, minGapSec = 0) => {
+      if (closed || generation !== this.speakGeneration || samples.length === 0) return;
+      if (pendingSampleCount > 0 && (pendingSampleRate !== sampleRate || minGapSec > 0)) {
+        flush();
+      }
+      if (pendingSampleCount === 0) {
+        pendingSampleRate = sampleRate;
+        pendingMinGapSec = minGapSec;
+      }
+      pendingArrays.push(samples);
+      pendingSampleCount += samples.length;
+      if (pendingSampleCount >= 2304) {
+        flush();
+      }
+    };
+
     const waitForDrain = async () => {
+      flush();
       if (generation !== this.speakGeneration || this.scheduledPcmSources.size === 0) return;
       await new Promise<void>((resolve) => {
         drainWaiters.push(resolve);
@@ -742,6 +800,8 @@ class VoiceEngine {
 
     const dispose = () => {
       closed = true;
+      pendingArrays = [];
+      pendingSampleCount = 0;
       resolveWaitersIfDrained();
       try {
         analyser.disconnect();
@@ -751,7 +811,7 @@ class VoiceEngine {
       }
     };
 
-    return { schedulePcm, waitForDrain, dispose };
+    return { schedulePcm, flush, waitForDrain, dispose };
   }
 
   /**
@@ -767,10 +827,16 @@ class VoiceEngine {
   }) {
     const { emotion, voiceStyle, settings, isGameFullscreen, hasEnvDashscopeKey } = params;
     const muted = !settings.ttsEnabled || settings.ttsMuted || (isGameFullscreen && settings.muteInGame);
-    const hasQwenKey = Boolean(resolveActiveQwenApiKey(settings) || hasEnvDashscopeKey);
+    const activeQwenKey = resolveActiveQwenApiKey(settings);
+    const hasQwenKey = Boolean(activeQwenKey || hasEnvDashscopeKey);
     const circuit = this.getQwenCircuitStatus(settings);
     const canStreamQwen = !muted && hasQwenKey && !circuit.broken;
     const useWsPcm = canStreamQwen && shouldUseQwenWsTts(settings.ttsModel);
+    const wantsDuplexWs =
+      useWsPcm &&
+      !isTokenPlanApiKey(activeQwenKey) &&
+      settings.qwenVoiceProfile === 'prod_31_flash' &&
+      typeof runtimeBridge.openQwenTtsDuplexSession === 'function';
 
     let started = false;
     let cancelled = false;
@@ -780,6 +846,8 @@ class VoiceEngine {
     let chunkCount = 0;
     let playbackChain: Promise<void> = Promise.resolve();
     let pcmSession: ReturnType<VoiceEngine['createPcmStreamPlaybackSession']> = null;
+    let duplexPromise: ReturnType<typeof runtimeBridge.openQwenTtsDuplexSession> | null = null;
+    let duplexGotAudio = false;
     let trippedCircuit = false;
     let circuitError: string | undefined;
 
@@ -788,6 +856,87 @@ class VoiceEngine {
         releasedDepth = true;
         this.activePlaybackDepth = Math.max(0, this.activePlaybackDepth - 1);
       }
+    };
+
+    const runPerSentenceWsStream = (
+      clean: string,
+      currentIdx: number,
+      overrideEmotion?: EmotionId,
+      overrideVoiceStyle?: string,
+    ) => {
+      if (!pcmSession || cancelled || failedStream || sessionGen !== this.speakGeneration) return;
+      const activePcmSession = pcmSession;
+      const bufferedPcm: Array<{ samples: Float32Array; sampleRate: number }> = [];
+      let turnToPlay = currentIdx === 0;
+      let firstSentenceGapApplied = currentIdx === 0;
+      let gotAnyPcm = false;
+      let streamDone = false;
+      let doneRes: { ok: boolean; error?: string } = { ok: false };
+      const waiters: Array<() => void> = [];
+
+      const notifyDone = () => {
+        streamDone = true;
+        while (waiters.length > 0) waiters.shift()?.();
+      };
+
+      void runtimeBridge
+        .synthesizeQwenTtsStream(
+          {
+            text: clean,
+            emotion: overrideEmotion ?? emotion,
+            voiceStyle: overrideVoiceStyle ?? voiceStyle,
+            settings: this.buildTtsSettingsPayload(settings),
+          },
+          (ev: StreamTtsEvent) => {
+            if (cancelled || failedStream || sessionGen !== this.speakGeneration) return;
+            if (ev.type === 'chunk') {
+              const samples = pcm16Base64ToFloat32(ev.pcmBase64);
+              if (samples.length === 0) return;
+              gotAnyPcm = true;
+              if (turnToPlay) {
+                const gap = firstSentenceGapApplied ? 0 : 0.04;
+                firstSentenceGapApplied = true;
+                activePcmSession.schedulePcm(samples, ev.sampleRate || 24000, gap);
+              } else {
+                bufferedPcm.push({ samples, sampleRate: ev.sampleRate || 24000 });
+              }
+            } else if (ev.type === 'done') {
+              doneRes = { ok: ev.ok || gotAnyPcm, error: ev.error };
+              if (!doneRes.ok && ev.error && isNonRetryableTtsError(ev.error)) {
+                const sig = this.getQwenKeySig(settings);
+                const wasOpen = this.qwenCircuitBrokenSig === sig;
+                this.qwenCircuitBrokenSig = sig;
+                this.qwenCircuitReason = ev.error;
+                if (!wasOpen) trippedCircuit = true;
+                circuitError = ev.error;
+              }
+              notifyDone();
+            }
+          },
+        )
+        .catch((err) => {
+          doneRes = { ok: gotAnyPcm, error: String(err) };
+          notifyDone();
+        });
+
+      playbackChain = playbackChain.then(async () => {
+        if (cancelled || failedStream || sessionGen !== this.speakGeneration) return;
+        turnToPlay = true;
+        if (bufferedPcm.length > 0) {
+          for (const item of bufferedPcm.splice(0, bufferedPcm.length)) {
+            const gap = firstSentenceGapApplied ? 0 : 0.04;
+            firstSentenceGapApplied = true;
+            activePcmSession.schedulePcm(item.samples, item.sampleRate, gap);
+          }
+        }
+        if (!streamDone) {
+          await new Promise<void>((resolve) => waiters.push(resolve));
+        }
+        if (cancelled || sessionGen !== this.speakGeneration) return;
+        if (!doneRes.ok && !gotAnyPcm && currentIdx === 0) {
+          failedStream = true;
+        }
+      });
     };
 
     const pushChunk = (
@@ -815,77 +964,53 @@ class VoiceEngine {
 
       if (useWsPcm && pcmSession) {
         const activePcmSession = pcmSession;
-        const bufferedPcm: Array<{ samples: Float32Array; sampleRate: number }> = [];
-        let turnToPlay = currentIdx === 0;
-        let firstSentenceGapApplied = currentIdx === 0;
-        let gotAnyPcm = false;
-        let streamDone = false;
-        let doneRes: { ok: boolean; error?: string } = { ok: false };
-        const waiters: Array<() => void> = [];
-
-        const notifyDone = () => {
-          streamDone = true;
-          while (waiters.length > 0) waiters.shift()?.();
-        };
-
-        void runtimeBridge
-          .synthesizeQwenTtsStream(
-            {
-              text: clean,
-              emotion: overrideEmotion ?? emotion,
-              voiceStyle: overrideVoiceStyle ?? voiceStyle,
-              settings: this.buildTtsSettingsPayload(settings),
-            },
-            (ev: StreamTtsEvent) => {
-              if (cancelled || failedStream || sessionGen !== this.speakGeneration) return;
-              if (ev.type === 'chunk') {
-                const samples = pcm16Base64ToFloat32(ev.pcmBase64);
-                if (samples.length === 0) return;
-                gotAnyPcm = true;
-                if (turnToPlay) {
-                  const gap = firstSentenceGapApplied ? 0 : 0.04;
-                  firstSentenceGapApplied = true;
-                  activePcmSession.schedulePcm(samples, ev.sampleRate || 24000, gap);
-                } else {
-                  bufferedPcm.push({ samples, sampleRate: ev.sampleRate || 24000 });
+        if (wantsDuplexWs) {
+          if (!duplexPromise) {
+            duplexPromise = runtimeBridge.openQwenTtsDuplexSession(
+              {
+                emotion: overrideEmotion ?? emotion,
+                voiceStyle: overrideVoiceStyle ?? voiceStyle,
+                settings: this.buildTtsSettingsPayload(settings),
+              },
+              (ev: StreamTtsEvent) => {
+                if (cancelled || failedStream || sessionGen !== this.speakGeneration) return;
+                if (ev.type === 'chunk') {
+                  const samples = pcm16Base64ToFloat32(ev.pcmBase64);
+                  if (samples.length === 0) return;
+                  duplexGotAudio = true;
+                  activePcmSession.schedulePcm(samples, ev.sampleRate || 24000, 0);
+                } else if (ev.type === 'done') {
+                  if (!ev.ok && !duplexGotAudio) {
+                    if (ev.error && isNonRetryableTtsError(ev.error)) {
+                      const sig = this.getQwenKeySig(settings);
+                      const wasOpen = this.qwenCircuitBrokenSig === sig;
+                      this.qwenCircuitBrokenSig = sig;
+                      this.qwenCircuitReason = ev.error;
+                      if (!wasOpen) trippedCircuit = true;
+                      circuitError = ev.error;
+                    }
+                    failedStream = true;
+                  }
                 }
-              } else if (ev.type === 'done') {
-                doneRes = { ok: ev.ok || gotAnyPcm, error: ev.error };
-                if (!doneRes.ok && ev.error && isNonRetryableTtsError(ev.error)) {
-                  const sig = this.getQwenKeySig(settings);
-                  const wasOpen = this.qwenCircuitBrokenSig === sig;
-                  this.qwenCircuitBrokenSig = sig;
-                  this.qwenCircuitReason = ev.error;
-                  if (!wasOpen) trippedCircuit = true;
-                  circuitError = ev.error;
-                }
-                notifyDone();
-              }
-            },
-          )
-          .catch((err) => {
-            doneRes = { ok: gotAnyPcm, error: String(err) };
-            notifyDone();
-          });
+              },
+            );
+          }
 
-        playbackChain = playbackChain.then(async () => {
-          if (cancelled || failedStream || sessionGen !== this.speakGeneration) return;
-          turnToPlay = true;
-          if (bufferedPcm.length > 0) {
-            for (const item of bufferedPcm.splice(0, bufferedPcm.length)) {
-              const gap = firstSentenceGapApplied ? 0 : 0.04;
-              firstSentenceGapApplied = true;
-              activePcmSession.schedulePcm(item.samples, item.sampleRate, gap);
+          void duplexPromise.then((session) => {
+            if (cancelled || failedStream || sessionGen !== this.speakGeneration) {
+              session?.cancel();
+              return;
             }
-          }
-          if (!streamDone) {
-            await new Promise<void>((resolve) => waiters.push(resolve));
-          }
-          if (cancelled || sessionGen !== this.speakGeneration) return;
-          if (!doneRes.ok && !gotAnyPcm && currentIdx === 0) {
-            failedStream = true;
-          }
-        });
+            if (session) {
+              session.pushText(clean);
+            } else {
+              runPerSentenceWsStream(clean, currentIdx, overrideEmotion, overrideVoiceStyle);
+            }
+          });
+          return;
+        }
+
+        runPerSentenceWsStream(clean, currentIdx, overrideEmotion, overrideVoiceStyle);
         return;
       }
 
@@ -927,6 +1052,9 @@ class VoiceEngine {
     const cancel = () => {
       cancelled = true;
       releaseDepth();
+      if (duplexPromise) {
+        void duplexPromise.then((session) => session?.cancel());
+      }
       pcmSession?.dispose();
       pcmSession = null;
       if (started && sessionGen === this.speakGeneration) {
@@ -952,6 +1080,10 @@ class VoiceEngine {
 
         if (!started || failedStream) {
           releaseDepth();
+          if (duplexPromise) {
+            void duplexPromise.then((session) => session?.cancel());
+            duplexPromise = null;
+          }
           pcmSession?.dispose();
           pcmSession = null;
           return this.speak({
@@ -970,8 +1102,17 @@ class VoiceEngine {
           pushChunk(tail, finalEmotion, finalVoiceStyle);
         }
 
+        if (duplexPromise) {
+          const session = await duplexPromise;
+          if (session && !cancelled && !failedStream) {
+            session.finish();
+            await session.done;
+          }
+        }
+
         await playbackChain;
         if (pcmSession) {
+          pcmSession.flush();
           await pcmSession.waitForDrain();
           pcmSession.dispose();
           pcmSession = null;

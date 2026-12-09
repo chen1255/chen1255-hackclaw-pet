@@ -1,4 +1,4 @@
-import type { QwenVoiceProfileId, UserSettings } from './types';
+import type { EnvKeyStatus, QwenVoiceProfileId, UserSettings } from './types';
 
 export interface VoicePresetOption {
   id: string;
@@ -87,6 +87,19 @@ export function resolveActiveQwenApiKey(settings: {
     return isTokenPlanApiKey(paygKey) ? '' : paygKey;
   }
   return paygKey || planKey;
+}
+
+export function hasActiveQwenEnvKey(
+  profile: QwenVoiceProfileId | undefined,
+  envStatus?: EnvKeyStatus,
+): boolean {
+  if (!envStatus) return false;
+  if (envStatus.hasEnvTokenPlanKey !== undefined || envStatus.hasEnvPaygKey !== undefined) {
+    if (profile === 'train_30_plan') return Boolean(envStatus.hasEnvTokenPlanKey);
+    if (profile === 'prod_31_flash') return Boolean(envStatus.hasEnvPaygKey);
+    return Boolean(envStatus.hasEnvTokenPlanKey || envStatus.hasEnvPaygKey);
+  }
+  return Boolean(envStatus.hasEnvDashscopeKey);
 }
 
 export function normalizeTtsModelForKey(model: string, apiKey?: string | null): string {

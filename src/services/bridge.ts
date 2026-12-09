@@ -3,8 +3,10 @@ import type {
   BlackSiteProfit,
   ChatRequestPayload,
   DailyPasswordBundle,
+  EnvKeyStatus,
   GameProcessStatus,
   MarketItemPrice,
+  QwenTtsDuplexStartPayload,
   ScreenCaptureOptions,
   ScreenCaptureResult,
   StreamChatEvent,
@@ -24,7 +26,7 @@ interface ElectronBridgeApi {
     config: DataSourceConfig,
   ) => Promise<{ bundle: DailyPasswordBundle; liveProfits: BlackSiteProfit[] }>;
   fetchCoolxiMarket: (coolxiBaseUrl: string) => Promise<MarketItemPrice[] | null>;
-  getEnvKeyStatus: () => Promise<{ hasEnvLlmKey: boolean; hasEnvDashscopeKey: boolean }>;
+  getEnvKeyStatus: () => Promise<EnvKeyStatus>;
   chatWithHy4Flash: (payload: ChatRequestPayload) => Promise<any>;
   chatStreamWithHy4Flash: (
     payload: ChatRequestPayload,
@@ -35,6 +37,15 @@ interface ElectronBridgeApi {
     payload: TtsRequestPayload,
     onEvent: (ev: StreamTtsEvent) => void,
   ) => Promise<void>;
+  openQwenTtsDuplexSession?: (
+    payload: QwenTtsDuplexStartPayload,
+    onEvent: (ev: StreamTtsEvent) => void,
+  ) => Promise<{
+    pushText: (text: string) => void;
+    finish: () => void;
+    cancel: () => void;
+    done: Promise<void>;
+  } | null>;
   transcribeQwenAsr: (payload: AsrRequestPayload) => Promise<any>;
   storageRead: <T>(key: string, fallback: T) => Promise<T>;
   storageWrite: <T>(key: string, value: T) => Promise<boolean>;
@@ -195,17 +206,29 @@ export const runtimeBridge = {
     return data.items ?? null;
   },
 
-  async getEnvKeyStatus(): Promise<{ hasEnvLlmKey: boolean; hasEnvDashscopeKey: boolean }> {
+  async getEnvKeyStatus(): Promise<EnvKeyStatus> {
     const eb = getElectronBridge();
     if (eb) {
       return eb.getEnvKeyStatus();
     }
     try {
       const resp = await fetch('/api/env-status');
-      if (!resp.ok) return { hasEnvLlmKey: false, hasEnvDashscopeKey: false };
+      if (!resp.ok) {
+        return {
+          hasEnvLlmKey: false,
+          hasEnvDashscopeKey: false,
+          hasEnvTokenPlanKey: false,
+          hasEnvPaygKey: false,
+        };
+      }
       return resp.json();
     } catch {
-      return { hasEnvLlmKey: false, hasEnvDashscopeKey: false };
+      return {
+        hasEnvLlmKey: false,
+        hasEnvDashscopeKey: false,
+        hasEnvTokenPlanKey: false,
+        hasEnvPaygKey: false,
+      };
     }
   },
 
@@ -405,6 +428,17 @@ export const runtimeBridge = {
     if (!gotDone) {
       onEvent({ type: 'done', ok: false, error: '流式语音连接提前结束' });
     }
+  },
+
+  async openQwenTtsDuplexSession(
+    payload: QwenTtsDuplexStartPayload,
+    onEvent: (ev: StreamTtsEvent) => void,
+  ) {
+    const eb = getElectronBridge();
+    if (eb?.openQwenTtsDuplexSession) {
+      return eb.openQwenTtsDuplexSession(payload, onEvent);
+    }
+    return null;
   },
 
   async transcribeQwenAsr(payload: AsrRequestPayload): Promise<{

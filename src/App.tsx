@@ -8,6 +8,7 @@ import type {
   DailyBattleMemory,
   DailyPasswordBundle,
   EmotionId,
+  EnvKeyStatus,
   GameAnnouncement,
   GameProcessStatus,
   LongTermMemoryNote,
@@ -24,6 +25,7 @@ import { DELTA_MAPS } from '@shared/dataAggregator';
 import {
   QWEN_VOICE_PROFILES,
   buildQwenProfileSwitchPatch,
+  hasActiveQwenEnvKey,
   isTokenPlanApiKey,
   normalizeTtsVoiceForModel,
   resolveActiveQwenApiKey,
@@ -74,9 +76,11 @@ export const App: React.FC = () => {
   const inElectron = isElectronEnv();
 
   const [settings, setSettings] = useState<UserSettings>(DEFAULT_SETTINGS);
-  const [envKeyStatus, setEnvKeyStatus] = useState({
+  const [envKeyStatus, setEnvKeyStatus] = useState<EnvKeyStatus>({
     hasEnvLlmKey: false,
     hasEnvDashscopeKey: false,
+    hasEnvTokenPlanKey: false,
+    hasEnvPaygKey: false,
   });
   const [hydrated, setHydrated] = useState(false);
 
@@ -885,11 +889,12 @@ export const App: React.FC = () => {
       const today = getTodayDateStr();
       const currentCount = dailyUsage.date === today ? dailyUsage.count : 0;
 
+      const hasEnvQwenForActiveProfile = hasActiveQwenEnvKey(settings.qwenVoiceProfile, envKeyStatus);
       const hasCloudKey = Boolean(
         settings.llmApiKey.trim() ||
           envKeyStatus.hasEnvLlmKey ||
           resolveActiveQwenApiKey(settings) ||
-          envKeyStatus.hasEnvDashscopeKey,
+          hasEnvQwenForActiveProfile,
       );
       if (hasCloudKey && currentCount >= settings.dailyMessageLimit) {
         showToast(`已达到今日对话额度上限 (${settings.dailyMessageLimit})，可在设置中调整`);
@@ -958,13 +963,17 @@ export const App: React.FC = () => {
       const nowMs = Date.now();
       matchTimelineRef.current = matchTimelineRef.current.filter((e) => nowMs - e.at <= 15 * 60 * 1000);
       const currentMatchTimeline = matchTimelineRef.current.map((e) => e.note);
+      const hasEnvQwenForTurn = hasActiveQwenEnvKey(
+        nextSettingsForTurn.qwenVoiceProfile,
+        envKeyStatus,
+      );
 
       const streamSpeaker = voiceEngine.createStreamSpeaker({
         emotion: activeEmotion,
         voiceStyle: SCENE_MATRIX[activeScene]?.voiceStyle,
         settings: nextSettingsForTurn,
         isGameFullscreen: options?.forceVoice ? false : gameStatus.isForegroundFullscreen,
-        hasEnvDashscopeKey: envKeyStatus.hasEnvDashscopeKey,
+        hasEnvDashscopeKey: hasEnvQwenForTurn,
       });
       let streamConsumedLen = 0;
       let streamedEmotion: EmotionId | undefined;
@@ -978,7 +987,7 @@ export const App: React.FC = () => {
           ctx: {
             settings: nextSettingsForTurn,
             hasEnvLlmKey: envKeyStatus.hasEnvLlmKey,
-            hasEnvDashscopeKey: envKeyStatus.hasEnvDashscopeKey,
+            hasEnvDashscopeKey: hasEnvQwenForTurn,
             activeScene,
             activeEmotion,
             battleMemory,
@@ -1125,7 +1134,7 @@ export const App: React.FC = () => {
           void reflectLongTermMemory({
             settings: nextSettingsForTurn,
             hasEnvLlmKey: envKeyStatus.hasEnvLlmKey,
-            hasEnvDashscopeKey: envKeyStatus.hasEnvDashscopeKey,
+            hasEnvDashscopeKey: hasEnvQwenForTurn,
             recentMessages: recentSnapshot,
             existingNotes: longTermNotes,
             battleMemory,
@@ -1182,8 +1191,7 @@ export const App: React.FC = () => {
     [
       dailyUsage,
       settings,
-      envKeyStatus.hasEnvLlmKey,
-      envKeyStatus.hasEnvDashscopeKey,
+      envKeyStatus,
       gameStatus.isForegroundFullscreen,
       activeScene,
       activeEmotion,
@@ -1284,6 +1292,7 @@ export const App: React.FC = () => {
     inElectron,
     settings,
     envKeyStatus,
+    gameStatus,
     dailyUsage,
     isSendingRef,
     handleSendMessage,
@@ -1305,7 +1314,7 @@ export const App: React.FC = () => {
     inElectron,
     settings,
     envKeyStatus,
-    liveWatchEnabled,
+    combatQuietActive,
     isSendingRef,
     handleSendMessage,
     onBargeIn: handleBargeIn,

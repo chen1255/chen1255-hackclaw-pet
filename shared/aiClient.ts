@@ -4,6 +4,7 @@ import type {
   AsrRequestPayload,
   ChatRequestPayload,
   EmotionId,
+  QwenTtsDuplexStartPayload,
   QwenVoiceProfileId,
   StreamChatEvent,
   StreamTtsEvent,
@@ -1525,6 +1526,274 @@ export async function callQwenAudioWsTtsStream(
   if (!outcome.doneSent && outcome.shouldRetryFresh && !forceFresh) {
     await callQwenAudioWsTtsStream(payload, onEvent, true);
   }
+}
+
+/**
+ * Open a single continuous DashScope WebSocket duplex TTS session so streamed LLM sentences
+ * flow through one run-task -> continue-task* -> finish-task lifecycle with zero inter-sentence pause.
+ */
+export async function createQwenAudioWsDuplexSession(
+  payload: QwenTtsDuplexStartPayload,
+  onEvent: (ev: StreamTtsEvent) => void,
+): Promise<{
+  pushText: (text: string) => void;
+  finish: () => void;
+  cancel: () => void;
+} | null> {
+  const apiKey = resolveQwenApiKeyWithEnv(payload.settings);
+  if (!apiKey || isTokenPlanApiKey(apiKey)) {
+    return null;
+  }
+
+  const model = (payload.settings.ttsModel || 'qwen-audio-3.1-tts-flash').trim();
+  if (!shouldUseQwenWsTts(model)) {
+    return null;
+  }
+
+  const { defaultWsUrl } = resolveDashScopeHosts(
+    payload.settings.dashscopeRegion || 'beijing',
+    payload.settings.dashscopeCustomUrl,
+    apiKey,
+  );
+  const wsUrl = (payload.settings.ttsWsUrl || defaultWsUrl).trim();
+  const voice = normalizeTtsVoiceForModel(payload.settings.ttsVoiceId || 'longanhuan_v3.1', model);
+  const taskId = crypto.randomUUID();
+
+  let handle: Awaited<ReturnType<QwenWsTtsPool['acquire']>>;
+  try {
+    handle = await qwenWsPool.acquire(wsUrl, apiKey, false);
+  } catch {
+    return null;
+  }
+
+  const ws = handle.ws;
+  let gotAudio = false;
+  let carry: Buffer | null = null;
+  let taskStarted = false;
+  let finishRequested = false;
+  let finishSent = false;
+  let sentAnyText = false;
+  let settled = false;
+  const pendingTexts: string[] = [];
+  let timer: NodeJS.Timeout | null = null;
+
+  const cleanupListeners = () => {
+    ws.off('message', onMessage);
+    ws.off('error', onError);
+    ws.off('close', onClose);
+  };
+
+  const finishSession = (res: { ok: boolean; error?: string }, healthy: boolean) => {
+    if (settled) return;
+    settled = true;
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    cleanupListeners();
+    qwenWsPool.release(handle, healthy);
+    onEvent({
+      type: 'done',
+      ok: res.ok,
+      reusedSocket: handle.reused,
+      error: res.error,
+    });
+  };
+
+  const resetInactivityTimer = () => {
+    if (timer) clearTimeout(timer);
+    if (settled) return;
+    timer = setTimeout(() => {
+      finishSession(
+        { ok: gotAudio, error: gotAudio ? undefined : '千问 WebSocket 双工 TTS 超时（> 30s）' },
+        false,
+      );
+    }, 30000);
+  };
+
+  const sendTextChunk = (rawText: string) => {
+    const cleanText = rawText.trim().slice(0, 600);
+    if (!cleanText || settled) return;
+    const expressiveText = sentAnyText
+      ? cleanText
+      : decorateTextWithQwenAudioTags(
+          cleanText,
+          model,
+          payload.emotion,
+          payload.settings.ttsEnableEmotionInstruction !== false,
+        );
+    sentAnyText = true;
+    try {
+      ws.send(
+        JSON.stringify({
+          header: { action: 'continue-task', task_id: taskId, streaming: 'duplex' },
+          payload: { input: { text: expressiveText } },
+        }),
+      );
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      finishSession({ ok: gotAudio, error: `发送 continue-task 失败: ${reason}` }, false);
+    }
+  };
+
+  const maybeSendFinish = () => {
+    if (settled || !taskStarted || !finishRequested || finishSent || pendingTexts.length > 0) {
+      return;
+    }
+    finishSent = true;
+    if (!sentAnyText) {
+      finishSession({ ok: true }, true);
+      return;
+    }
+    try {
+      ws.send(
+        JSON.stringify({
+          header: { action: 'finish-task', task_id: taskId, streaming: 'duplex' },
+          payload: { input: {} },
+        }),
+      );
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      finishSession({ ok: gotAudio, error: `发送 finish-task 失败: ${reason}` }, false);
+    }
+  };
+
+  const flushPending = () => {
+    if (!taskStarted || settled) return;
+    while (pendingTexts.length > 0 && !settled) {
+      const next = pendingTexts.shift()!;
+      sendTextChunk(next);
+    }
+    maybeSendFinish();
+  };
+
+  const onMessage = (data: WebSocket.RawData, isBinary: boolean) => {
+    if (settled) return;
+    if (isBinary) {
+      let buf = Buffer.isBuffer(data)
+        ? data
+        : Array.isArray(data)
+          ? Buffer.concat(data)
+          : Buffer.from(data);
+      if (carry && carry.length > 0) {
+        buf = Buffer.concat([carry, buf]);
+        carry = null;
+      }
+      if (buf.length % 2 !== 0) {
+        carry = buf.subarray(buf.length - 1);
+        buf = buf.subarray(0, buf.length - 1);
+      }
+      if (buf.length > 0) {
+        gotAudio = true;
+        resetInactivityTimer();
+        onEvent({
+          type: 'chunk',
+          pcmBase64: buf.toString('base64'),
+          sampleRate: 24000,
+        });
+      }
+      return;
+    }
+
+    try {
+      const textMsg = typeof data === 'string' ? data : data.toString('utf-8');
+      const msg = JSON.parse(textMsg) as {
+        header?: { event?: string; task_id?: string; error_code?: string; error_message?: string };
+        payload?: { message?: string };
+      };
+      if (msg?.header?.task_id && msg.header.task_id !== taskId) return;
+      const event = msg?.header?.event;
+
+      if (event === 'task-started') {
+        taskStarted = true;
+        flushPending();
+      } else if (event === 'task-finished') {
+        finishSession(
+          {
+            ok: gotAudio,
+            error: gotAudio ? undefined : '千问 WebSocket 双工 TTS 完成但未收到音频帧',
+          },
+          true,
+        );
+      } else if (event === 'task-failed' || event === 'error') {
+        const code = msg?.header?.error_code ? `[${msg.header.error_code}] ` : '';
+        const errText =
+          msg?.header?.error_message || msg?.payload?.message || '未知 WebSocket 合成错误';
+        finishSession({ ok: false, error: `千问 TTS 失败: ${code}${errText}` }, false);
+      }
+    } catch {
+      // Ignore malformed non-binary frame
+    }
+  };
+
+  const onError = (err: Error) => {
+    finishSession({ ok: false, error: `千问 WebSocket TTS 连接错误: ${err.message}` }, false);
+  };
+
+  const onClose = (code: number, reasonBuf: Buffer) => {
+    if (settled) return;
+    if (gotAudio) {
+      finishSession({ ok: true }, false);
+    } else {
+      const reason = reasonBuf?.toString('utf-8') || '';
+      finishSession(
+        {
+          ok: false,
+          error: `千问 WebSocket TTS 连接关闭 (${code}) ${reason}`.trim(),
+        },
+        false,
+      );
+    }
+  };
+
+  ws.on('message', onMessage);
+  ws.on('error', onError);
+  ws.on('close', onClose);
+  resetInactivityTimer();
+
+  try {
+    const runTask = buildQwenWsRunTaskPayload({
+      taskId,
+      model,
+      voice,
+      emotion: payload.emotion,
+      voiceStyle: payload.voiceStyle,
+      enableInstruction: payload.settings.ttsEnableEmotionInstruction,
+      speechRateMultiplier: payload.settings.ttsSpeechRate,
+      pitchMultiplier: payload.settings.ttsPitch,
+      stylePreset: payload.settings.ttsStylePreset,
+      format: 'pcm',
+    });
+    ws.send(JSON.stringify(runTask));
+  } catch {
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    settled = true;
+    cleanupListeners();
+    qwenWsPool.release(handle, false);
+    return null;
+  }
+
+  return {
+    pushText(text: string) {
+      if (settled || finishRequested) return;
+      const clean = text.trim();
+      if (!clean) return;
+      resetInactivityTimer();
+      pendingTexts.push(clean);
+      flushPending();
+    },
+    finish() {
+      if (settled) return;
+      finishRequested = true;
+      maybeSendFinish();
+    },
+    cancel() {
+      finishSession({ ok: gotAudio }, false);
+    },
+  };
 }
 
 /**

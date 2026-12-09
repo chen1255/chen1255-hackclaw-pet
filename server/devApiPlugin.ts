@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Plugin } from 'vite';
 import { aggregateDailyPasswords, fetchCoolxiMarketPrices } from '../shared/dataAggregator';
 import { loadLocalEnvFiles } from '../shared/envLoader';
+import { isTokenPlanApiKey } from '../shared/qwenProfile';
 import {
   callHy4FlashChat,
   callHy4FlashChatStream,
@@ -41,13 +42,19 @@ export function hackclawDevApiPlugin(): Plugin {
 
         try {
           if (req.url === '/api/env-status' && req.method === 'GET') {
+            const hasEnvTokenPlanKey = Boolean(
+              process.env.TOKEN_PLAN_API_KEY?.trim() || isTokenPlanApiKey(process.env.DASHSCOPE_API_KEY),
+            );
+            const hasEnvPaygKey = Boolean(
+              process.env.DASHSCOPE_API_KEY?.trim() && !isTokenPlanApiKey(process.env.DASHSCOPE_API_KEY),
+            );
             return sendJson(res, 200, {
               hasEnvLlmKey: Boolean(
                 process.env.TOKENHUB_API_KEY?.trim() || process.env.HY4_API_KEY?.trim(),
               ),
-              hasEnvDashscopeKey: Boolean(
-                process.env.DASHSCOPE_API_KEY?.trim() || process.env.TOKEN_PLAN_API_KEY?.trim(),
-              ),
+              hasEnvDashscopeKey: hasEnvTokenPlanKey || hasEnvPaygKey,
+              hasEnvTokenPlanKey,
+              hasEnvPaygKey,
             });
           }
 

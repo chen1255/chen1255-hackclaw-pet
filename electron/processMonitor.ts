@@ -220,6 +220,7 @@ export async function checkDeltaForceProcess(): Promise<GameProcessStatus> {
   if (process.platform !== 'win32') {
     return {
       isRunning: false,
+      isForeground: false,
       isForegroundFullscreen: false,
       processName: null,
       checkedAt,
@@ -249,6 +250,7 @@ export async function checkDeltaForceProcess(): Promise<GameProcessStatus> {
       foregroundProbe.dispose();
       return {
         isRunning: false,
+        isForeground: false,
         isForegroundFullscreen: false,
         processName: null,
         checkedAt,
@@ -256,10 +258,12 @@ export async function checkDeltaForceProcess(): Promise<GameProcessStatus> {
       };
     }
 
+    let isForeground = false;
     let isForegroundFullscreen = false;
     try {
       const fg = await foregroundProbe.queryForeground();
-      if (fg.isFullscreen && isDeltaForceProcessName(fg.processName)) {
+      isForeground = isDeltaForceProcessName(fg.processName);
+      if (fg.isFullscreen && isForeground) {
         isForegroundFullscreen = true;
       }
     } catch {
@@ -268,6 +272,7 @@ export async function checkDeltaForceProcess(): Promise<GameProcessStatus> {
 
     return {
       isRunning: true,
+      isForeground,
       isForegroundFullscreen,
       processName: matchedName,
       checkedAt,
@@ -276,6 +281,7 @@ export async function checkDeltaForceProcess(): Promise<GameProcessStatus> {
   } catch {
     return {
       isRunning: false,
+      isForeground: false,
       isForegroundFullscreen: false,
       processName: null,
       checkedAt,

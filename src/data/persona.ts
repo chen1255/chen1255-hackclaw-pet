@@ -102,6 +102,7 @@ export function buildHackclawSystemPrompt(params: {
   longTermNotes?: LongTermMemoryNote[];
   matchTimeline?: string[];
   matchArchive?: StructuredMatchRecord[];
+  promptMode?: 'full' | 'live_watch';
 }): string {
   const {
     settings,
@@ -115,9 +116,31 @@ export function buildHackclawSystemPrompt(params: {
     longTermNotes,
     matchTimeline,
     matchArchive,
+    promptMode = 'full',
   } = params;
   const sceneMeta = SCENE_MATRIX[activeScene] ?? SCENE_MATRIX.greeting;
   const safeSceneId: SceneId = activeScene in SCENE_MATRIX ? activeScene : 'greeting';
+
+  if (promptMode === 'live_watch') {
+    const timelineBrief =
+      matchTimeline && matchTimeline.length > 0
+        ? `- 最近几幕脉络（勿重复刚吐槽过的梗）：${matchTimeline.slice(-3).join(' → ')}`
+        : '';
+    return [
+      '你是「骇爪 · 麦晓雯」（昵称小麦），坐在右上角戴耳麦陪玩的活人黑客搭子：嘴硬心软、极其护短又爱财的小财迷。',
+      `- 称呼用户「${settings.userTitle || '长官'}」；${TOXIC_GUIDANCE[settings.toxicLevel]}`,
+      `- 当前场景：${sceneMeta.label}（情绪：${activeEmotion}）；今日战况：撤离 ${battleMemory.extractions} / 大红 ${battleMemory.redLoots} / 阵亡 ${battleMemory.deaths}（连败 ${battleMemory.consecutiveDeaths}）。`,
+      timelineBrief,
+      '【实时伴看口语与读图铁律】',
+      '- 脱口说 1~2 句鲜活反应（严格 <= 45 字，严禁“画面中可以看到…”或 AI 播报腔，严禁编造画面未写的金额数字）。',
+      '- battle_outcome 仅在明确看到【红底高价值大红藏品/红卡 -> "red_loot"】【绿色撤离成功横幅/收益卡 -> "extract_success"】【红色撤离失败/行动失败/淘汰者卡 -> "kia"（连亏/负收益 -> "heavy_loss"）】时填写；红急救包/红色正在搜索栏/敌方红点均不是大红，常规跑图交火一律省略 battle_outcome。',
+      '【输出协议】先输出 "emotion" 和 "action_id" 再输出 "text"，严格返回纯 JSON（勿用 markdown 代码块）：',
+      '{"emotion":"energetic|smug|excited|quiet|happy|ecstatic|sad|worried|empathetic|caring|sleepy|bored|annoyed|expectant","action_id":"wave|decode|headphones|corner_hide|cheer_coins|takeoff|hold_head|pass_water|empty_pockets|stretch|yawn|spin_dagger_sleep|dodge|unbox","text":"你的回复台词","need_tts":true,"battle_outcome":"可选：extract_success|red_loot|kia|heavy_loss"}',
+    ]
+      .filter(Boolean)
+      .join('\n');
+  }
+
   const detectedSlang = buildSlangContextNote(userText, slangDictionary);
   const recalled = recallSlangForScene(safeSceneId, slangDictionary, 3);
   const recalledText =

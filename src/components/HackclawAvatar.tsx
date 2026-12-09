@@ -27,19 +27,38 @@ export type PetInteractionAnim =
   | 'bush_peek'
   | 'safebox_stuff';
 
-let spritesPreloaded = false;
-function preloadAllSpritesOnce() {
-  if (spritesPreloaded || typeof window === 'undefined') return;
-  spritesPreloaded = true;
-  const uniqueSrcs = new Set<string>([
-    ...Object.values(INTERACTION_SPRITES),
-    ...getAllAnimationFramePaths(),
-  ]);
-  for (const outfitMap of Object.values(OUTFIT_SCENE_SPRITES)) {
-    for (const spec of Object.values(outfitMap)) {
-      uniqueSrcs.add(spec.src);
+const preloadedOutfits = new Set<OutfitId>();
+let sharedInteractionSpritesPreloaded = false;
+let animFramesPreloaded = false;
+
+function preloadOutfitSprites(outfit: OutfitId) {
+  if (typeof window === 'undefined') return;
+  const uniqueSrcs = new Set<string>();
+
+  if (!sharedInteractionSpritesPreloaded) {
+    sharedInteractionSpritesPreloaded = true;
+    for (const src of Object.values(INTERACTION_SPRITES)) {
+      uniqueSrcs.add(src);
     }
   }
+
+  if (outfit === 'ai_unified' && !animFramesPreloaded) {
+    animFramesPreloaded = true;
+    for (const src of getAllAnimationFramePaths()) {
+      uniqueSrcs.add(src);
+    }
+  }
+
+  if (!preloadedOutfits.has(outfit)) {
+    preloadedOutfits.add(outfit);
+    const outfitMap = OUTFIT_SCENE_SPRITES[outfit];
+    if (outfitMap) {
+      for (const spec of Object.values(outfitMap)) {
+        uniqueSrcs.add(spec.src);
+      }
+    }
+  }
+
   for (const src of uniqueSrcs) {
     const img = new Image();
     img.src = src;
@@ -729,7 +748,9 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
   onFallbackToChibi,
 }) => {
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const isAnimeMode = avatarMode !== 'chibi_svg';
   const [mouthOpen, setMouthOpen] = useState(0);
+  const [mouthFrame, setMouthFrame] = useState<0 | 1 | 2 | 3>(0);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [isBlinking, setIsBlinking] = useState(false);
   const [isSquishing, setIsSquishing] = useState(false);
@@ -751,13 +772,33 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
     };
   }, [squishPulseId]);
 
-  // Subscribe to real-time 60fps lip-sync locally so parent App tree stays 0-rerender during speech
+  // Subscribe to real-time 60fps lip-sync directly via CSS vars in anime mode so parent & sprite re-renders stay minimal
   useEffect(() => {
     return voiceEngine.subscribeLipSync((amp, speaking) => {
-      setMouthOpen(amp);
       setIsSpeaking((prev) => (prev === speaking ? prev : speaking));
+      const el = stageRef.current;
+      if (el) {
+        const lift = speaking ? -Math.min(4, amp * 6) : 0;
+        const nod = speaking ? (amp - 0.22) * 4.8 : 0;
+        const sx = speaking ? 1 + amp * 0.022 : 1;
+        const sy = speaking ? 1 - amp * 0.012 + amp * 0.038 : 1;
+        const auraScale = speaking ? 1 + amp * 0.18 : 1;
+        const auraOpacity = speaking ? Math.min(1, 0.68 + amp * 0.32) : 0.72;
+        el.style.setProperty('--hc-speak-lift', `${lift.toFixed(2)}px`);
+        el.style.setProperty('--hc-speak-nod', `${nod.toFixed(2)}deg`);
+        el.style.setProperty('--hc-speak-sx', sx.toFixed(4));
+        el.style.setProperty('--hc-speak-sy', sy.toFixed(4));
+        el.style.setProperty('--hc-aura-scale', auraScale.toFixed(3));
+        el.style.setProperty('--hc-aura-opacity', auraOpacity.toFixed(3));
+      }
+      if (isAnimeMode) {
+        const nextFrame = resolveSpeakingMouthFrame(amp);
+        setMouthFrame((prev) => (prev === nextFrame ? prev : nextFrame));
+      } else {
+        setMouthOpen(amp);
+      }
     });
-  }, []);
+  }, [isAnimeMode]);
 
   // Natural blinking loop (for vector mode)
   useEffect(() => {
@@ -782,30 +823,57 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
     };
   }, []);
 
-  // Subtle eye gaze + 3D look-at tilt computed relative to pet's screen coordinates
+  // Subtle eye gaze + 3D look-at tilt throttled by rAF and written directly to CSS vars in anime mode
   useEffect(() => {
-    const handleMove = (e: MouseEvent) => {
+    let pendingEvent: { x: number; y: number } | null = null;
+    let rafId: number | null = null;
+
+    const flushMove = () => {
+      rafId = null;
+      const ev = pendingEvent;
+      pendingEvent = null;
+      if (!ev) return;
       const rect = stageRef.current?.getBoundingClientRect() ?? {
         left: window.innerWidth * 0.5 - 74,
         top: window.innerHeight * 0.5 - 76,
         width: 148,
         height: 152,
       };
-      const res = computeRelativeCursorTilt(e.clientX, e.clientY, rect);
-      setGaze({ x: res.gazeX, y: res.gazeY });
-      setTilt({ rx: res.rx, ry: res.ry, leanDeg: res.leanDeg });
+      const res = computeRelativeCursorTilt(ev.x, ev.y, rect);
       setIsCursorNear((prev) => (prev === res.isNear ? prev : res.isNear));
+      const el = stageRef.current;
+      if (el) {
+        el.style.setProperty('--hc-tilt-rx', `${res.rx.toFixed(1)}deg`);
+        el.style.setProperty('--hc-tilt-ry', `${res.ry.toFixed(1)}deg`);
+        el.style.setProperty('--hc-lean-deg', `${res.leanDeg.toFixed(1)}deg`);
+      }
+      if (!isAnimeMode) {
+        setGaze({ x: res.gazeX, y: res.gazeY });
+        setTilt({ rx: res.rx, ry: res.ry, leanDeg: res.leanDeg });
+      }
     };
+
+    const handleMove = (e: MouseEvent) => {
+      pendingEvent = { x: e.clientX, y: e.clientY };
+      if (rafId === null) {
+        rafId = window.requestAnimationFrame(flushMove);
+      }
+    };
+
     window.addEventListener('mousemove', handleMove, { passive: true });
-    return () => window.removeEventListener('mousemove', handleMove);
-  }, []);
+    return () => {
+      window.removeEventListener('mousemove', handleMove);
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+    };
+  }, [isAnimeMode]);
 
   useEffect(() => {
-    preloadAllSpritesOnce();
-  }, []);
+    if (isAnimeMode) {
+      preloadOutfitSprites(outfit);
+    }
+  }, [isAnimeMode, outfit]);
 
   // Resolve multi-frame 2D animation clip for current interaction / scene while preserving alternate outfits
-  const isAnimeMode = avatarMode !== 'chibi_svg';
   const activeClipId: AnimationClipId | null = (() => {
     if (!isAnimeMode) return null;
     if (outfit !== 'ai_unified') {
@@ -859,7 +927,7 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
   const activeClip = activeClipId ? ANIMATION_SEQUENCES[activeClipId] : null;
   const clipStep = activeClip
     ? activeClipId === 'talk'
-      ? activeClip.steps[resolveSpeakingMouthFrame(mouthOpen)] ?? activeClip.steps[0]
+      ? activeClip.steps[mouthFrame] ?? activeClip.steps[0]
       : activeClip.steps[frameIdx % activeClip.steps.length]
     : null;
   const activeSrc =
@@ -921,47 +989,38 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
                           ? 'rgba(52, 211, 153, 0.4)'
                           : baseSpec.auraColor;
 
-    const speakLift = isSpeaking ? -Math.min(4, mouthOpen * 6) : 0;
-    const speakNodDeg = isSpeaking ? (mouthOpen - 0.22) * 4.8 : 0;
     const proximityScale = isDropTarget ? 1.05 : isCursorNear ? 1.02 : 1;
-    const speakScaleX = isSpeaking ? 1 + mouthOpen * 0.022 : 1;
-    const speakScaleY = isSpeaking ? 1 - mouthOpen * 0.012 + mouthOpen * 0.038 : 1;
     // Croc sprite naturally faces LEFT, so flip horizontally when walking RIGHT
     const shouldFlipX =
       interaction === 'croc_ride' ? facingDir === 'right' : Boolean(baseSpec.flipX);
 
-    const speakGlowRgb =
+    const speakGlowColor =
       emotion === 'ecstatic'
-        ? '250, 204, 21'
+        ? 'rgba(250, 204, 21, 0.42)'
         : emotion === 'happy'
-          ? '251, 113, 133'
+          ? 'rgba(251, 113, 133, 0.38)'
           : emotion === 'sad' || emotion === 'worried'
-            ? '96, 165, 250'
+            ? 'rgba(96, 165, 250, 0.36)'
             : emotion === 'annoyed'
-              ? '248, 113, 113'
-              : '45, 212, 191';
+              ? 'rgba(248, 113, 113, 0.36)'
+              : 'rgba(45, 212, 191, 0.36)';
 
-    const speakGlowAlpha = isSpeaking ? Math.min(0.68, 0.24 + mouthOpen * 0.48) : 0;
     const stickerShadow = isDropTarget
       ? 'drop-shadow(0 0 10px rgba(251, 113, 133, 0.85)) drop-shadow(0 6px 14px rgba(0, 0, 0, 0.45))'
-      : isSpeaking && mouthOpen > 0.08
-        ? `drop-shadow(0 0 1.6px rgba(255, 255, 255, 0.92)) drop-shadow(0 0 ${Math.round(8 + mouthOpen * 7)}px rgba(${speakGlowRgb}, ${speakGlowAlpha.toFixed(2)})) drop-shadow(0 7px 14px rgba(0, 0, 0, 0.42))`
+      : isSpeaking
+        ? `drop-shadow(0 0 1.6px rgba(255, 255, 255, 0.9)) drop-shadow(0 0 9px ${speakGlowColor}) drop-shadow(0 7px 14px rgba(0, 0, 0, 0.42))`
         : isCursorNear
           ? 'drop-shadow(0 0 1.5px rgba(255, 255, 255, 0.85)) drop-shadow(0 0 8px rgba(45, 212, 191, 0.35)) drop-shadow(0 7px 14px rgba(0, 0, 0, 0.42))'
           : 'drop-shadow(0 0 1.2px rgba(255, 255, 255, 0.62)) drop-shadow(0 7px 13px rgba(0, 0, 0, 0.4))';
     const effectiveFilter = baseSpec.filter ? `${baseSpec.filter} ${stickerShadow}` : stickerShadow;
 
-    const spriteTransform = [
-      `perspective(650px)`,
-      `rotateX(${(tilt.rx * 0.65).toFixed(1)}deg)`,
-      `rotateY(${(tilt.ry * 0.65).toFixed(1)}deg)`,
-      `rotate(${(dragTiltDeg + tilt.leanDeg + speakNodDeg).toFixed(1)}deg)`,
-      `translateY(${(baseSpec.offsetY ?? 0) + speakLift}px)`,
-      `scale(${((baseSpec.scale ?? 1) * proximityScale * speakScaleX).toFixed(3)}, ${((baseSpec.scale ?? 1) * proximityScale * speakScaleY).toFixed(3)})`,
-      shouldFlipX ? 'scaleX(-1)' : '',
-    ]
-      .filter(Boolean)
-      .join(' ');
+    const stageCssVars = {
+      '--hc-drag-tilt': `${dragTiltDeg.toFixed(1)}deg`,
+      '--hc-base-y': `${baseSpec.offsetY ?? 0}px`,
+      '--hc-base-scale': String(baseSpec.scale ?? 1),
+      '--hc-prox-scale': String(proximityScale),
+      '--hc-flip-x': shouldFlipX ? '-1' : '1',
+    } as React.CSSProperties;
 
     const stageClasses = [
       'hc-photo-stage',
@@ -977,6 +1036,7 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
       <div
         ref={stageRef}
         className={stageClasses}
+        style={stageCssVars}
         role="img"
         aria-label={`骇爪麦晓雯 2D 帧动画桌宠（${activeClip?.label ?? actionId}）`}
       >
@@ -1004,7 +1064,6 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
                 }
               }}
               style={{
-                transform: spriteTransform,
                 filter: effectiveFilter,
               }}
             />
@@ -1016,9 +1075,6 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
                 aria-hidden="true"
                 className="hc-photo-sprite hc-photo-sprite-ghost"
                 draggable={false}
-                style={{
-                  transform: spriteTransform,
-                }}
               />
             )}
           </div>
@@ -1027,7 +1083,7 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
           actionId={actionId}
           emotion={emotion}
           isSpeaking={isSpeaking}
-          mouthOpen={mouthOpen}
+          mouthOpen={[0, 0.22, 0.48, 0.82][mouthFrame] ?? 0}
           outfit={outfit}
           interaction={interaction}
           handsFreeStatus={handsFreeStatus}

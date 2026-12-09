@@ -1063,6 +1063,7 @@ export async function sendHackclawMessage(params: {
     longTermNotes: ctx.longTermNotes,
     matchTimeline: ctx.matchTimeline,
     matchArchive: ctx.matchArchive,
+    promptMode: visionMode === 'live_watch' ? 'live_watch' : 'full',
   });
 
   const history = sanitizeHistoryForLlm(ctx.recentMessages, 8);

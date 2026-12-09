@@ -20,6 +20,30 @@ export interface VisualTriggerSignal {
   motionScore: number;
 }
 
+export function rgbToHsv(r: number, g: number, b: number): { h: number; s: number; v: number } {
+  const rn = r / 255;
+  const gn = g / 255;
+  const bn = b / 255;
+  const mx = Math.max(rn, gn, bn);
+  const mn = Math.min(rn, gn, bn);
+  const delta = mx - mn;
+
+  let h = 0;
+  if (delta > 1e-6) {
+    if (mx === rn) {
+      h = 60 * (((gn - bn) / delta) % 6);
+    } else if (mx === gn) {
+      h = 60 * ((bn - rn) / delta + 2);
+    } else {
+      h = 60 * ((rn - gn) / delta + 4);
+    }
+    if (h < 0) h += 360;
+  }
+
+  const s = mx > 1e-6 ? delta / mx : 0;
+  return { h, s, v: mx };
+}
+
 export function analyzeDeltaForceFrameBgra(
   bgra: Uint8Array,
   width = 160,
@@ -43,17 +67,22 @@ export function analyzeDeltaForceFrameBgra(
     };
   }
 
-  // Inventory grid ROI: x in [36.25%, 81.875%), y in [12.22%, 92.22%) — avoids top-right pet slot
-  const invX0 = Math.floor(safeW * 0.3625);
-  const invX1 = Math.floor(safeW * 0.81875);
+  // Ultrawide-adaptive centered 16:9 HUD virtual box (identical to [0..safeW) for standard 16:9)
+  const targetHudW = Math.round((safeH * 16) / 9);
+  const hudW = safeW > targetHudW + 4 ? targetHudW : safeW;
+  const hudX0 = Math.floor((safeW - hudW) / 2);
+
+  // Inventory grid ROI inside centered HUD: x in [36.25%, 81.875%), y in [12.22%, 92.22%)
+  const invX0 = hudX0 + Math.floor(hudW * 0.3625);
+  const invX1 = hudX0 + Math.floor(hudW * 0.81875);
   const invY0 = Math.floor(safeH * 0.1222);
   const invY1 = Math.floor(safeH * 0.9222);
 
   // Left character stance panel & right container search title exclusion bounds
-  const leftX0 = Math.floor(safeW * 0.02);
-  const leftX1 = Math.floor(safeW * 0.34);
+  const leftX0 = hudX0 + Math.floor(hudW * 0.02);
+  const leftX1 = hudX0 + Math.floor(hudW * 0.34);
   const topBarY = Math.floor(safeH * 0.08);
-  const containerHeaderX0 = Math.floor(safeW * 0.58);
+  const containerHeaderX0 = hudX0 + Math.floor(hudW * 0.58);
   const containerHeaderY1 = Math.floor(safeH * 0.165);
 
   // Outer border edge vignette danger ROI
@@ -71,6 +100,8 @@ export function analyzeDeltaForceFrameBgra(
   let topBarTotal = 0;
   let topBarDarkCount = 0;
   let crimsonLootCount = 0;
+  const crimsonCells = new Uint16Array(16 * 9);
+  let maxCrimsonCell = 0;
 
   let edgeTotal = 0;
   let edgeDangerCount = 0;
@@ -88,6 +119,7 @@ export function analyzeDeltaForceFrameBgra(
     const isTop = y < edgeTop;
     const isBottom = y >= edgeBottom;
     const inEdgeY = isTop || isBottom;
+    const cellY = Math.min(8, Math.floor((y * 9) / safeH));
 
     for (let x = 0; x < safeW; x += 1) {
       const off = (y * safeW + x) * 4;
@@ -117,15 +149,21 @@ export function analyzeDeltaForceFrameBgra(
         }
         const inContainerHeaderStrip = x >= containerHeaderX0 && y < containerHeaderY1;
         const maxGb = Math.max(g, b);
-        if (
-          !inContainerHeaderStrip &&
-          r >= 58 &&
-          r <= 220 &&
-          r - maxGb >= 20 &&
-          Math.abs(g - b) <= 16 &&
-          r >= Math.max(1, maxGb) * 1.42
-        ) {
-          crimsonLootCount += 1;
+        if (!inContainerHeaderStrip && r >= 56 && r - maxGb >= 20) {
+          const { h, s, v } = rgbToHsv(r, g, b);
+          if ((h <= 16 || h >= 344) && s >= 0.32 && v >= 0.22 && v <= 0.9) {
+            crimsonLootCount += 1;
+            const cellX = Math.max(
+              0,
+              Math.min(15, Math.floor(((x - hudX0) * 16) / Math.max(1, hudW))),
+            );
+            const cellIdx = cellY * 16 + cellX;
+            const nextVal = crimsonCells[cellIdx] + 1;
+            crimsonCells[cellIdx] = nextVal;
+            if (nextVal > maxCrimsonCell) {
+              maxCrimsonCell = nextVal;
+            }
+          }
         }
       }
 
@@ -136,7 +174,7 @@ export function analyzeDeltaForceFrameBgra(
         }
       }
 
-      if (y < topBarY) {
+      if (y < topBarY && x >= hudX0 && x < hudX0 + hudW) {
         topBarTotal += 1;
         if (mx <= 68 && mx - mn <= 16) {
           topBarDarkCount += 1;
@@ -147,9 +185,11 @@ export function analyzeDeltaForceFrameBgra(
       const isRight = x >= edgeRight;
       if (inEdgeY || isLeft || isRight) {
         edgeTotal += 1;
-        const maxGb = Math.max(g, b);
-        const dangerHit =
-          r >= 105 && r - maxGb >= 48 && Math.abs(g - b) <= 18 && g <= 65 && b <= 65;
+        let dangerHit = false;
+        if (r >= 102 && g <= 75 && b <= 75 && r - Math.max(g, b) >= 40) {
+          const { h, s, v } = rgbToHsv(r, g, b);
+          dangerHit = (h <= 14 || h >= 346) && s >= 0.52 && v >= 0.4;
+        }
         if (dangerHit) {
           edgeDangerCount += 1;
         }
@@ -186,9 +226,14 @@ export function analyzeDeltaForceFrameBgra(
     slateUiRatio >= 0.56 &&
     flatUiRatio >= 0.39 &&
     leftSlateRatio >= 0.58 &&
-    topBarDarkRatio >= 0.60;
+    topBarDarkRatio >= 0.6;
 
-  if (isInventoryOpen && crimsonLootRatio >= 0.0095 && crimsonLootRatio <= 0.065) {
+  if (
+    isInventoryOpen &&
+    crimsonLootRatio >= 0.0095 &&
+    crimsonLootRatio <= 0.065 &&
+    maxCrimsonCell >= 10
+  ) {
     return {
       event: 'red_loot_flash',
       confidence: Math.min(1, crimsonLootRatio / 0.025),

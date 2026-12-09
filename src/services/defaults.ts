@@ -54,6 +54,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
   collectUnknownSlang: false,
   enableStreamerQuotes: true,
   liveWatchIntervalSec: 12,
+  liveWatchOnlyInGame: true,
   autoStartLiveWatch: false,
   showSpeechBubble: false,
   minimalPetUi: true,
@@ -67,6 +68,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
   enableCombatQuietMode: true,
   handsFreeVoiceEnabled: false,
   handsFreeRequireWakeWord: false,
+  handsFreeAlwaysAttachScreen: false,
   handsFreeSensitivity: 'normal',
   handsFreeAllowBargeIn: true,
 };

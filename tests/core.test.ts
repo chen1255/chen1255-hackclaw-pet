@@ -52,10 +52,11 @@ import {
 import {
   QWEN_VOICE_PROFILES,
   buildQwenProfileSwitchPatch,
+  hasActiveQwenEnvKey,
   normalizeTtsVoiceForModel,
   resolveActiveQwenApiKey,
 } from '../shared/qwenProfile';
-import { analyzeDeltaForceFrameBgra } from '../shared/visualTrigger';
+import { analyzeDeltaForceFrameBgra, rgbToHsv } from '../shared/visualTrigger';
 import {
   AdaptiveVoiceDetector,
   matchesWakeWord,
@@ -1716,6 +1717,128 @@ describe('Voice & 2D Avatar P0/P1 Optimizations', () => {
     }
   });
 });
+
+describe('P0/P1 Screen Feedback, Voice Pipeline & Env Key Guards', () => {
+  it('checks active Qwen profile strictly against matching Token Plan vs PAYG env key status', () => {
+    expect(
+      hasActiveQwenEnvKey('train_30_plan', {
+        hasEnvLlmKey: false,
+        hasEnvDashscopeKey: true,
+        hasEnvTokenPlanKey: true,
+        hasEnvPaygKey: false,
+      }),
+    ).toBe(true);
+    expect(
+      hasActiveQwenEnvKey('prod_31_flash', {
+        hasEnvLlmKey: false,
+        hasEnvDashscopeKey: true,
+        hasEnvTokenPlanKey: true,
+        hasEnvPaygKey: false,
+      }),
+    ).toBe(false);
+
+    expect(
+      hasActiveQwenEnvKey('prod_31_flash', {
+        hasEnvLlmKey: false,
+        hasEnvDashscopeKey: true,
+        hasEnvTokenPlanKey: false,
+        hasEnvPaygKey: true,
+      }),
+    ).toBe(true);
+    expect(
+      hasActiveQwenEnvKey('train_30_plan', {
+        hasEnvLlmKey: false,
+        hasEnvDashscopeKey: true,
+        hasEnvTokenPlanKey: false,
+        hasEnvPaygKey: true,
+      }),
+    ).toBe(false);
+
+    // Fallback to hasEnvDashscopeKey when granular fields are omitted
+    expect(
+      hasActiveQwenEnvKey('prod_31_flash', {
+        hasEnvLlmKey: false,
+        hasEnvDashscopeKey: true,
+      }),
+    ).toBe(true);
+  });
+
+  it('converts RGB to HSV and handles 21:9 ultrawide HUD red loot while rejecting scattered 1px red noise', () => {
+    const crimson = rgbToHsv(200, 30, 30);
+    expect(crimson.h).toBeLessThan(15);
+    expect(crimson.s).toBeGreaterThan(0.7);
+    expect(crimson.v).toBeGreaterThan(0.7);
+
+    const orange = rgbToHsv(200, 100, 30);
+    expect(orange.h).toBeGreaterThan(20);
+
+    // Build a 21:9 ultrawide 252x108 BGRA frame (centered 16:9 HUD box: hudW=192, hudX0=30)
+    const width = 252;
+    const height = 108;
+    const ultrawideRed = Buffer.alloc(width * height * 4, 30);
+    for (let i = 0; i < width * height; i += 1) {
+      ultrawideRed[i * 4 + 3] = 255;
+    }
+    // Paint a dense 14x10 crimson block inside centered inventory ROI (x in 155..169, y in 45..55)
+    for (let y = 45; y < 55; y += 1) {
+      for (let x = 155; x < 169; x += 1) {
+        const idx = (y * width + x) * 4;
+        ultrawideRed[idx] = 30; // B
+        ultrawideRed[idx + 1] = 30; // G
+        ultrawideRed[idx + 2] = 200; // R
+        ultrawideRed[idx + 3] = 255;
+      }
+    }
+    const redTrigger = analyzeDeltaForceFrameBgra(ultrawideRed, width, height);
+    expect(redTrigger.event).toBe('red_loot_flash');
+
+    // Scattered 1px crimson noise spaced every 10x10 pixels across inventory ROI so no cell reaches cluster threshold
+    const scatteredNoise = Buffer.alloc(width * height * 4, 30);
+    for (let i = 0; i < width * height; i += 1) {
+      scatteredNoise[i * 4 + 3] = 255;
+    }
+    for (let y = Math.floor(height * 0.25); y < Math.floor(height * 0.75); y += 10) {
+      for (let x = 30 + Math.floor(192 * 0.45); x < 30 + Math.floor(192 * 0.9); x += 10) {
+        const idx = (y * width + x) * 4;
+        scatteredNoise[idx] = 30;
+        scatteredNoise[idx + 1] = 30;
+        scatteredNoise[idx + 2] = 200;
+        scatteredNoise[idx + 3] = 255;
+      }
+    }
+    const noiseResult = analyzeDeltaForceFrameBgra(scatteredNoise, width, height);
+    expect(noiseResult.event).toBe('none');
+  });
+
+  it('builds compact live_watch system prompt while keeping persona, battle_outcome rules & JSON spec', () => {
+    const common = {
+      settings: DEFAULT_SETTINGS,
+      activeScene: 'greeting' as const,
+      activeEmotion: 'energetic' as const,
+      battleMemory: createEmptyDailyMemory('2026-12-09'),
+      userText: '帮我看一下战利品和行政楼怎么打',
+      slangDictionary: DEFAULT_SLANG_DICTIONARY,
+      matchTimeline: ['12:04 搜索保险箱', '12:06 发现红色物品'],
+    };
+    const fullPrompt = buildHackclawSystemPrompt(common);
+    const livePrompt = buildHackclawSystemPrompt({ ...common, promptMode: 'live_watch' });
+
+    expect(livePrompt.length).toBeLessThan(fullPrompt.length * 0.55);
+    expect(livePrompt).toContain('骇爪');
+    expect(livePrompt).toContain('battle_outcome');
+    expect(livePrompt).toContain('"emotion"');
+    expect(livePrompt).toContain('"action_id"');
+  });
+
+  it('flushes 5-char exclamation clause immediately while keeping 3-char interjection buffered', () => {
+    expect(extractNextStreamableSentence('哇靠！', 0)).toBeNull();
+    expect(extractNextStreamableSentence('出大红了！快塞保险箱！', 0)).toEqual({
+      sentence: '出大红了！',
+      nextConsumed: 5,
+    });
+  });
+});
+
 
 
 

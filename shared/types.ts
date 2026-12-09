@@ -205,8 +205,16 @@ export interface ChatMessage {
   isDemo?: boolean;
 }
 
+export interface EnvKeyStatus {
+  hasEnvLlmKey: boolean;
+  hasEnvDashscopeKey: boolean;
+  hasEnvTokenPlanKey?: boolean;
+  hasEnvPaygKey?: boolean;
+}
+
 export interface GameProcessStatus {
   isRunning: boolean;
+  isForeground?: boolean;
   isForegroundFullscreen: boolean;
   processName: string | null;
   checkedAt: number;
@@ -216,6 +224,7 @@ export interface GameProcessStatus {
 export interface ScreenCaptureOptions {
   lightOnly?: boolean;
   prevLuma?: number[] | null;
+  cropRegion?: 'full' | 'inventory' | 'settlement';
 }
 
 export interface ScreenCaptureResult {
@@ -280,6 +289,7 @@ export interface UserSettings {
   enableStreamerQuotes: boolean;
   liveWatchIntervalSec: number;
   autoStartLiveWatch: boolean;
+  liveWatchOnlyInGame?: boolean;
   showSpeechBubble: boolean;
   minimalPetUi: boolean;
   petOpacity: number;
@@ -294,6 +304,7 @@ export interface UserSettings {
   handsFreeRequireWakeWord: boolean;
   handsFreeSensitivity: VadSensitivity;
   handsFreeAllowBargeIn: boolean;
+  handsFreeAlwaysAttachScreen?: boolean;
 }
 
 export type OutfitId = UserSettings['outfit'];
@@ -427,6 +438,12 @@ export interface TtsRequestPayload {
     ttsPitch?: number;
     ttsStylePreset?: 'natural' | 'lively' | 'cool' | 'sweet';
   };
+}
+
+export interface QwenTtsDuplexStartPayload {
+  emotion?: EmotionId;
+  voiceStyle?: string;
+  settings: TtsRequestPayload['settings'];
 }
 
 export interface AsrRequestPayload {

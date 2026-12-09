@@ -1,6 +1,6 @@
 import React from 'react';
 import { BookOpen, KeyRound, MessageSquare, Settings, X } from 'lucide-react';
-import { QWEN_VOICE_PROFILES, buildQwenProfileSwitchPatch } from '@shared/qwenProfile';
+import { QWEN_VOICE_PROFILES, buildQwenProfileSwitchPatch, hasActiveQwenEnvKey } from '@shared/qwenProfile';
 import type {
   BattleHistoryDay,
   BlackSiteProfit,
@@ -8,6 +8,7 @@ import type {
   CraftTimer,
   DailyBattleMemory,
   DailyPasswordBundle,
+  EnvKeyStatus,
   GameAnnouncement,
   GunBuildCode,
   LongTermMemoryNote,
@@ -39,7 +40,7 @@ interface CompanionDrawerProps {
   longTermNotes: LongTermMemoryNote[];
   unknownSlangQueue: UnknownSlangCandidate[];
   settings: UserSettings;
-  envKeyStatus: { hasEnvLlmKey: boolean; hasEnvDashscopeKey: boolean };
+  envKeyStatus: EnvKeyStatus;
   isSending: boolean;
   isCapturingScreen?: boolean;
   liveWatchEnabled?: boolean;
@@ -179,7 +180,10 @@ export const CompanionDrawer: React.FC<CompanionDrawerProps> = (props) => {
             battleMemory={props.battleMemory}
             settings={props.settings}
             hasEnvLlmKey={props.envKeyStatus.hasEnvLlmKey}
-            hasEnvDashscopeKey={props.envKeyStatus.hasEnvDashscopeKey}
+            hasEnvDashscopeKey={hasActiveQwenEnvKey(
+              props.settings.qwenVoiceProfile,
+              props.envKeyStatus,
+            )}
             isSending={props.isSending}
             isCapturingScreen={props.isCapturingScreen}
             liveWatchEnabled={props.liveWatchEnabled}

@@ -4,8 +4,10 @@ import type {
   BlackSiteProfit,
   ChatRequestPayload,
   DailyPasswordBundle,
+  EnvKeyStatus,
   GameProcessStatus,
   MarketItemPrice,
+  QwenTtsDuplexStartPayload,
   ScreenCaptureOptions,
   ScreenCaptureResult,
   StreamChatEvent,
@@ -31,8 +33,7 @@ const hackclawBridge = {
     ipcRenderer.invoke('data:get-passwords', config),
   fetchCoolxiMarket: (coolxiBaseUrl: string): Promise<MarketItemPrice[] | null> =>
     ipcRenderer.invoke('data:get-market', coolxiBaseUrl),
-  getEnvKeyStatus: (): Promise<{ hasEnvLlmKey: boolean; hasEnvDashscopeKey: boolean }> =>
-    ipcRenderer.invoke('ai:env-status'),
+  getEnvKeyStatus: (): Promise<EnvKeyStatus> => ipcRenderer.invoke('ai:env-status'),
   chatWithHy4Flash: (payload: ChatRequestPayload) => ipcRenderer.invoke('ai:chat', payload),
   chatStreamWithHy4Flash: (
     payload: ChatRequestPayload,
@@ -78,6 +79,59 @@ const hackclawBridge = {
         resolve();
       });
     });
+  },
+  openQwenTtsDuplexSession: async (
+    payload: QwenTtsDuplexStartPayload,
+    onEvent: (ev: StreamTtsEvent) => void,
+  ): Promise<{
+    pushText: (text: string) => void;
+    finish: () => void;
+    cancel: () => void;
+    done: Promise<void>;
+  } | null> => {
+    const streamId = `dpx-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    let resolveDone!: () => void;
+    const done = new Promise<void>((res) => {
+      resolveDone = res;
+    });
+
+    const listener = (_e: Electron.IpcRendererEvent, id: string, chunk: StreamTtsEvent) => {
+      if (id !== streamId) return;
+      onEvent(chunk);
+      if (chunk.type === 'done') {
+        ipcRenderer.removeListener('ai:tts-stream-event', listener);
+        resolveDone();
+      }
+    };
+    ipcRenderer.on('ai:tts-stream-event', listener);
+
+    try {
+      const started = await ipcRenderer.invoke('ai:tts-duplex-start', streamId, payload);
+      if (!started) {
+        ipcRenderer.removeListener('ai:tts-stream-event', listener);
+        resolveDone();
+        return null;
+      }
+    } catch {
+      ipcRenderer.removeListener('ai:tts-stream-event', listener);
+      resolveDone();
+      return null;
+    }
+
+    return {
+      pushText: (text: string) => {
+        void ipcRenderer.invoke('ai:tts-duplex-push', streamId, text);
+      },
+      finish: () => {
+        void ipcRenderer.invoke('ai:tts-duplex-finish', streamId);
+      },
+      cancel: () => {
+        void ipcRenderer.invoke('ai:tts-duplex-cancel', streamId);
+        ipcRenderer.removeListener('ai:tts-stream-event', listener);
+        resolveDone();
+      },
+      done,
+    };
   },
   transcribeQwenAsr: (payload: AsrRequestPayload) => ipcRenderer.invoke('ai:asr', payload),
   storageRead: <T>(key: string, fallback: T): Promise<T> =>

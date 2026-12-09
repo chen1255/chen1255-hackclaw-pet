@@ -3,12 +3,14 @@ import path from 'node:path';
 import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, screen, Tray } from 'electron';
 import { aggregateDailyPasswords, fetchCoolxiMarketPrices } from '../shared/dataAggregator';
 import { loadLocalEnvFiles } from '../shared/envLoader';
+import { isTokenPlanApiKey } from '../shared/qwenProfile';
 import {
   callHy4FlashChat,
   callHy4FlashChatStream,
   callQwenAsr,
   callQwenAudioWsTtsStream,
   callQwenTts,
+  createQwenAudioWsDuplexSession,
 } from '../shared/aiClient';
 import { checkDeltaForceProcess, disposeProcessMonitor } from './processMonitor';
 import { captureScreenFrame } from './screenCapture';
@@ -16,6 +18,7 @@ import { LocalStorageManager } from './storage';
 import type {
   AsrRequestPayload,
   ChatRequestPayload,
+  QwenTtsDuplexStartPayload,
   ScreenCaptureOptions,
   TtsRequestPayload,
 } from '../shared/types';
@@ -27,7 +30,12 @@ let tray: Tray | null = null;
 let storage: LocalStorageManager;
 let monitorTimer: NodeJS.Timeout | null = null;
 let manualClickThrough = false;
+let windowCaptureProtected = false;
 let activeDisplayId: number | null = null;
+const activeDuplexTtsSessions = new Map<
+  string,
+  { pushText: (text: string) => void; finish: () => void; cancel: () => void }
+>();
 
 const isDev = Boolean(process.env.VITE_DEV_SERVER_URL) || !app.isPackaged;
 
@@ -101,6 +109,16 @@ function createPetWindow() {
   mainWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   mainWindow.setIgnoreMouseEvents(true, { forward: true });
 
+  windowCaptureProtected = false;
+  if (process.platform === 'win32') {
+    try {
+      mainWindow.setContentProtection(true);
+      windowCaptureProtected = true;
+    } catch {
+      windowCaptureProtected = false;
+    }
+  }
+
   if (isDev) {
     const devUrl = process.env.VITE_DEV_SERVER_URL || 'http://localhost:5173';
     mainWindow.loadURL(devUrl);
@@ -109,6 +127,7 @@ function createPetWindow() {
   }
 
   mainWindow.on('closed', () => {
+    windowCaptureProtected = false;
     mainWindow = null;
   });
 }
@@ -281,7 +300,7 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('pet:capture-screen', async (_event, options?: ScreenCaptureOptions) => {
-    return captureScreenFrame(mainWindow, activeDisplayId, options);
+    return captureScreenFrame(mainWindow, activeDisplayId, options, windowCaptureProtected);
   });
 
   ipcMain.handle('data:get-passwords', async (_event, config) => {
@@ -292,12 +311,20 @@ function registerIpcHandlers() {
     return fetchCoolxiMarketPrices(coolxiBaseUrl || '');
   });
 
-  ipcMain.handle('ai:env-status', () => ({
-    hasEnvLlmKey: Boolean(process.env.TOKENHUB_API_KEY?.trim() || process.env.HY4_API_KEY?.trim()),
-    hasEnvDashscopeKey: Boolean(
-      process.env.DASHSCOPE_API_KEY?.trim() || process.env.TOKEN_PLAN_API_KEY?.trim(),
-    ),
-  }));
+  ipcMain.handle('ai:env-status', () => {
+    const hasEnvTokenPlanKey = Boolean(
+      process.env.TOKEN_PLAN_API_KEY?.trim() || isTokenPlanApiKey(process.env.DASHSCOPE_API_KEY),
+    );
+    const hasEnvPaygKey = Boolean(
+      process.env.DASHSCOPE_API_KEY?.trim() && !isTokenPlanApiKey(process.env.DASHSCOPE_API_KEY),
+    );
+    return {
+      hasEnvLlmKey: Boolean(process.env.TOKENHUB_API_KEY?.trim() || process.env.HY4_API_KEY?.trim()),
+      hasEnvDashscopeKey: hasEnvTokenPlanKey || hasEnvPaygKey,
+      hasEnvTokenPlanKey,
+      hasEnvPaygKey,
+    };
+  });
 
   ipcMain.handle('ai:chat', async (_event, payload: ChatRequestPayload) => {
     return callHy4FlashChat(payload);
@@ -322,6 +349,47 @@ function registerIpcHandlers() {
         event.sender.send('ai:tts-stream-event', streamId, chunk);
       }
     });
+    return true;
+  });
+
+  ipcMain.handle(
+    'ai:tts-duplex-start',
+    async (event, streamId: string, payload: QwenTtsDuplexStartPayload) => {
+      const existing = activeDuplexTtsSessions.get(streamId);
+      if (existing) {
+        activeDuplexTtsSessions.delete(streamId);
+        existing.cancel();
+      }
+      const session = await createQwenAudioWsDuplexSession(payload, (chunk) => {
+        if (!event.sender.isDestroyed()) {
+          event.sender.send('ai:tts-stream-event', streamId, chunk);
+        }
+        if (chunk.type === 'done') {
+          activeDuplexTtsSessions.delete(streamId);
+        }
+      });
+      if (!session) return false;
+      activeDuplexTtsSessions.set(streamId, session);
+      return true;
+    },
+  );
+
+  ipcMain.handle('ai:tts-duplex-push', (_event, streamId: string, text: string) => {
+    activeDuplexTtsSessions.get(streamId)?.pushText(text);
+    return true;
+  });
+
+  ipcMain.handle('ai:tts-duplex-finish', (_event, streamId: string) => {
+    activeDuplexTtsSessions.get(streamId)?.finish();
+    return true;
+  });
+
+  ipcMain.handle('ai:tts-duplex-cancel', (_event, streamId: string) => {
+    const session = activeDuplexTtsSessions.get(streamId);
+    if (session) {
+      activeDuplexTtsSessions.delete(streamId);
+      session.cancel();
+    }
     return true;
   });
 
@@ -359,7 +427,7 @@ function startProcessMonitorLoop() {
   const poll = async () => {
     if (!mainWindow || mainWindow.isDestroyed()) return;
     const status = await checkDeltaForceProcess();
-    const key = `${status.isRunning}|${status.isForegroundFullscreen}|${status.processName}`;
+    const key = `${status.isRunning}|${status.isForeground}|${status.isForegroundFullscreen}|${status.processName}`;
     if (key !== lastKey) {
       lastKey = key;
       mainWindow.webContents.send('game:status-changed', status);
@@ -402,11 +470,19 @@ if (!gotSingleInstanceLock) {
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
   disposeProcessMonitor();
+  for (const session of activeDuplexTtsSessions.values()) {
+    session.cancel();
+  }
+  activeDuplexTtsSessions.clear();
 });
 
 app.on('window-all-closed', () => {
   if (monitorTimer) clearInterval(monitorTimer);
   disposeProcessMonitor();
+  for (const session of activeDuplexTtsSessions.values()) {
+    session.cancel();
+  }
+  activeDuplexTtsSessions.clear();
   if (process.platform !== 'darwin') {
     app.quit();
   }

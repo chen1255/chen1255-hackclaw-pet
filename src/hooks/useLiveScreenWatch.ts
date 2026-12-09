@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import { isFrameSignificantlyChanged } from '@shared/frameDiff';
-import { resolveActiveQwenApiKey } from '@shared/qwenProfile';
-import type { ActionId, UserSettings } from '@shared/types';
+import { hasActiveQwenEnvKey, resolveActiveQwenApiKey } from '@shared/qwenProfile';
+import type { ActionId, EnvKeyStatus, GameProcessStatus, UserSettings } from '@shared/types';
 import { runtimeBridge } from '../services/bridge';
 import { getTodayDateStr } from '../services/defaults';
 import { voiceEngine } from '../services/voiceEngine';
@@ -12,7 +12,8 @@ interface UseLiveScreenWatchParams {
   hydrated: boolean;
   inElectron: boolean;
   settings: UserSettings;
-  envKeyStatus: { hasEnvLlmKey: boolean; hasEnvDashscopeKey: boolean };
+  envKeyStatus: EnvKeyStatus;
+  gameStatus: GameProcessStatus;
   dailyUsage: { date: string; count: number };
   isSendingRef: MutableRefObject<boolean>;
   handleSendMessage: (
@@ -36,6 +37,7 @@ export function useLiveScreenWatch({
   inElectron,
   settings,
   envKeyStatus,
+  gameStatus,
   dailyUsage,
   isSendingRef,
   handleSendMessage,
@@ -59,8 +61,19 @@ export function useLiveScreenWatch({
   const lastRedReflexAtRef = useRef(0);
   const lastLowHpReflexAtRef = useRef(0);
   const consecutiveCombatProbesRef = useRef(0);
+  const redLootStreakRef = useRef(0);
   const prevEdgeMotionRef = useRef(0);
   const lastSettlementCaptureAtRef = useRef(0);
+
+  const isGameInForeground = Boolean(
+    gameStatus.isRunning && (gameStatus.isForeground ?? gameStatus.isForegroundFullscreen),
+  );
+  const isGameInForegroundRef = useRef(isGameInForeground);
+  isGameInForegroundRef.current = isGameInForeground;
+
+  const liveWatchPausedOffGame = Boolean(
+    liveWatchEnabled && settings.liveWatchOnlyInGame !== false && !isGameInForeground,
+  );
 
   const captureScreenReactRef = useRef<(mode?: 'manual' | 'auto' | 'settlement') => Promise<void>>(
     async () => {},
@@ -74,12 +87,15 @@ export function useLiveScreenWatch({
     settings.llmApiKey.trim() ||
       envKeyStatus.hasEnvLlmKey ||
       resolveActiveQwenApiKey(settings) ||
-      envKeyStatus.hasEnvDashscopeKey,
+      hasActiveQwenEnvKey(settings.qwenVoiceProfile, envKeyStatus),
   );
 
   const handleCaptureScreenReact = useCallback(
     async (mode: 'manual' | 'auto' | 'settlement' = 'manual') => {
       const isWatchLike = mode === 'auto' || mode === 'settlement';
+      if (isWatchLike && settings.liveWatchOnlyInGame !== false && !isGameInForegroundRef.current) {
+        return;
+      }
       if (
         mode === 'auto' &&
         settings.enableCombatQuietMode !== false &&
@@ -122,7 +138,9 @@ export function useLiveScreenWatch({
       }
 
       try {
-        const cap = await runtimeBridge.captureActiveScreen();
+        const cap = await runtimeBridge.captureActiveScreen(
+          mode === 'settlement' ? { cropRegion: 'settlement' } : undefined,
+        );
         if (!cap.ok || !cap.dataUrl) {
           if (mode === 'manual') {
             showToast(cap.error || '截取当前画面失败，请重试');
@@ -168,6 +186,7 @@ export function useLiveScreenWatch({
     [
       isSendingRef,
       hasAnyLlmKey,
+      settings.liveWatchOnlyInGame,
       settings.enableCombatQuietMode,
       settings.dailyMessageLimit,
       dailyUsage,
@@ -186,6 +205,7 @@ export function useLiveScreenWatch({
       combatQuietRef.current = false;
       inCombatUntilRef.current = 0;
       consecutiveCombatProbesRef.current = 0;
+      redLootStreakRef.current = 0;
       prevEdgeMotionRef.current = 0;
       lastWatchLumaRef.current = null;
       lastEdgeLumaRef.current = null;
@@ -209,17 +229,21 @@ export function useLiveScreenWatch({
     lastWatchLumaRef.current = null;
     lastEdgeLumaRef.current = null;
     consecutiveCombatProbesRef.current = 0;
+    redLootStreakRef.current = 0;
     prevEdgeMotionRef.current = 0;
     liveWatchEnabledRef.current = true;
     setLiveWatchEnabled(true);
-    showToast(
-      `实时伴看已开启（含出红秒级快触发 + 交火自动静默；每 ${intervalSec} 秒伴看巡检；Alt+Shift+W 关闭）`,
-    );
+    const guardNote =
+      settings.liveWatchOnlyInGame !== false && !isGameInForegroundRef.current
+        ? '（仅游戏前台时自动抓屏，切入游戏后立即开始）'
+        : `（含出红秒级快触发 + 交火自动静默；每 ${intervalSec} 秒伴看巡检；Alt+Shift+W 关闭）`;
+    showToast(`实时伴看已开启${guardNote}`);
     void handleCaptureScreenReact('auto');
   }, [
     liveWatchEnabled,
     hasAnyLlmKey,
     settings.liveWatchIntervalSec,
+    settings.liveWatchOnlyInGame,
     inElectron,
     handleCaptureScreenReact,
     setDrawerOpen,
@@ -246,9 +270,10 @@ export function useLiveScreenWatch({
     return () => window.clearInterval(timer);
   }, [liveWatchEnabled, settings.liveWatchIntervalSec]);
 
-  // High-frequency 2.5s zero-flicker edge ROI probe for <150ms red-loot reflex, combat quiet & settlement fast-path
+  // Adaptive zero-flicker edge ROI probe: 1.2s while searching inventory, 2.5s active game, 3s paused off-game
   useEffect(() => {
     if (!liveWatchEnabled || !inElectron || settings.enableEdgeFastTrigger === false) {
+      redLootStreakRef.current = 0;
       if (combatQuietRef.current) {
         combatQuietRef.current = false;
         setCombatQuietActive(false);
@@ -258,10 +283,37 @@ export function useLiveScreenWatch({
 
     let cancelled = false;
     let probing = false;
+    let timerId = 0;
 
-    const probeTimer = window.setInterval(async () => {
-      if (cancelled || probing || !liveWatchEnabledRef.current) return;
+    const scheduleNext = (delayMs: number) => {
+      if (cancelled) return;
+      timerId = window.setTimeout(() => {
+        void runProbe();
+      }, delayMs);
+    };
+
+    const runProbe = async () => {
+      if (cancelled || !liveWatchEnabledRef.current) return;
+
+      if (settings.liveWatchOnlyInGame !== false && !isGameInForegroundRef.current) {
+        redLootStreakRef.current = 0;
+        consecutiveCombatProbesRef.current = 0;
+        if (combatQuietRef.current) {
+          inCombatUntilRef.current = 0;
+          combatQuietRef.current = false;
+          setCombatQuietActive(false);
+        }
+        scheduleNext(3000);
+        return;
+      }
+
+      if (probing) {
+        scheduleNext(1200);
+        return;
+      }
+
       probing = true;
+      let nextDelayMs = 2500;
       try {
         const res = await runtimeBridge.captureActiveScreen({
           lightOnly: true,
@@ -273,6 +325,10 @@ export function useLiveScreenWatch({
         const sig = res.visualSignal;
         const now = Date.now();
         if (!sig) return;
+
+        if (sig.isInventoryOpen) {
+          nextDelayMs = 1200;
+        }
 
         const prevMotion = prevEdgeMotionRef.current;
         prevEdgeMotionRef.current = sig.motionScore;
@@ -298,18 +354,29 @@ export function useLiveScreenWatch({
           }
         }
 
-        if (sig.event === 'red_loot_flash' && now - lastRedReflexAtRef.current >= 35000) {
+        if (sig.event === 'red_loot_flash') {
+          redLootStreakRef.current += 1;
+        } else {
+          redLootStreakRef.current = 0;
+        }
+
+        const redLootConfirmed =
+          sig.event === 'red_loot_flash' &&
+          (redLootStreakRef.current >= 2 || sig.confidence >= 0.78);
+
+        if (redLootConfirmed && now - lastRedReflexAtRef.current >= 35000) {
+          redLootStreakRef.current = 0;
           lastRedReflexAtRef.current = now;
           if (!settings.ttsMuted) {
             voiceEngine.playRedLootChime(settings.ttsVolume);
           }
           onFastReflexRef.current?.('red_loot_flash');
 
-          // Follow up asynchronously with full 720p frame detail
+          // Follow up asynchronously with cropped inventory ROI detail
           if (hasAnyLlmKey && !isSendingRef.current && !isCapturingRef.current) {
             isCapturingRef.current = true;
             try {
-              const cap = await runtimeBridge.captureActiveScreen();
+              const cap = await runtimeBridge.captureActiveScreen({ cropRegion: 'inventory' });
               if (!cancelled && cap.ok && cap.dataUrl) {
                 lastWatchLumaRef.current = cap.lumaSamples ?? null;
                 await handleSendMessage(
@@ -349,18 +416,22 @@ export function useLiveScreenWatch({
         }
       } finally {
         probing = false;
+        scheduleNext(nextDelayMs);
       }
-    }, 2500);
+    };
+
+    scheduleNext(900);
 
     return () => {
       cancelled = true;
-      window.clearInterval(probeTimer);
+      window.clearTimeout(timerId);
     };
   }, [
     liveWatchEnabled,
     inElectron,
     settings.enableEdgeFastTrigger,
     settings.enableCombatQuietMode,
+    settings.liveWatchOnlyInGame,
     settings.ttsMuted,
     settings.ttsVolume,
     hasAnyLlmKey,
@@ -382,6 +453,7 @@ export function useLiveScreenWatch({
   return {
     isCapturingScreen,
     liveWatchEnabled,
+    liveWatchPausedOffGame,
     combatQuietActive,
     handleCaptureScreenReact,
     handleToggleLiveWatch,
