@@ -58,7 +58,11 @@ export function formatSpokenDeltaTextForTts(text: string): string {
   if (!out) return '';
   out = out
     .replace(/真·/g, '真是')
-    .replace(/(\d+)\s*[×xX*]\s*(\d+)/g, '$1乘$2')
+    .replace(
+      /(?:(?:复制这个|改枪码|枪码|代码)[：:]\s*)?[A-Za-z0-9\u4e00-\u9fa5_-]+-烽火地带-[A-Za-z0-9]{8,}/g,
+      '改枪码发聊天栏了，直接复制就行',
+    )
+    .replace(/(?<![A-Za-z0-9])(\d+)\s*[×xX*]\s*(\d+)(?![A-Za-z0-9])/g, '$1乘$2')
     .replace(/11(?:万25|\.25万)/g, '十一万两千五')
     .replace(/18(?:万75|\.75万)/g, '十八万七千五')
     .replace(/(\d+(?:\.\d+)?)\s*[~～]\s*(\d+(?:\.\d+)?)\s*(万|米|秒|分钟|发|把|人|套|%)/g, '$1到$2$3')

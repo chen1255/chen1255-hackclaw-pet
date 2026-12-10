@@ -103,7 +103,7 @@ export const REFERENCE_MARKET_PRICES: MarketItemPrice[] = [
     changePct: -1.2,
     updatedAt: '参考行情（配置 coolxi 可拉取实时价）',
     source: '社区参考基准',
-    note: '医疗区高频大红，占格较大注意留空间',
+    note: '医疗区高频 3x3 大红（约 248 万），2x2/2x3 小安全箱塞不下，有 3x3 保险再优先锁',
   },
   {
     id: 'zongheng-chess',

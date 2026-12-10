@@ -260,7 +260,7 @@ export function selectToolsForTurn(userText: string, recentMessages?: ChatMessag
   const wanted = new Set<string>();
   if (isPasswordAsk) wanted.add('get_daily_passwords');
   if (
-    /(?:价格|多少钱|物价|行情|交易行|值多少|值钱|贵不贵|涨|跌|拍卖|卖多少|哈夫币|多少万)/.test(
+    /(?:价格|多少钱|物价|行情|交易行|值多少|值钱|贵不贵|涨|跌|拍卖|卖多少|哈夫币|多少万|先锁哪个|哪个贵|哪个值|值不值|值得买|回本)/.test(
       intentText,
     )
   ) {
@@ -275,12 +275,17 @@ export function selectToolsForTurn(userText: string, recentMessages?: ChatMessag
   if (/(?:提醒|倒计时|闹钟|定时|收菜|分钟后|小时后|做好叫我|计时)/.test(intentText)) {
     wanted.add('create_craft_timer');
   }
-  if (
-    !isPurePasswordOnly &&
-    /(?:钥匙|钥匙房|刷卡|开卡|房卡|撤离|丢包|拉闸|飞升|翼装|保险柜|行政楼|总裁室|酒店|巴别塔|经理室|发射桥|堵桥|攻略|打法|路线|怎么走|点位|哪肥|去哪搜|战备|门槛|卡多少|boss|典狱长|乌鲁鲁|老太|牢太|赛伊德|老赛|德穆兰|格赫罗斯|雷斯|万金泪冠|海洋之泪|火箭燃料|az3|核电站)/i.test(
+  const hasDirectMapTacticalIntent =
+    /(?:钥匙|钥匙房|刷卡|开卡|房卡|丢包|拉闸|飞升|翼装|发射桥|堵桥|攻略|打法|路线|怎么走|点位|哪肥|去哪搜|战备|门槛|卡多少|boss|典狱长|乌鲁鲁|老太|牢太|赛伊德|老赛|德穆兰|格赫罗斯|雷斯|火箭燃料|az3|核电站)/i.test(
       intentText,
-    )
-  ) {
+    );
+  const hasLandmarkLookupIntent =
+    /(?:撤离|保险柜|行政楼|总裁室|酒店|巴别塔|经理室)/.test(intentText) &&
+    /(?:怎么|哪|行不行|能不能|值不值|值得|回本|路线|条件|推荐|买|划算|肥不肥|怎么撤|在哪)/.test(
+      intentText,
+    ) &&
+    !/先锁哪个/.test(intentText);
+  if (!isPurePasswordOnly && (hasDirectMapTacticalIntent || hasLandmarkLookupIntent)) {
     wanted.add('get_map_intel');
   }
   if (

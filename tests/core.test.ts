@@ -2842,12 +2842,33 @@ describe('V2 Style A Companion Polish & Delta Force Memes', () => {
     expect(repeatedPrompt).toContain('卧槽');
     expect(repeatedPrompt).toContain('不要再反问');
     expect(repeatedPrompt).not.toContain('真·xxx');
+    expect(repeatedPrompt).toContain('显卡=`1×2`');
+    expect(repeatedPrompt).toContain('最多四级甲');
+
+    expect(selectToolsForTurn('气死了，野排队友看我倒了直接舔完包跑撤离点，理都不理我')).toEqual([]);
+    expect(
+      selectToolsForTurn(
+        '刚在经理室摸了个显卡和一个复苏呼吸机，保险箱塞不下全带，先锁哪个？',
+      ).map((t) => t.function.name),
+    ).toEqual(['get_market_prices']);
+    const keyWorthTools = selectToolsForTurn('东楼经理室房卡现在值得买吗？回本快不快？').map(
+      (t) => t.function.name,
+    );
+    expect(keyWorthTools).toContain('get_map_intel');
+    expect(keyWorthTools).toContain('get_market_prices');
 
     expect(formatSpokenDeltaTextForTts('今天大坝密码是0713，3x4火箭燃料，卡11万25，45~60万')).toBe(
       '今天大坝密码是零七一三，3乘4火箭燃料，卡十一万两千五，45到60万',
     );
     expect(formatSpokenDeltaTextForTts('9000块耳机头，2026年，真·爆仓')).toBe(
       '9000块耳机头，2026年，真是爆仓',
+    );
+    const spokenGun = formatSpokenDeltaTextForTts('复制这个：M4A1突击步枪-烽火地带-6F8K9P2Q4M1X8R7V');
+    expect(spokenGun).toBe('改枪码发聊天栏了，直接复制就行');
+    expect(spokenGun).not.toContain('乘');
+    expect(spokenGun).not.toContain('6F8K');
+    expect(formatSpokenDeltaTextForTts('代码 M1X8 和 5.56x45mm 子弹，3x4火箭燃料')).toBe(
+      '代码 M1X8 和 5.56x45mm 子弹，3乘4火箭燃料',
     );
   });
 });
