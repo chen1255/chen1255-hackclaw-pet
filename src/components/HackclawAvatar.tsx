@@ -1198,12 +1198,6 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
         role="img"
         aria-label={`骇爪麦晓雯 2D 帧动画桌宠（${activeClip?.label ?? actionId}）`}
       >
-        <div
-          className="hc-photo-aura"
-          style={{
-            background: `radial-gradient(circle, ${activeAura} 0%, rgba(15, 23, 32, 0) 68%)`,
-          }}
-        />
         <div className="hc-body-rig hc-photo-rig">
           <div className={`hc-sprite-stack ${isSquishing ? 'hc-jelly-tap' : ''}`}>
             <img

@@ -30,6 +30,7 @@ import {
   type DailyLootFortune,
 } from '@shared/petBehavior';
 import { SCENE_MATRIX } from '../data/scenes';
+import { isElectronEnv } from '../services/bridge';
 import { compressImageFileToDataUrl } from '../services/imageUtils';
 import { voiceEngine } from '../services/voiceEngine';
 import type { HandsFreeStatus } from '../hooks/useHandsFreeVoice';
@@ -76,10 +77,11 @@ interface PetShellProps {
 }
 
 function getTopRightAnchor(): { x: number; y: number } {
-  if (typeof window === 'undefined') return { x: 1080, y: 18 };
+  const topOffset = isElectronEnv() ? 12 : 66;
+  if (typeof window === 'undefined') return { x: 1128, y: topOffset };
   return {
-    x: Math.max(16, window.innerWidth - 166),
-    y: 18,
+    x: Math.max(12, window.innerWidth - 152),
+    y: topOffset,
   };
 }
 
@@ -687,44 +689,6 @@ export const PetShell: React.FC<PetShellProps> = ({
           onFallbackToChibi={onFallbackToChibi}
         />
 
-        {/* Ultra-minimal live-watch & hands-free voice indicator pills */}
-        {minimalMode &&
-          !inGameCompact &&
-          (liveWatchEnabled || (handsFreeStatus && handsFreeStatus !== 'off')) && (
-            <div className="pet-live-badges-row">
-              {liveWatchEnabled && (
-                <div
-                  className={`pet-live-dot-badge ${combatQuietActive ? 'quiet' : ''}`}
-                  title={
-                    combatQuietActive
-                      ? '交火保护静默中，暂不打扰听脚步声（按 Alt+Shift+W 关闭）'
-                      : '实时伴看中（按 Alt+Shift+W 关闭）'
-                  }
-                >
-                  <span className="live-dot-pulse" />
-                  {combatQuietActive ? '交火静默' : '伴看'}
-                </div>
-              )}
-              {handsFreeStatus && handsFreeStatus !== 'off' && (
-                <div
-                  className={`pet-live-dot-badge voice ${
-                    handsFreeStatus === 'hearing' || handsFreeStatus === 'transcribing'
-                      ? 'hearing'
-                      : ''
-                  }`}
-                  title="免按键自适应语音连麦已开启（按 Alt+Shift+L 开关）"
-                >
-                  <span className="live-dot-pulse" />
-                  {handsFreeStatus === 'hearing'
-                    ? '听你说…'
-                    : handsFreeStatus === 'transcribing'
-                      ? '识别中'
-                      : '连麦'}
-                </div>
-              )}
-            </div>
-          )}
-
         {/* Tiny unobtrusive hover trigger in minimal mode */}
         {minimalMode && dockVisible && !settings.clickThrough && !inGameCompact && (
           <button
@@ -976,21 +940,9 @@ export const PetShell: React.FC<PetShellProps> = ({
         </div>
       )}
 
-      {/* Classic status pill & hover dock (only shown if user turns OFF minimalPetUi in Settings) */}
+      {/* Hover quick dock (only shown if user turns OFF minimalPetUi in Settings) */}
       {!minimalMode && (
         <>
-          <div className="pet-status-pill">
-            <strong>骇爪小麦</strong>
-            <span>·</span>
-            <span style={liveWatchEnabled ? { color: '#6ee7b7', fontWeight: 600 } : undefined}>
-              {inGameCompact
-                ? '对局免打扰'
-                : liveWatchEnabled
-                  ? '● 实时伴看中'
-                  : sceneMeta.label}
-            </span>
-          </div>
-
           {(dockVisible || !drawerOpen) && !inGameCompact && (
             <div
               className="pet-quick-dock"

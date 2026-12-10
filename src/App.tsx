@@ -305,6 +305,12 @@ export const App: React.FC = () => {
           }
           localStorage.setItem('hackclaw_voice_style_a_v1', '1');
         }
+        if (!localStorage.getItem('hackclaw_compact_topright_v1')) {
+          if (savedSettings.petScale === undefined || savedSettings.petScale >= 0.85) {
+            mergedSettings.petScale = DEFAULT_SETTINGS.petScale;
+          }
+          localStorage.setItem('hackclaw_compact_topright_v1', '1');
+        }
       } catch {
         // ignore storage restrictions
       }
@@ -318,9 +324,9 @@ export const App: React.FC = () => {
       setUnknownSlangQueue(Array.isArray(savedUnknownSlang) ? savedUnknownSlang : []);
       let initialPetPos = savedPetPos ?? null;
       try {
-        if (!localStorage.getItem('hackclaw_top_right_v1')) {
+        if (!localStorage.getItem('hackclaw_top_right_v2')) {
           initialPetPos = null;
-          localStorage.setItem('hackclaw_top_right_v1', '1');
+          localStorage.setItem('hackclaw_top_right_v2', '1');
         }
       } catch {
         // ignore storage restrictions

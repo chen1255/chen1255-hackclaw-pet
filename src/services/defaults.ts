@@ -43,7 +43,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
   enableTminiBackup: true,
   passwordPollMinutes: 15,
 
-  petScale: 0.9,
+  petScale: 0.72,
   clickThrough: false,
   autoHideInGame: true,
   autoLaunch: false,
