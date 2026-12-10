@@ -14,6 +14,7 @@ import type {
   StreamChatEvent,
   StreamTtsEvent,
   TtsRequestPayload,
+  VoiceCustomRequestPayload,
 } from '../shared/types';
 import type { DataSourceConfig } from '../shared/dataAggregator';
 
@@ -136,6 +137,8 @@ const hackclawBridge = {
     };
   },
   transcribeQwenAsr: (payload: AsrRequestPayload) => ipcRenderer.invoke('ai:asr', payload),
+  manageQwenCustomVoice: (payload: VoiceCustomRequestPayload) =>
+    ipcRenderer.invoke('ai:voice-custom', payload),
   storageRead: <T>(key: string, fallback: T): Promise<T> =>
     ipcRenderer.invoke('storage:read', key, fallback),
   storageWrite: <T>(key: string, value: T): Promise<boolean> =>

@@ -7,16 +7,22 @@ import {
   RefreshCw,
   ShieldAlert,
   Sliders,
+  Sparkles,
   Trash2,
+  Upload,
   Volume2,
+  Wand2,
 } from 'lucide-react';
 import {
   QWEN_VOICE_PROFILES,
+  VOICE_CUSTOM_TARGET_MODELS,
   buildQwenProfileSwitchPatch,
   hasActiveQwenEnvKey,
+  inferTargetModelFromCustomVoiceId,
   isQianwenPaygApiKey,
   isTokenPlanApiKey,
   normalizeTtsVoiceForModel,
+  sanitizeVoicePrefix,
 } from '@shared/qwenProfile';
 import type {
   DisplayInfo,
@@ -25,6 +31,7 @@ import type {
   ToxicLevel,
   UserSettings,
   VadTelemetry,
+  VoiceCustomItem,
 } from '@shared/types';
 import { AdaptiveVoiceDetector } from '@shared/vadDetector';
 import { isElectronEnv, runtimeBridge } from '../services/bridge';
@@ -69,8 +76,36 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   const [calibrating, setCalibrating] = useState(false);
   const [calibrationMsg, setCalibrationMsg] = useState<string | null>(null);
 
+  const [studioMode, setStudioMode] = useState<'clone' | 'design'>('clone');
+  const [customTargetModel, setCustomTargetModel] = useState<string>('cosyvoice-v3.5-plus');
+  const [customPrefix, setCustomPrefix] = useState<string>('hackclaw');
+  const [cloneFileName, setCloneFileName] = useState<string>('');
+  const [cloneAudioDataUrl, setCloneAudioDataUrl] = useState<string>('');
+  const [cloneAudioUrlInput, setCloneAudioUrlInput] = useState<string>('');
+  const [clonePreprocess, setClonePreprocess] = useState<boolean>(false);
+  const [designPrompt, setDesignPrompt] = useState<string>(
+    '二十岁左右的活泼灵动年轻女声，声线清亮有辨识度，说话自然松弛带点俏皮笑意，像爱玩射击游戏的女生开黑搭子，完全没有播音腔',
+  );
+  const [designPreviewText, setDesignPreviewText] = useState<string>(
+    '卧槽这波直接出了个大红，快塞进保险箱里，这把咱们稳稳撤离赚麻了！',
+  );
+  const [designPreviewAudio, setDesignPreviewAudio] = useState<string>('');
+  const [lastDesignedVoice, setLastDesignedVoice] = useState<{
+    voiceId: string;
+    targetModel: string;
+    status: string;
+  } | null>(null);
+  const [customVoices, setCustomVoices] = useState<VoiceCustomItem[]>([]);
+  const [studioBusy, setStudioBusy] = useState<boolean>(false);
+  const [studioStatus, setStudioStatus] = useState<string>('');
+  const [studioError, setStudioError] = useState<string>('');
+
   const micTestCleanupRef = useRef<(() => void) | null>(null);
   const micTestDetectorRef = useRef<AdaptiveVoiceDetector | null>(null);
+  const studioMountedRef = useRef(true);
+  const clonePollCancelRef = useRef(false);
+  const previewAudioRef = useRef<HTMLAudioElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const refreshDisplays = async () => {
     if (!inElectron) return;
@@ -98,18 +133,290 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
     }
   };
 
+  const buildCustomSettingsPayload = () => ({
+    dashscopeApiKey: settings.dashscopeApiKey,
+    dashscopeTokenPlanApiKey: settings.dashscopeTokenPlanApiKey,
+    dashscopeRegion: settings.dashscopeRegion,
+    dashscopeCustomUrl: settings.dashscopeCustomUrl,
+    qwenVoiceProfile: settings.qwenVoiceProfile,
+  });
+
+  const playPreviewDataUrl = (dataUrl?: string) => {
+    if (!dataUrl) return;
+    try {
+      previewAudioRef.current?.pause();
+      const audio = new Audio(dataUrl);
+      audio.volume = Math.max(0.1, Math.min(1, settings.ttsVolume ?? 0.85));
+      previewAudioRef.current = audio;
+      void audio.play().catch(() => {});
+    } catch {
+      // ignore playback restrictions
+    }
+  };
+
+  const refreshCustomVoices = async (quiet = false) => {
+    setStudioError('');
+    try {
+      const res = await runtimeBridge.manageQwenCustomVoice({
+        action: 'list_voice',
+        pageIndex: 0,
+        pageSize: 20,
+        settings: buildCustomSettingsPayload(),
+      });
+      if (!studioMountedRef.current) return;
+      if (res.ok) {
+        setCustomVoices(res.voices || []);
+        if (!quiet) {
+          setStudioStatus(`已同步云端专属音色，共 ${(res.voices || []).length} 个`);
+        }
+      } else if (!quiet) {
+        setStudioError(res.error || '查询云端音色列表失败');
+      }
+    } catch (err) {
+      if (!quiet && studioMountedRef.current) {
+        setStudioError(err instanceof Error ? err.message : String(err));
+      }
+    }
+  };
+
+  const applyCustomVoiceAndTest = (voiceId: string, modelHint?: string) => {
+    const targetModel =
+      modelHint?.trim() || inferTargetModelFromCustomVoiceId(voiceId) || customTargetModel;
+    const patch: Partial<UserSettings> = {
+      qwenVoiceProfile: 'prod_31_flash',
+      ttsModel: targetModel,
+      ttsModel31: targetModel,
+      ttsVoiceId: voiceId,
+      ttsVoiceId31: voiceId,
+      ttsWsUrl: QWEN_VOICE_PROFILES.prod_31_flash.ttsWsUrl,
+      asrModel: QWEN_VOICE_PROFILES.prod_31_flash.asrModel,
+    };
+    onUpdateSettings(patch);
+    onTestVoice(patch);
+  };
+
+  const handlePickCloneFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (file.size > 10 * 1024 * 1024) {
+      setStudioError('音频文件超过 10MB，请裁切到 10～20 秒干净人声后再试');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (!studioMountedRef.current) return;
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      if (!result.startsWith('data:audio/')) {
+        setStudioError('未能读取音频内容，请选择 WAV / MP3 / M4A / OGG 格式文件');
+        return;
+      }
+      setStudioError('');
+      setCloneAudioDataUrl(result);
+      setCloneFileName(`${file.name} (${(file.size / 1024).toFixed(0)} KB)`);
+    };
+    reader.onerror = () => {
+      if (studioMountedRef.current) {
+        setStudioError('读取本地音频失败，请检查文件权限');
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleCreateCloneVoice = async () => {
+    const audioInput = cloneAudioDataUrl || cloneAudioUrlInput.trim();
+    if (!audioInput) {
+      setStudioError('请先上传 10～20 秒本地干声，或填写公网可访问的音频直链');
+      return;
+    }
+    setStudioBusy(true);
+    setStudioError('');
+    clonePollCancelRef.current = false;
+    const cleanPrefix = sanitizeVoicePrefix(customPrefix);
+    setStudioStatus(`正在提交声音复刻（目标模型 ${customTargetModel}，前缀 ${cleanPrefix}）…`);
+
+    try {
+      const createRes = await runtimeBridge.manageQwenCustomVoice({
+        action: 'create_voice',
+        targetModel: customTargetModel,
+        prefix: cleanPrefix,
+        audio: audioInput,
+        languageHints: ['zh'],
+        enablePreprocess: clonePreprocess,
+        settings: buildCustomSettingsPayload(),
+      });
+      if (!studioMountedRef.current) return;
+      if (!createRes.ok || !createRes.voiceId) {
+        setStudioError(createRes.error || '提交声音复刻失败');
+        setStudioStatus('');
+        return;
+      }
+
+      const newVoiceId = createRes.voiceId;
+      setStudioStatus(`已提交复刻：${newVoiceId}，正在等待云端训练与审核完成…`);
+
+      let finalStatus = createRes.status || 'DEPLOYING';
+      for (let attempt = 1; attempt <= 30; attempt += 1) {
+        if (clonePollCancelRef.current || !studioMountedRef.current) return;
+        const queryRes = await runtimeBridge.manageQwenCustomVoice({
+          action: 'query_voice',
+          voiceId: newVoiceId,
+          settings: buildCustomSettingsPayload(),
+        });
+        if (!studioMountedRef.current) return;
+        if (queryRes.ok && queryRes.status) {
+          finalStatus = queryRes.status;
+          setStudioStatus(`复刻训练中（第 ${attempt}/30 次查询）：${newVoiceId} -> ${finalStatus}`);
+          if (finalStatus === 'OK') {
+            break;
+          }
+          if (finalStatus === 'UNDEPLOYED') {
+            setStudioError(`音色未通过审核（UNDEPLOYED）：${newVoiceId}，请更换干净无背景音乐的 10～20 秒干声重试`);
+            void refreshCustomVoices(true);
+            return;
+          }
+        }
+        await new Promise((r) => setTimeout(r, 4000));
+      }
+
+      await refreshCustomVoices(true);
+      if (!studioMountedRef.current) return;
+      if (finalStatus === 'OK') {
+        setStudioStatus(`复刻成功！已自动启用 ${newVoiceId} 并播放试听`);
+        applyCustomVoiceAndTest(newVoiceId, customTargetModel);
+      } else {
+        setStudioStatus(`音色仍在云端处理中（${finalStatus}），稍后点右上角「刷新云端音色」即可应用：${newVoiceId}`);
+      }
+    } catch (err) {
+      if (studioMountedRef.current) {
+        setStudioError(err instanceof Error ? err.message : String(err));
+      }
+    } finally {
+      if (studioMountedRef.current) {
+        setStudioBusy(false);
+      }
+    }
+  };
+
+  const handleDesignVoice = async () => {
+    setStudioBusy(true);
+    setStudioError('');
+    clonePollCancelRef.current = false;
+    const cleanPrefix = sanitizeVoicePrefix(customPrefix);
+    setStudioStatus(`正在按描述捏制专属音色（${customTargetModel}）并生成试听…`);
+
+    try {
+      const res = await runtimeBridge.manageQwenCustomVoice({
+        action: 'design_voice',
+        targetModel: customTargetModel,
+        prefix: cleanPrefix,
+        voicePrompt: designPrompt,
+        previewText: designPreviewText,
+        languageHints: ['zh'],
+        settings: buildCustomSettingsPayload(),
+      });
+      if (!studioMountedRef.current) return;
+      if (!res.ok || !res.voiceId) {
+        setStudioError(res.error || '文字捏音色失败');
+        setStudioStatus('');
+        return;
+      }
+
+      if (res.previewAudioDataUrl) {
+        setDesignPreviewAudio(res.previewAudioDataUrl);
+        playPreviewDataUrl(res.previewAudioDataUrl);
+      }
+
+      let finalStatus = res.status || 'DEPLOYING';
+      if (finalStatus !== 'OK') {
+        for (let attempt = 1; attempt <= 10; attempt += 1) {
+          if (clonePollCancelRef.current || !studioMountedRef.current) return;
+          const queryRes = await runtimeBridge.manageQwenCustomVoice({
+            action: 'query_voice',
+            voiceId: res.voiceId,
+            settings: buildCustomSettingsPayload(),
+          });
+          if (queryRes.ok && queryRes.status) {
+            finalStatus = queryRes.status;
+            if (finalStatus === 'OK' || finalStatus === 'UNDEPLOYED') break;
+          }
+          await new Promise((r) => setTimeout(r, 2500));
+        }
+      }
+
+      if (!studioMountedRef.current) return;
+      setLastDesignedVoice({
+        voiceId: res.voiceId,
+        targetModel: res.targetModel || customTargetModel,
+        status: finalStatus,
+      });
+      await refreshCustomVoices(true);
+      if (finalStatus === 'OK') {
+        setStudioStatus(`音色已捏好并自动试听！满意可点下方「应用此设计音色」：${res.voiceId}`);
+      } else {
+        setStudioStatus(`预览音色已生成（当前状态 ${finalStatus}），稍后点刷新即可应用：${res.voiceId}`);
+      }
+    } catch (err) {
+      if (studioMountedRef.current) {
+        setStudioError(err instanceof Error ? err.message : String(err));
+      }
+    } finally {
+      if (studioMountedRef.current) {
+        setStudioBusy(false);
+      }
+    }
+  };
+
+  const handleDeleteCustomVoice = async (voiceId: string) => {
+    setStudioBusy(true);
+    setStudioError('');
+    try {
+      const res = await runtimeBridge.manageQwenCustomVoice({
+        action: 'delete_voice',
+        voiceId,
+        settings: buildCustomSettingsPayload(),
+      });
+      if (!studioMountedRef.current) return;
+      if (res.ok) {
+        setStudioStatus(`已从云端删除音色：${voiceId}`);
+        await refreshCustomVoices(true);
+      } else {
+        setStudioError(res.error || '删除音色失败');
+      }
+    } catch (err) {
+      if (studioMountedRef.current) {
+        setStudioError(err instanceof Error ? err.message : String(err));
+      }
+    } finally {
+      if (studioMountedRef.current) {
+        setStudioBusy(false);
+      }
+    }
+  };
+
   useEffect(() => {
+    studioMountedRef.current = true;
     void refreshDisplays();
     void refreshMics();
     const unsub = voiceEngine.subscribeVadTelemetry((t) => {
       setVadTelemetry(t);
     });
     return () => {
+      studioMountedRef.current = false;
+      clonePollCancelRef.current = true;
+      previewAudioRef.current?.pause();
       unsub();
       micTestCleanupRef.current?.();
       micTestCleanupRef.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    if (has31PaygKey) {
+      void refreshCustomVoices(true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [has31PaygKey]);
 
   useEffect(() => {
     micTestDetectorRef.current?.setSensitivity(settings.handsFreeSensitivity ?? 'normal');
@@ -607,7 +914,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                   };
                   if (nextModel.startsWith('qwen-audio-3.0-')) {
                     patch.ttsVoiceId30 = normalizedVoice;
-                  } else if (nextModel.startsWith('qwen-audio-3.1-')) {
+                  } else {
+                    patch.ttsModel31 = nextModel;
                     patch.ttsVoiceId31 = normalizedVoice;
                   }
                   onUpdateSettings(patch);
@@ -616,6 +924,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 <option value="qwen-audio-3.0-tts-plus">qwen-audio-3.0-tts-plus（3.0 套餐训练推荐）</option>
                 <option value="qwen-audio-3.1-tts-flash">qwen-audio-3.1-tts-flash（3.1 极速实测推荐）</option>
                 <option value="qwen-audio-3.1-tts-plus">qwen-audio-3.1-tts-plus（WS 高质）</option>
+                <option value="cosyvoice-v3.5-plus">cosyvoice-v3.5-plus（声音复刻 / 角色音色旗舰推荐）</option>
+                <option value="cosyvoice-v3.5-flash">cosyvoice-v3.5-flash（声音复刻 / 低延迟极速）</option>
                 <option value="cosyvoice-v3-plus">cosyvoice-v3-plus（WS 复刻兼容）</option>
                 <option value="qwen3-tts-flash">qwen3-tts-flash（HTTP）</option>
                 <option value="qwen3-tts-vc-flash">qwen3-tts-vc-flash（HTTP 复刻）</option>
@@ -663,13 +973,14 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     className={`voice-preset-pill ${isActive ? 'active' : ''}`}
                     onClick={() => {
                       const patch: Partial<UserSettings> = {
+                        ttsModel: activeProfileCfg.ttsModel,
                         ttsVoiceId: preset.id,
                         ...(activeProfile === 'train_30_plan'
                           ? { ttsVoiceId30: preset.id }
-                          : { ttsVoiceId31: preset.id }),
+                          : { ttsVoiceId31: preset.id, ttsModel31: activeProfileCfg.ttsModel }),
                       };
                       onUpdateSettings(patch);
-                      onTestVoice({ ttsVoiceId: preset.id });
+                      onTestVoice(patch);
                     }}
                   >
                     <span className="voice-preset-name">
@@ -690,12 +1001,20 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 value={settings.ttsVoiceId}
                 onChange={(e) => {
                   const val = e.target.value;
-                  onUpdateSettings({
+                  const inferredModel = inferTargetModelFromCustomVoiceId(val);
+                  const patch: Partial<UserSettings> = {
                     ttsVoiceId: val,
                     ...(activeProfile === 'train_30_plan'
                       ? { ttsVoiceId30: val }
                       : { ttsVoiceId31: val }),
-                  });
+                  };
+                  if (inferredModel) {
+                    patch.ttsModel = inferredModel;
+                    if (!inferredModel.startsWith('qwen-audio-3.0-')) {
+                      patch.ttsModel31 = inferredModel;
+                    }
+                  }
+                  onUpdateSettings(patch);
                 }}
                 placeholder={activeProfileCfg.defaultVoiceId}
               />
@@ -708,6 +1027,277 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 onChange={(e) => onUpdateSettings({ asrModel: e.target.value })}
               />
             </div>
+          </div>
+
+          <div className="voice-studio-box">
+            <div className="voice-studio-head">
+              <div className="voice-studio-title">
+                <Sparkles size={13} color="var(--accent-teal)" />
+                <span>专属角色音色工坊（声音复刻 · 文字捏音色）</span>
+              </div>
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <span className="voice-profile-badge">按量 Key · 约 ¥0.01/次</span>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  style={{ padding: '3px 8px', fontSize: 11 }}
+                  disabled={studioBusy}
+                  onClick={() => void refreshCustomVoices(false)}
+                >
+                  <RefreshCw size={11} />
+                  <span>刷新云端音色</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="field-inline">
+              <div className="field-row">
+                <label className="field-label">复刻 / 设计驱动模型</label>
+                <select
+                  className="select"
+                  value={customTargetModel}
+                  onChange={(e) => setCustomTargetModel(e.target.value)}
+                >
+                  {VOICE_CUSTOM_TARGET_MODELS.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="field-row">
+                <label className="field-label">音色名称前缀（限小写字母/数字，≤10 位）</label>
+                <input
+                  className="input mono"
+                  maxLength={10}
+                  value={customPrefix}
+                  onChange={(e) => setCustomPrefix(e.target.value)}
+                  onBlur={() => setCustomPrefix(sanitizeVoicePrefix(customPrefix))}
+                  placeholder="hackclaw"
+                />
+              </div>
+            </div>
+
+            <div className="voice-studio-tabs" role="tablist" aria-label="专属音色制作方式">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={studioMode === 'clone'}
+                className={`voice-studio-tab ${studioMode === 'clone' ? 'active' : ''}`}
+                onClick={() => setStudioMode('clone')}
+              >
+                <Upload size={12} />
+                <span>上传干声复刻（10–20s）</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={studioMode === 'design'}
+                className={`voice-studio-tab ${studioMode === 'design' ? 'active' : ''}`}
+                onClick={() => setStudioMode('design')}
+              >
+                <Wand2 size={12} />
+                <span>文字描述捏音色</span>
+              </button>
+            </div>
+
+            {studioMode === 'clone' ? (
+              <div className="field-grid">
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="audio/*,.wav,.mp3,.m4a,.ogg,.flac"
+                  style={{ display: 'none' }}
+                  onChange={handlePickCloneFile}
+                />
+                <div className="voice-upload-row">
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    style={{ padding: '5px 10px', fontSize: 11.5 }}
+                    disabled={studioBusy}
+                    onClick={() => fileInputRef.current?.click()}
+                  >
+                    <Upload size={12} />
+                    <span>选择本地干声音频</span>
+                  </button>
+                  {cloneFileName ? (
+                    <>
+                      <span className="mono" style={{ fontSize: 11, color: '#6ee7b7' }}>
+                        已选：{cloneFileName}
+                      </span>
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        style={{ padding: '2px 7px', fontSize: 10.5 }}
+                        onClick={() => {
+                          setCloneFileName('');
+                          setCloneAudioDataUrl('');
+                        }}
+                      >
+                        清除
+                      </button>
+                    </>
+                  ) : (
+                    <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                      推荐 10～20 秒干净单人干声（WAV / MP3 / M4A，≤ 10MB）
+                    </span>
+                  )}
+                </div>
+
+                {!cloneAudioDataUrl && (
+                  <div className="field-row">
+                    <label className="field-label">或填写公网可访问的音频直链 URL（选填）</label>
+                    <input
+                      className="input mono"
+                      value={cloneAudioUrlInput}
+                      onChange={(e) => setCloneAudioUrlInput(e.target.value)}
+                      placeholder="https://.../sample.wav"
+                    />
+                  </div>
+                )}
+
+                <label className="toggle-row">
+                  <span>参考音频含轻微底噪/环境声时，开启云端降噪增强预处理</span>
+                  <input
+                    type="checkbox"
+                    checked={clonePreprocess}
+                    onChange={(e) => setClonePreprocess(e.target.checked)}
+                  />
+                </label>
+
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={studioBusy || (!cloneAudioDataUrl && !cloneAudioUrlInput.trim())}
+                  onClick={() => void handleCreateCloneVoice()}
+                >
+                  <Sparkles size={13} />
+                  <span>{studioBusy ? '正在复刻训练中…' : '一键复刻并等待生效试听'}</span>
+                </button>
+              </div>
+            ) : (
+              <div className="field-grid">
+                <div className="field-row">
+                  <label className="field-label">声音人设描述（中文/英文，≤ 500 字）</label>
+                  <textarea
+                    className="input"
+                    rows={2}
+                    maxLength={500}
+                    style={{ resize: 'vertical', minHeight: 54 }}
+                    value={designPrompt}
+                    onChange={(e) => setDesignPrompt(e.target.value)}
+                  />
+                </div>
+                <div className="field-row">
+                  <label className="field-label">试听预览文本（15～200 字）</label>
+                  <input
+                    className="input"
+                    maxLength={200}
+                    value={designPreviewText}
+                    onChange={(e) => setDesignPreviewText(e.target.value)}
+                  />
+                </div>
+                <div className="voice-upload-row">
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={studioBusy}
+                    onClick={() => void handleDesignVoice()}
+                  >
+                    <Wand2 size={13} />
+                    <span>{studioBusy ? '正在捏制音色…' : '文字捏音色并试听'}</span>
+                  </button>
+                  {designPreviewAudio && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      onClick={() => playPreviewDataUrl(designPreviewAudio)}
+                    >
+                      重播预览
+                    </button>
+                  )}
+                  {lastDesignedVoice && lastDesignedVoice.status === 'OK' && (
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      onClick={() =>
+                        applyCustomVoiceAndTest(
+                          lastDesignedVoice.voiceId,
+                          lastDesignedVoice.targetModel,
+                        )
+                      }
+                    >
+                      应用此设计音色
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {studioStatus && <div className="voice-studio-status">{studioStatus}</div>}
+            {studioError && <div className="voice-studio-error">{studioError}</div>}
+
+            {customVoices.length > 0 && (
+              <div className="field-row">
+                <label className="field-label">
+                  云端已保存的专属音色（{customVoices.length} 个 · 自动匹配对应模型）
+                </label>
+                <div className="voice-custom-list">
+                  {customVoices.map((v) => {
+                    const isSelected = settings.ttsVoiceId === v.voiceId;
+                    const resolvedModel =
+                      v.targetModel || inferTargetModelFromCustomVoiceId(v.voiceId) || 'cosyvoice-v3.5-plus';
+                    const isReady = v.status === 'OK';
+                    const isFailed = v.status === 'UNDEPLOYED';
+                    return (
+                      <div
+                        key={v.voiceId}
+                        className={`voice-custom-item ${isSelected ? 'active' : ''}`}
+                      >
+                        <div className="voice-custom-meta">
+                          <div className="voice-custom-id mono" title={v.voiceId}>
+                            {v.voiceId} {isSelected ? '✓' : ''}
+                          </div>
+                          <div className="voice-custom-sub">
+                            <span>{resolvedModel}</span>
+                            <span
+                              className={`status-badge ${
+                                isReady ? 'verified' : isFailed ? 'danger' : 'manual'
+                              }`}
+                            >
+                              {v.status}
+                            </span>
+                            {v.gmtCreate && <span>{v.gmtCreate}</span>}
+                          </div>
+                        </div>
+                        <div className="voice-custom-actions">
+                          <button
+                            type="button"
+                            className="btn btn-primary"
+                            style={{ padding: '3px 8px', fontSize: 10.5 }}
+                            disabled={studioBusy || !isReady}
+                            onClick={() => applyCustomVoiceAndTest(v.voiceId, resolvedModel)}
+                          >
+                            应用并试听
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            style={{ padding: '3px 7px', fontSize: 10.5 }}
+                            disabled={studioBusy}
+                            onClick={() => void handleDeleteCustomVoice(v.voiceId)}
+                            title="删除该云端音色"
+                          >
+                            <Trash2 size={11} />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
 
           <label className="toggle-row">

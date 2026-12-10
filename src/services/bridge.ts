@@ -13,6 +13,8 @@ import type {
   StreamChatEvent,
   StreamTtsEvent,
   TtsRequestPayload,
+  VoiceCustomRequestPayload,
+  VoiceCustomResponse,
 } from '@shared/types';
 import type { DataSourceConfig } from '@shared/dataAggregator';
 
@@ -49,6 +51,7 @@ interface ElectronBridgeApi {
     done: Promise<void>;
   } | null>;
   transcribeQwenAsr: (payload: AsrRequestPayload) => Promise<any>;
+  manageQwenCustomVoice?: (payload: VoiceCustomRequestPayload) => Promise<VoiceCustomResponse>;
   storageRead: <T>(key: string, fallback: T) => Promise<T>;
   storageWrite: <T>(key: string, value: T) => Promise<boolean>;
   storageClear: (keys: string[]) => Promise<boolean>;
@@ -461,6 +464,27 @@ export const runtimeBridge = {
       return eb.transcribeQwenAsr(payload);
     }
     const resp = await fetch('/api/asr', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const text = await resp.text();
+    try {
+      return JSON.parse(text);
+    } catch {
+      return {
+        ok: false,
+        error: `HTTP ${resp.status} 非 JSON 响应: ${text.slice(0, 80)}`,
+      };
+    }
+  },
+
+  async manageQwenCustomVoice(payload: VoiceCustomRequestPayload): Promise<VoiceCustomResponse> {
+    const eb = getElectronBridge();
+    if (eb?.manageQwenCustomVoice) {
+      return eb.manageQwenCustomVoice(payload);
+    }
+    const resp = await fetch('/api/voice-custom', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),

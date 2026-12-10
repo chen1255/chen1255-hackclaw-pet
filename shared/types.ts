@@ -281,6 +281,7 @@ export interface UserSettings {
   ttsVoiceId: string;
   ttsVoiceId30: string;
   ttsVoiceId31: string;
+  ttsModel31?: string;
   ttsEnableEmotionInstruction: boolean;
   asrModel: string;
   ttsEnabled: boolean;
@@ -488,4 +489,51 @@ export interface AsrRequestPayload {
     qwenVoiceProfile?: QwenVoiceProfileId;
     dashscopeTokenPlanApiKey?: string;
   };
+}
+
+export type VoiceCustomTargetModel =
+  | 'cosyvoice-v3.5-plus'
+  | 'cosyvoice-v3.5-flash'
+  | 'qwen-audio-3.1-tts-plus'
+  | 'qwen-audio-3.1-tts-flash';
+
+export interface VoiceCustomItem {
+  voiceId: string;
+  targetModel?: string;
+  status: 'OK' | 'DEPLOYING' | 'UNDEPLOYED' | string;
+  gmtCreate?: string;
+  gmtModified?: string;
+  resourceLink?: string;
+  voicePrompt?: string;
+  previewText?: string;
+}
+
+export interface VoiceCustomRequestPayload {
+  action: 'create_voice' | 'design_voice' | 'query_voice' | 'list_voice' | 'delete_voice';
+  targetModel?: string;
+  prefix?: string;
+  audio?: string;
+  voicePrompt?: string;
+  previewText?: string;
+  languageHints?: string[];
+  enablePreprocess?: boolean;
+  voiceId?: string;
+  pageIndex?: number;
+  pageSize?: number;
+  settings: Pick<UserSettings, 'dashscopeApiKey' | 'dashscopeRegion' | 'dashscopeCustomUrl'> & {
+    dashscopeTokenPlanApiKey?: string;
+    qwenVoiceProfile?: QwenVoiceProfileId;
+  };
+}
+
+export interface VoiceCustomResponse {
+  ok: boolean;
+  requestId?: string;
+  voiceId?: string;
+  targetModel?: string;
+  status?: string;
+  voice?: VoiceCustomItem;
+  voices?: VoiceCustomItem[];
+  previewAudioDataUrl?: string;
+  error?: string;
 }

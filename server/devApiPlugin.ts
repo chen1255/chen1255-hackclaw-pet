@@ -9,6 +9,7 @@ import {
   callQwenAsr,
   callQwenAudioWsTtsStream,
   callQwenTts,
+  callQwenVoiceCustomization,
 } from '../shared/aiClient';
 
 async function readJsonBody(req: IncomingMessage): Promise<any> {
@@ -136,6 +137,15 @@ export function hackclawDevApiPlugin(): Plugin {
           if (req.url === '/api/asr' && req.method === 'POST') {
             const body = await readJsonBody(req);
             const result = await callQwenAsr(body);
+            return sendJson(res, 200, result);
+          }
+
+          if (req.url === '/api/voice-custom' && req.method === 'POST') {
+            const body = await readJsonBody(req);
+            const result = await callQwenVoiceCustomization(body);
+            if (!result.ok) {
+              console.error('[hackclaw-api] /api/voice-custom failed:', result.error);
+            }
             return sendJson(res, 200, result);
           }
 

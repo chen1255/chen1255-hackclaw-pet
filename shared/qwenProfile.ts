@@ -107,6 +107,40 @@ export function hasActiveQwenEnvKey(
   return Boolean(envStatus.hasEnvDashscopeKey);
 }
 
+export const VOICE_CUSTOM_TARGET_MODELS: ReadonlyArray<{ id: string; label: string }> = [
+  { id: 'cosyvoice-v3.5-plus', label: 'cosyvoice-v3.5-plus（复刻 / 捏音色旗舰推荐）' },
+  { id: 'cosyvoice-v3.5-flash', label: 'cosyvoice-v3.5-flash（复刻 / 低延迟极速）' },
+  { id: 'qwen-audio-3.1-tts-plus', label: 'qwen-audio-3.1-tts-plus（3.1 精品复刻）' },
+  { id: 'qwen-audio-3.1-tts-flash', label: 'qwen-audio-3.1-tts-flash（3.1 极速复刻）' },
+];
+
+export function sanitizeVoicePrefix(raw?: string): string {
+  const cleaned = (raw || '').replace(/[^a-zA-Z0-9]/g, '').toLowerCase().slice(0, 10);
+  return cleaned || 'hackclaw';
+}
+
+const KNOWN_CUSTOM_TARGET_MODELS = [
+  'cosyvoice-v3.5-plus',
+  'cosyvoice-v3.5-flash',
+  'cosyvoice-v3-plus',
+  'cosyvoice-v3-flash',
+  'qwen-audio-3.1-tts-plus',
+  'qwen-audio-3.1-tts-flash',
+  'qwen-audio-3.0-tts-plus',
+  'qwen-audio-3.0-tts-flash',
+] as const;
+
+export function inferTargetModelFromCustomVoiceId(voiceId?: string | null): string | null {
+  const clean = voiceId?.trim().toLowerCase() || '';
+  if (!clean) return null;
+  for (const model of KNOWN_CUSTOM_TARGET_MODELS) {
+    if (clean.startsWith(`${model}-`)) {
+      return model;
+    }
+  }
+  return null;
+}
+
 export function normalizeTtsModelForKey(model: string, apiKey?: string | null): string {
   if (isTokenPlanApiKey(apiKey)) {
     return 'qwen-audio-3.0-tts-plus';
@@ -117,6 +151,10 @@ export function normalizeTtsModelForKey(model: string, apiKey?: string | null): 
 export function normalizeTtsVoiceForModel(voice: string, model: string): string {
   const cleanVoice = voice.trim();
   const cleanModel = model.trim().toLowerCase();
+
+  if (cleanVoice && cleanModel && cleanVoice.toLowerCase().startsWith(`${cleanModel}-`)) {
+    return cleanVoice;
+  }
 
   if (cleanModel === 'qwen-audio-3.0-tts-plus') {
     if (
@@ -196,6 +234,19 @@ export function normalizeTtsVoiceForModel(voice: string, model: string): string 
     return cleanVoice;
   }
 
+  if (cleanModel.startsWith('cosyvoice-')) {
+    if (
+      !cleanVoice ||
+      cleanVoice === 'Cherry' ||
+      cleanVoice.endsWith('_v3.1') ||
+      cleanVoice.endsWith('_v3.6') ||
+      cleanVoice.startsWith('qwen-audio-')
+    ) {
+      return 'longanyang';
+    }
+    return cleanVoice;
+  }
+
   if (cleanModel.startsWith('qwen3-tts')) {
     if (!cleanVoice || cleanVoice.includes('_v3')) return 'Cherry';
     return cleanVoice;
@@ -205,7 +256,8 @@ export function normalizeTtsVoiceForModel(voice: string, model: string): string 
 }
 
 export function buildQwenProfileSwitchPatch(
-  current: Pick<UserSettings, 'qwenVoiceProfile' | 'ttsVoiceId' | 'ttsVoiceId30' | 'ttsVoiceId31'>,
+  current: Pick<UserSettings, 'qwenVoiceProfile' | 'ttsVoiceId' | 'ttsVoiceId30' | 'ttsVoiceId31'> &
+    Partial<Pick<UserSettings, 'ttsModel' | 'ttsModel31'>>,
   target: QwenVoiceProfileId,
 ): Partial<UserSettings> {
   const currentProfile: QwenVoiceProfileId = current.qwenVoiceProfile || 'train_30_plan';
@@ -219,22 +271,33 @@ export function buildQwenProfileSwitchPatch(
           'qwen-audio-3.0-tts-plus',
         );
 
+  const rememberedModel31 =
+    currentProfile === 'prod_31_flash' &&
+    current.ttsModel?.trim() &&
+    !current.ttsModel.trim().startsWith('qwen-audio-3.0-')
+      ? current.ttsModel.trim()
+      : current.ttsModel31?.trim() ||
+        inferTargetModelFromCustomVoiceId(current.ttsVoiceId31) ||
+        QWEN_VOICE_PROFILES.prod_31_flash.ttsModel;
+
   const remembered31 =
     currentProfile === 'prod_31_flash'
-      ? normalizeTtsVoiceForModel(current.ttsVoiceId || current.ttsVoiceId31, 'qwen-audio-3.1-tts-flash')
+      ? normalizeTtsVoiceForModel(current.ttsVoiceId || current.ttsVoiceId31, rememberedModel31)
       : normalizeTtsVoiceForModel(
           current.ttsVoiceId31 || QWEN_VOICE_PROFILES.prod_31_flash.defaultVoiceId,
-          'qwen-audio-3.1-tts-flash',
+          rememberedModel31,
         );
 
   const nextVoice = target === 'train_30_plan' ? remembered30 : remembered31;
+  const nextModel = target === 'train_30_plan' ? cfg.ttsModel : rememberedModel31;
 
   return {
     qwenVoiceProfile: target,
-    ttsModel: cfg.ttsModel,
+    ttsModel: nextModel,
     ttsVoiceId: nextVoice,
     ttsVoiceId30: remembered30,
     ttsVoiceId31: remembered31,
+    ttsModel31: rememberedModel31,
     asrModel: cfg.asrModel,
     ttsWsUrl: cfg.ttsWsUrl,
   };

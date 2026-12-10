@@ -10,6 +10,7 @@ import {
   callQwenAsr,
   callQwenAudioWsTtsStream,
   callQwenTts,
+  callQwenVoiceCustomization,
   createQwenAudioWsDuplexSession,
 } from '../shared/aiClient';
 import { checkDeltaForceProcess, disposeProcessMonitor } from './processMonitor';
@@ -22,6 +23,7 @@ import type {
   QwenTtsDuplexStartPayload,
   ScreenCaptureOptions,
   TtsRequestPayload,
+  VoiceCustomRequestPayload,
 } from '../shared/types';
 
 loadLocalEnvFiles([process.cwd(), path.resolve(__dirname, '../..')]);
@@ -418,6 +420,10 @@ function registerIpcHandlers() {
 
   ipcMain.handle('ai:asr', async (_event, payload: AsrRequestPayload) => {
     return callQwenAsr(payload);
+  });
+
+  ipcMain.handle('ai:voice-custom', async (_event, payload: VoiceCustomRequestPayload) => {
+    return callQwenVoiceCustomization(payload);
   });
 
   ipcMain.handle('storage:read', (_event, key: string, fallback: unknown) => {

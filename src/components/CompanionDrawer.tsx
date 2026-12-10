@@ -97,7 +97,7 @@ export const CompanionDrawer: React.FC<CompanionDrawerProps> = (props) => {
     const patch = buildQwenProfileSwitchPatch(props.settings, profile);
     props.onUpdateSettings(patch);
     const cfg = QWEN_VOICE_PROFILES[profile];
-    props.onNotify(`已切至「${cfg.label}」（${cfg.ttsModel} · ${patch.ttsVoiceId}）`);
+    props.onNotify(`已切至「${cfg.label}」（${patch.ttsModel || cfg.ttsModel} · ${patch.ttsVoiceId}）`);
   };
 
   return (

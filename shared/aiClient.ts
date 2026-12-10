@@ -9,13 +9,18 @@ import type {
   StreamChatEvent,
   StreamTtsEvent,
   TtsRequestPayload,
+  VoiceCustomItem,
+  VoiceCustomRequestPayload,
+  VoiceCustomResponse,
 } from './types';
 import {
+  inferTargetModelFromCustomVoiceId,
   isQianwenPaygApiKey,
   isTokenPlanApiKey,
   normalizeTtsModelForKey,
   normalizeTtsVoiceForModel,
   resolveActiveQwenApiKey,
+  sanitizeVoicePrefix,
 } from './qwenProfile';
 import { isNonRetryableTtsError, shouldUseQwenWsTts } from './ttsError';
 export { shouldUseQwenWsTts };
@@ -29,6 +34,7 @@ export function resolveDashScopeHosts(
 ): {
   nativeTtsUrl: string;
   qwenAudioHttpTtsUrl: string;
+  voiceCustomizationUrl: string;
   compatibleChatUrl: string;
   defaultWsUrl: string;
 } {
@@ -38,6 +44,7 @@ export function resolveDashScopeHosts(
     return {
       nativeTtsUrl: `${clean}/api/v1/services/aigc/multimodal-generation/generation`,
       qwenAudioHttpTtsUrl: `${clean}/api/v1/services/audio/tts/SpeechSynthesizer`,
+      voiceCustomizationUrl: `${clean}/api/v1/services/audio/tts/customization`,
       compatibleChatUrl: `${clean}/compatible-mode/v1/chat/completions`,
       defaultWsUrl: wsClean.includes('/api-ws/') ? wsClean : `${wsClean}/api-ws/v1/inference`,
     };
@@ -51,6 +58,7 @@ export function resolveDashScopeHosts(
     return {
       nativeTtsUrl: `${host}/api/v1/services/aigc/multimodal-generation/generation`,
       qwenAudioHttpTtsUrl: `${host}/api/v1/services/audio/tts/SpeechSynthesizer`,
+      voiceCustomizationUrl: `${host}/api/v1/services/audio/tts/customization`,
       compatibleChatUrl: `${host}/compatible-mode/v1/chat/completions`,
       defaultWsUrl: wsHost,
     };
@@ -73,6 +81,7 @@ export function resolveDashScopeHosts(
   return {
     nativeTtsUrl: `${host}/api/v1/services/aigc/multimodal-generation/generation`,
     qwenAudioHttpTtsUrl: `${host}/api/v1/services/audio/tts/SpeechSynthesizer`,
+    voiceCustomizationUrl: `${host}/api/v1/services/audio/tts/customization`,
     compatibleChatUrl: `${host}/compatible-mode/v1/chat/completions`,
     defaultWsUrl: wsHost,
   };
@@ -233,6 +242,7 @@ export function buildQwenWsRunTaskPayload(params: {
   const { finalRate, finalPitch, instruction } = resolveQwenTtsProsodyAndInstruction(params);
   const format = params.format ?? 'mp3';
   const isQwenAudioModel = params.model.trim().toLowerCase().startsWith('qwen-audio-');
+  const isCosyVoice35Model = params.model.trim().toLowerCase().startsWith('cosyvoice-v3.5-');
   const parameters: Record<string, unknown> = {
     text_type: 'PlainText',
     voice: params.voice,
@@ -250,6 +260,8 @@ export function buildQwenWsRunTaskPayload(params: {
     }
     parameters.language_hints = ['zh'];
     parameters.enable_markdown_filter = true;
+  } else if (isCosyVoice35Model && format === 'mp3') {
+    parameters.bit_rate = 256;
   }
 
   if (instruction) {
@@ -2164,4 +2176,243 @@ export function normalizeDeltaForceAsrTranscript(text: string): string {
     .replace(/海爪|害爪/g, '骇爪')
     .replace(/巴克十|巴克斯/g, '巴克什')
     .replace(/杨起家/g, '杨齐家');
+}
+
+function resolveVoiceCustomizationApiKey(
+  settings: VoiceCustomRequestPayload['settings'],
+): string {
+  const directPayg = settings.dashscopeApiKey?.trim() || '';
+  if (directPayg && !isTokenPlanApiKey(directPayg)) {
+    return directPayg;
+  }
+  const envDs = process.env.DASHSCOPE_API_KEY?.trim() || '';
+  if (envDs && !isTokenPlanApiKey(envDs)) {
+    return envDs;
+  }
+  return '';
+}
+
+function normalizeVoiceAudioInput(raw?: string): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return '';
+  return trimmed
+    .replace(/^data:audio\/x-wav;/i, 'data:audio/wav;')
+    .replace(/^data:audio\/mp3;/i, 'data:audio/mpeg;')
+    .replace(/^data:audio\/x-m4a;/i, 'data:audio/mp4;');
+}
+
+/**
+ * Create, design, query, list, or delete custom cloned/designed voices via DashScope / Qianwen
+ * `services/audio/tts/customization` (`voice-enrollment`).
+ */
+export async function callQwenVoiceCustomization(
+  payload: VoiceCustomRequestPayload,
+): Promise<VoiceCustomResponse> {
+  const apiKey = resolveVoiceCustomizationApiKey(payload.settings);
+  if (!apiKey) {
+    return {
+      ok: false,
+      error:
+        '音色复刻/设计需要按量 API Key（sk-ws-... 或 sk-...），请先在上方填写「3.1 按量 API Key」或在 .env.local 配置 DASHSCOPE_API_KEY',
+    };
+  }
+
+  const { voiceCustomizationUrl } = resolveDashScopeHosts(
+    payload.settings.dashscopeRegion || 'beijing',
+    payload.settings.dashscopeCustomUrl,
+    apiKey,
+  );
+
+  const lang = payload.languageHints?.[0]?.trim() || 'zh';
+  let body: Record<string, unknown>;
+
+  if (payload.action === 'create_voice') {
+    const targetModel = payload.targetModel?.trim() || 'cosyvoice-v3.5-plus';
+    const audio = normalizeVoiceAudioInput(payload.audio);
+    if (!audio || (!/^https?:\/\//i.test(audio) && !/^data:audio\//i.test(audio))) {
+      return {
+        ok: false,
+        error: '请上传本地干声音频（WAV / MP3 / M4A 等）或填写公网可访问的音频直链（http/https）',
+      };
+    }
+    const inputObj: Record<string, unknown> = {
+      action: 'create_voice',
+      target_model: targetModel,
+      prefix: sanitizeVoicePrefix(payload.prefix),
+      audio,
+      language_hints: [lang],
+    };
+    if (payload.enablePreprocess) {
+      inputObj.enable_preprocess = true;
+    }
+    body = {
+      model: 'voice-enrollment',
+      input: inputObj,
+    };
+  } else if (payload.action === 'design_voice') {
+    const targetModel = payload.targetModel?.trim() || 'cosyvoice-v3.5-plus';
+    const voicePrompt = (payload.voicePrompt || '').trim();
+    const previewText = (payload.previewText || '').trim();
+    if (!voicePrompt || voicePrompt.length > 500) {
+      return {
+        ok: false,
+        error: '请填写 1～500 字的声音描述文本（例如声线年龄、性格与说话方式）',
+      };
+    }
+    if (previewText.length < 15 || previewText.length > 200) {
+      return {
+        ok: false,
+        error: '预览试听文本长度需在 15～200 字符之间，便于模型试听输出',
+      };
+    }
+    body = {
+      model: 'voice-enrollment',
+      input: {
+        action: 'create_voice',
+        target_model: targetModel,
+        prefix: sanitizeVoicePrefix(payload.prefix),
+        voice_prompt: voicePrompt,
+        preview_text: previewText,
+        language_hints: [lang],
+      },
+      parameters: {
+        sample_rate: 24000,
+        response_format: 'wav',
+      },
+    };
+  } else if (payload.action === 'query_voice') {
+    const voiceId = (payload.voiceId || '').trim();
+    if (!voiceId) {
+      return { ok: false, error: '缺少要查询的 voiceId' };
+    }
+    body = {
+      model: 'voice-enrollment',
+      input: {
+        action: 'query_voice',
+        voice_id: voiceId,
+      },
+    };
+  } else if (payload.action === 'list_voice') {
+    const inputObj: Record<string, unknown> = {
+      action: 'list_voice',
+      page_index: payload.pageIndex ?? 0,
+      page_size: payload.pageSize ?? 20,
+    };
+    if (payload.prefix?.trim()) {
+      inputObj.prefix = sanitizeVoicePrefix(payload.prefix);
+    }
+    body = {
+      model: 'voice-enrollment',
+      input: inputObj,
+    };
+  } else if (payload.action === 'delete_voice') {
+    const voiceId = (payload.voiceId || '').trim();
+    if (!voiceId) {
+      return { ok: false, error: '缺少要删除的 voiceId' };
+    }
+    body = {
+      model: 'voice-enrollment',
+      input: {
+        action: 'delete_voice',
+        voice_id: voiceId,
+      },
+    };
+  } else {
+    return { ok: false, error: `不支持的音色定制操作: ${String(payload.action)}` };
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 45000);
+
+  try {
+    const resp = await fetch(voiceCustomizationUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+
+    const data = (await resp.json().catch(() => null)) as Record<string, any> | null;
+    if (!resp.ok || data?.code) {
+      const codePrefix = data?.code ? `[${data.code}] ` : '';
+      const errMsg = data?.message || data?.error?.message || `HTTP ${resp.status}`;
+      return {
+        ok: false,
+        requestId: data?.request_id,
+        error: `音色定制接口失败: ${codePrefix}${errMsg}`,
+      };
+    }
+
+    const out = (data?.output || {}) as Record<string, any>;
+    const rawList = Array.isArray(out.voice_list) ? (out.voice_list as Array<Record<string, any>>) : null;
+    const voices: VoiceCustomItem[] | undefined = rawList
+      ? rawList
+          .filter((item) => typeof item?.voice_id === 'string' && item.voice_id.trim())
+          .map((item) => ({
+            voiceId: String(item.voice_id),
+            targetModel:
+              (typeof item.target_model === 'string' && item.target_model) ||
+              inferTargetModelFromCustomVoiceId(item.voice_id) ||
+              undefined,
+            status: typeof item.status === 'string' ? item.status : 'OK',
+            gmtCreate: typeof item.gmt_create === 'string' ? item.gmt_create : undefined,
+            gmtModified: typeof item.gmt_modified === 'string' ? item.gmt_modified : undefined,
+            resourceLink: typeof item.resource_link === 'string' ? item.resource_link : undefined,
+            voicePrompt: typeof item.voice_prompt === 'string' ? item.voice_prompt : undefined,
+            previewText: typeof item.preview_text === 'string' ? item.preview_text : undefined,
+          }))
+      : undefined;
+
+    const returnedVoiceId =
+      (typeof out.voice_id === 'string' && out.voice_id) || payload.voiceId?.trim() || undefined;
+    const returnedTargetModel =
+      (typeof out.target_model === 'string' && out.target_model) ||
+      inferTargetModelFromCustomVoiceId(returnedVoiceId) ||
+      payload.targetModel?.trim() ||
+      undefined;
+    const returnedStatus = typeof out.status === 'string' ? out.status : undefined;
+
+    let previewAudioDataUrl: string | undefined;
+    if (typeof out.preview_audio?.data === 'string' && out.preview_audio.data) {
+      const fmtRaw = String(out.preview_audio.response_format || 'wav').toLowerCase();
+      const mime = fmtRaw === 'mp3' ? 'mpeg' : fmtRaw;
+      previewAudioDataUrl = `data:audio/${mime};base64,${out.preview_audio.data}`;
+    }
+
+    const singleVoice: VoiceCustomItem | undefined =
+      returnedVoiceId && (returnedStatus || payload.action === 'query_voice')
+        ? {
+            voiceId: returnedVoiceId,
+            targetModel: returnedTargetModel,
+            status: returnedStatus || 'DEPLOYING',
+            gmtCreate: typeof out.gmt_create === 'string' ? out.gmt_create : undefined,
+            gmtModified: typeof out.gmt_modified === 'string' ? out.gmt_modified : undefined,
+            resourceLink: typeof out.resource_link === 'string' ? out.resource_link : undefined,
+            voicePrompt: typeof out.voice_prompt === 'string' ? out.voice_prompt : undefined,
+            previewText: typeof out.preview_text === 'string' ? out.preview_text : undefined,
+          }
+        : undefined;
+
+    return {
+      ok: true,
+      requestId: typeof data?.request_id === 'string' ? data.request_id : undefined,
+      voiceId: returnedVoiceId,
+      targetModel: returnedTargetModel,
+      status: returnedStatus,
+      voice: singleVoice,
+      voices,
+      previewAudioDataUrl,
+    };
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    return {
+      ok: false,
+      error: `音色定制请求异常: ${reason}`,
+    };
+  } finally {
+    clearTimeout(timeout);
+  }
 }

@@ -26,6 +26,7 @@ import {
   QWEN_VOICE_PROFILES,
   buildQwenProfileSwitchPatch,
   hasActiveQwenEnvKey,
+  inferTargetModelFromCustomVoiceId,
   isTokenPlanApiKey,
   normalizeTtsVoiceForModel,
   resolveActiveQwenApiKey,
@@ -271,9 +272,16 @@ export const App: React.FC = () => {
           mergedSettings.ttsVoiceId30 || QWEN_VOICE_PROFILES.train_30_plan.defaultVoiceId,
           QWEN_VOICE_PROFILES.train_30_plan.ttsModel,
         );
+        mergedSettings.ttsModel31 =
+          savedSettings.ttsModel31?.trim() ||
+          (!mergedSettings.ttsModel.startsWith('qwen-audio-3.0-')
+            ? mergedSettings.ttsModel
+            : '') ||
+          inferTargetModelFromCustomVoiceId(mergedSettings.ttsVoiceId31) ||
+          QWEN_VOICE_PROFILES.prod_31_flash.ttsModel;
         mergedSettings.ttsVoiceId31 = normalizeTtsVoiceForModel(
           mergedSettings.ttsVoiceId31 || QWEN_VOICE_PROFILES.prod_31_flash.defaultVoiceId,
-          QWEN_VOICE_PROFILES.prod_31_flash.ttsModel,
+          mergedSettings.ttsModel31,
         );
       }
       try {

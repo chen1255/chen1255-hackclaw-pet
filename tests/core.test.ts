@@ -61,8 +61,10 @@ import {
   QWEN_VOICE_PROFILES,
   buildQwenProfileSwitchPatch,
   hasActiveQwenEnvKey,
+  inferTargetModelFromCustomVoiceId,
   normalizeTtsVoiceForModel,
   resolveActiveQwenApiKey,
+  sanitizeVoicePrefix,
 } from '../shared/qwenProfile';
 import { analyzeDeltaForceFrameBgra, rgbToHsv } from '../shared/visualTrigger';
 import {
@@ -827,6 +829,69 @@ describe('Qwen TTS Quota & Auth Circuit-Breaker Classifier (shared/ttsError)', (
       'https://maas.qwencloudapi.com/compatible-mode/v1/chat/completions',
     );
     expect(sgWsHosts.defaultWsUrl).toBe('wss://maas.qwencloudapi.com/api-ws/v1/inference');
+    expect(bjWsHosts.voiceCustomizationUrl).toBe(
+      'https://cn-beijing.maas.qianwenaiapi.com/api/v1/services/audio/tts/customization',
+    );
+    expect(sgWsHosts.voiceCustomizationUrl).toBe(
+      'https://maas.qwencloudapi.com/api/v1/services/audio/tts/customization',
+    );
+
+    expect(sanitizeVoicePrefix('Hack_Claw!01')).toBe('hackclaw01');
+    expect(sanitizeVoicePrefix('___')).toBe('hackclaw');
+    expect(inferTargetModelFromCustomVoiceId('cosyvoice-v3.5-plus-myvoice-123abc')).toBe(
+      'cosyvoice-v3.5-plus',
+    );
+    expect(inferTargetModelFromCustomVoiceId('qwen-audio-3.1-tts-plus-vd-hack-xyz')).toBe(
+      'qwen-audio-3.1-tts-plus',
+    );
+    expect(inferTargetModelFromCustomVoiceId('anyuqing_v3.1')).toBeNull();
+
+    expect(
+      normalizeTtsVoiceForModel('cosyvoice-v3.5-plus-myvoice-123abc', 'cosyvoice-v3.5-plus'),
+    ).toBe('cosyvoice-v3.5-plus-myvoice-123abc');
+    expect(
+      normalizeTtsVoiceForModel('qwen-audio-3.1-tts-plus-vd-hack-xyz', 'qwen-audio-3.1-tts-plus'),
+    ).toBe('qwen-audio-3.1-tts-plus-vd-hack-xyz');
+    expect(normalizeTtsVoiceForModel('anyuqing_v3.1', 'cosyvoice-v3.5-plus')).toBe('longanyang');
+
+    const cosy35Frame = buildQwenWsRunTaskPayload({
+      taskId: 'task-cosy35',
+      model: 'cosyvoice-v3.5-plus',
+      voice: 'cosyvoice-v3.5-plus-myvoice-123abc',
+      emotion: 'excited',
+      format: 'mp3',
+    });
+    expect(cosy35Frame.payload.parameters.sample_rate).toBe(24000);
+    expect(cosy35Frame.payload.parameters.bit_rate).toBe(256);
+
+    const switchFromCosyTo30 = buildQwenProfileSwitchPatch(
+      {
+        qwenVoiceProfile: 'prod_31_flash',
+        ttsModel: 'cosyvoice-v3.5-plus',
+        ttsModel31: 'cosyvoice-v3.5-plus',
+        ttsVoiceId: 'cosyvoice-v3.5-plus-myvoice-123abc',
+        ttsVoiceId30: 'qwen-audio-3.0-tts-plus-longlanlingying',
+        ttsVoiceId31: 'cosyvoice-v3.5-plus-myvoice-123abc',
+      },
+      'train_30_plan',
+    );
+    expect(switchFromCosyTo30.ttsModel).toBe('qwen-audio-3.0-tts-plus');
+    expect(switchFromCosyTo30.ttsModel31).toBe('cosyvoice-v3.5-plus');
+    expect(switchFromCosyTo30.ttsVoiceId31).toBe('cosyvoice-v3.5-plus-myvoice-123abc');
+
+    const switchBackToCosy = buildQwenProfileSwitchPatch(
+      {
+        qwenVoiceProfile: 'train_30_plan',
+        ttsModel: 'qwen-audio-3.0-tts-plus',
+        ttsModel31: switchFromCosyTo30.ttsModel31,
+        ttsVoiceId: switchFromCosyTo30.ttsVoiceId ?? 'qwen-audio-3.0-tts-plus-longlanlingying',
+        ttsVoiceId30: switchFromCosyTo30.ttsVoiceId30 ?? 'qwen-audio-3.0-tts-plus-longlanlingying',
+        ttsVoiceId31: switchFromCosyTo30.ttsVoiceId31 ?? 'cosyvoice-v3.5-plus-myvoice-123abc',
+      },
+      'prod_31_flash',
+    );
+    expect(switchBackToCosy.ttsModel).toBe('cosyvoice-v3.5-plus');
+    expect(switchBackToCosy.ttsVoiceId).toBe('cosyvoice-v3.5-plus-myvoice-123abc');
 
     const bjTokenPlanHosts = resolveDashScopeHosts('beijing', '', 'sk-sp-test-key');
     expect(bjTokenPlanHosts.compatibleChatUrl).toBe(
