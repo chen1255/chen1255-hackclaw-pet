@@ -27,6 +27,7 @@ import {
   parseStructuredReply,
   runOfflinePersonaReply,
   sanitizeHistoryForLlm,
+  selectToolsForTurn,
   sendHackclawMessage,
   stripLeakedReasoningText,
   type OrchestratorContext,
@@ -35,6 +36,7 @@ import { runtimeBridge } from '../src/services/bridge';
 import { ANIMATION_SEQUENCES } from '../src/data/animationManifest';
 import {
   extractNextStreamableSentence,
+  formatSpokenDeltaTextForTts,
   splitIntoSpeakChunks,
 } from '../src/services/voiceEngine';
 import { DEFAULT_SETTINGS, createEmptyDailyMemory } from '../src/services/defaults';
@@ -2807,6 +2809,46 @@ describe('V2 Style A Companion Polish & Delta Force Memes', () => {
     expect(
       stripLeakedReasoningText('S2_loot_highlight，局内出红，进行时态，10~22字。油塞不进安全箱，走双拉闸。'),
     ).toBe('油塞不进安全箱，走双拉闸。');
+  });
+
+  it('gates tools by intent, suppresses repeated clichés/trailing questions, and formats spoken Delta TTS text', () => {
+    expect(selectToolsForTurn('刚下班打开游戏，今晚去打大坝还是航天？')).toEqual([]);
+    expect(selectToolsForTurn('这把我预算差不多一百多万，走巴克什穿几套比较合适？')).toEqual([]);
+    expect(selectToolsForTurn('今天手气好臭，连摸三个免保全是小紫小蓝')).toEqual([]);
+
+    expect(selectToolsForTurn('今天零号大坝密码多少').map((t) => t.function.name)).toEqual([
+      'get_daily_passwords',
+    ]);
+    expect(selectToolsForTurn('那航天呢？', [
+      { id: 'u1', role: 'user', text: '今天零号大坝密码多少？', timestamp: 1 },
+      { id: 'a1', role: 'assistant', text: '0713', timestamp: 2 },
+    ]).map((t) => t.function.name)).toEqual(['get_daily_passwords']);
+    expect(selectToolsForTurn('交易行万金泪冠多少钱').map((t) => t.function.name)).toContain(
+      'get_market_prices',
+    );
+    expect(selectToolsForTurn('帮我定个25分钟工作台收菜倒计时').map((t) => t.function.name)).toContain(
+      'create_craft_timer',
+    );
+
+    const repeatedPrompt = buildHackclawSystemPrompt({
+      settings: { ...DEFAULT_SETTINGS, userTitle: '长官' },
+      activeScene: 'greeting',
+      activeEmotion: 'energetic',
+      battleMemory: createEmptyDailyMemory('2026-12-09'),
+      userText: '今天手感不错',
+      slangDictionary: DEFAULT_SLANG_DICTIONARY,
+      recentAssistantTexts: ['卧槽这把血赚，要去普坝吗？', '行啊那咱们一起？'],
+    });
+    expect(repeatedPrompt).toContain('卧槽');
+    expect(repeatedPrompt).toContain('不要再反问');
+    expect(repeatedPrompt).not.toContain('真·xxx');
+
+    expect(formatSpokenDeltaTextForTts('今天大坝密码是0713，3x4火箭燃料，卡11万25，45~60万')).toBe(
+      '今天大坝密码是零七一三，3乘4火箭燃料，卡十一万两千五，45到60万',
+    );
+    expect(formatSpokenDeltaTextForTts('9000块耳机头，2026年，真·爆仓')).toBe(
+      '9000块耳机头，2026年，真是爆仓',
+    );
   });
 });
 

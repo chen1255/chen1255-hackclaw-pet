@@ -240,6 +240,67 @@ const HY4_TOOLS = [
   },
 ];
 
+export function selectToolsForTurn(userText: string, recentMessages?: ChatMessage[]) {
+  const trimmed = userText.trim();
+  const prevUser =
+    trimmed.length <= 16 && recentMessages
+      ? [...recentMessages]
+          .reverse()
+          .find((m) => m.role === 'user' && m.text.trim() && m.text.trim() !== trimmed)?.text || ''
+      : '';
+  const intentText = prevUser ? `${prevUser} ${trimmed}` : trimmed;
+
+  const isPasswordAsk = /(?:密码|密码门|门在哪|摩斯|破译门|暗号|四位数)/.test(intentText);
+  const isPurePasswordOnly =
+    /(?:密码|密码门)/.test(trimmed) &&
+    !/(?:钥匙|撤离|丢包|拉闸|保险柜|打法|攻略|战备|boss|典狱长|乌鲁鲁|老太|赛伊德|德穆兰|格赫罗斯)/i.test(
+      trimmed,
+    );
+
+  const wanted = new Set<string>();
+  if (isPasswordAsk) wanted.add('get_daily_passwords');
+  if (
+    /(?:价格|多少钱|物价|行情|交易行|值多少|值钱|贵不贵|涨|跌|拍卖|卖多少|哈夫币|多少万)/.test(
+      intentText,
+    )
+  ) {
+    wanted.add('get_market_prices');
+  }
+  if (/(?:特勤处|制造|工作台|制药台|技术中心|防具台|搓|生产|利润|赚多少|做啥赚)/.test(intentText)) {
+    wanted.add('get_blacksite_profits');
+  }
+  if (/(?:改枪|改枪码|配枪|配件|满改|半改|丐版|方案|枪码|怎么改)/.test(intentText)) {
+    wanted.add('get_gun_builds');
+  }
+  if (/(?:提醒|倒计时|闹钟|定时|收菜|分钟后|小时后|做好叫我|计时)/.test(intentText)) {
+    wanted.add('create_craft_timer');
+  }
+  if (
+    !isPurePasswordOnly &&
+    /(?:钥匙|钥匙房|刷卡|开卡|房卡|撤离|丢包|拉闸|飞升|翼装|保险柜|行政楼|总裁室|酒店|巴别塔|经理室|发射桥|堵桥|攻略|打法|路线|怎么走|点位|哪肥|去哪搜|战备|门槛|卡多少|boss|典狱长|乌鲁鲁|老太|牢太|赛伊德|老赛|德穆兰|格赫罗斯|雷斯|万金泪冠|海洋之泪|火箭燃料|az3|核电站)/i.test(
+      intentText,
+    )
+  ) {
+    wanted.add('get_map_intel');
+  }
+  if (
+    /(?:什么意思|啥意思|什么梗|啥梗|黑话|外号|科普|解释|词典|典狱长|哈基蜂|保洁|嘉豪|盾构|大漏勺|八宝粥|鸡爪流|食人鼠|曼波|臭鼬套|电子宠物)/.test(
+      intentText,
+    )
+  ) {
+    wanted.add('lookup_slang');
+  }
+  if (
+    /(?:主播|语录|名台词|杨齐家|苏醒|老飞宇|花来|金图纸|肥肥得吃|剥蒜|公式化|怎么触发检视|安全箱宣传片|义乌之心|大沙匕)/.test(
+      intentText,
+    )
+  ) {
+    wanted.add('lookup_streamer_quote');
+  }
+
+  return HY4_TOOLS.filter((tool) => wanted.has(tool.function.name));
+}
+
 function formatNumber(n: number): string {
   if (n >= 10000) {
     return `${(n / 10000).toFixed(n % 10000 === 0 ? 0 : 1)} 万`;
@@ -1303,9 +1364,12 @@ export async function sendHackclawMessage(params: {
       ? {
           role: 'assistant' as const,
           content: JSON.stringify({
+            noise_tier: 'S4_lobby_chat',
+            silent: false,
             emotion: 'energetic',
             action_id: 'wave',
             text: h.content,
+            need_tts: true,
           }),
         }
       : h,
@@ -1463,12 +1527,13 @@ export async function sendHackclawMessage(params: {
   };
 
   try {
-    // Round 1 (streaming SSE with non-streaming fallback & Function Calling enabled unless image analysis)
+    // Round 1 (streaming SSE with non-streaming fallback & intent-gated Function Calling unless image analysis)
+    const activeTools = imageDataUrl ? [] : selectToolsForTurn(userText, ctx.recentMessages);
     const firstResp = await callRoundWithSyncFallback({
       messages,
       settings: llmSettings,
-      tools: HY4_TOOLS,
-      enableTools: !imageDataUrl,
+      tools: activeTools,
+      enableTools: activeTools.length > 0,
     });
 
     if (!firstResp.ok || !firstResp.message) {

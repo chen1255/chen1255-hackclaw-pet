@@ -37,6 +37,43 @@ export function sanitizeTextForNaturalTts(text: string): string {
     .trim();
 }
 
+const SPOKEN_DIGITS = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九'] as const;
+
+function toSpokenDigits(code: string): string {
+  return code
+    .split('')
+    .map((ch) => {
+      const idx = Number(ch);
+      return Number.isInteger(idx) && ch >= '0' && ch <= '9' ? SPOKEN_DIGITS[idx] : ch;
+    })
+    .join('');
+}
+
+/**
+ * Formats Delta Force domain shorthand (dimensions, thresholds, ranges, and 4-digit door codes)
+ * into natural spoken Chinese right before TTS synthesis while leaving UI display text untouched.
+ */
+export function formatSpokenDeltaTextForTts(text: string): string {
+  let out = sanitizeTextForNaturalTts(text);
+  if (!out) return '';
+  out = out
+    .replace(/真·/g, '真是')
+    .replace(/(\d+)\s*[×xX*]\s*(\d+)/g, '$1乘$2')
+    .replace(/11(?:万25|\.25万)/g, '十一万两千五')
+    .replace(/18(?:万75|\.75万)/g, '十八万七千五')
+    .replace(/(\d+(?:\.\d+)?)\s*[~～]\s*(\d+(?:\.\d+)?)\s*(万|米|秒|分钟|发|把|人|套|%)/g, '$1到$2$3')
+    .replace(/(?<!\d)(0\d{3})(?!\d|[万块元年秒分米]|哈夫币)/g, (_, code: string) => toSpokenDigits(code))
+    .replace(
+      /(密码(?:门)?(?:是|为)?\s*[:：]?\s*)(\d{4})(?!\d|[万块元年秒分米]|哈夫币)/g,
+      (_, prefix: string, code: string) => `${prefix}${toSpokenDigits(code)}`,
+    )
+    .replace(
+      /((?:大坝|长弓|溪谷|巴克什|航天|监狱|核电站)[^，。！？\n]{0,8}?(?:是|为)\s*)(\d{4})(?!\d|[万块元年秒分米]|哈夫币)/g,
+      (_, prefix: string, code: string) => `${prefix}${toSpokenDigits(code)}`,
+    );
+  return out;
+}
+
 /**
  * Split only longer multi-sentence replies into natural Chinese sentence chunks.
  * Replies <= 52 chars stay single-shot so intonation and pauses sound completely fluid.
@@ -970,7 +1007,7 @@ class VoiceEngine {
       overrideVoiceStyle?: string,
     ) => {
       if (!canStreamQwen || cancelled || failedStream || chunkCount >= 6) return;
-      const clean = sanitizeTextForNaturalTts(chunkText);
+      const clean = formatSpokenDeltaTextForTts(chunkText);
       if (!clean) return;
 
       if (!started) {
@@ -1198,7 +1235,7 @@ class VoiceEngine {
     this.stopSpeaking();
     const myGen = this.speakGeneration;
 
-    const cleanWhole = sanitizeTextForNaturalTts(text);
+    const cleanWhole = formatSpokenDeltaTextForTts(text);
     if (!cleanWhole) return { mode: 'visual_only' };
 
     // For cacheable preset single-lines, check whole-line cache first for 0ms playback
@@ -1284,7 +1321,7 @@ class VoiceEngine {
 
     if (allowLocalFallback && typeof window !== 'undefined' && 'speechSynthesis' in window) {
       this.speakWithBrowserSynthesis(
-        sanitizeTextForNaturalTts(text),
+        formatSpokenDeltaTextForTts(text),
         emotion,
         settings.ttsVolume,
         settings.ttsSpeechRate ?? 1.0,
