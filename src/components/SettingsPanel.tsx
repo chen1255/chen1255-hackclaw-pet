@@ -829,7 +829,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                   </span>
                 </div>
                 <span className="voice-profile-meta">
-                  qwen-audio-3.1-tts-flash · WS 百毫秒流式 · 68+ 音色
+                  cosyvoice-v3.5-plus 专属童声 / 3.1 极速 · WS 实时流式
                 </span>
               </button>
             </div>

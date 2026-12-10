@@ -8,6 +8,9 @@ export function getTodayDateStr(): string {
   return `${y}-${m}-${d}`;
 }
 
+export const DEFAULT_KID1_VOICE_ID =
+  'cosyvoice-v3.5-plus-vd-kid1-b57b9147a77e4d4b8a72d9d5649f9458';
+
 export const DEFAULT_SETTINGS: UserSettings = {
   userTitle: '长官',
   toxicLevel: 'normal',
@@ -29,7 +32,8 @@ export const DEFAULT_SETTINGS: UserSettings = {
   ttsModel: 'qwen-audio-3.0-tts-plus',
   ttsVoiceId: 'qwen-audio-3.0-tts-plus-longlanlingying',
   ttsVoiceId30: 'qwen-audio-3.0-tts-plus-longlanlingying',
-  ttsVoiceId31: 'anyuqing_v3.1',
+  ttsVoiceId31: DEFAULT_KID1_VOICE_ID,
+  ttsModel31: 'cosyvoice-v3.5-plus',
   ttsEnableEmotionInstruction: true,
   asrModel: 'qwen-audio-3.0-asr-flash',
   ttsEnabled: true,

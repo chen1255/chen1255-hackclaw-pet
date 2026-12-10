@@ -37,9 +37,11 @@ import { ANIMATION_SEQUENCES } from '../src/data/animationManifest';
 import {
   extractNextStreamableSentence,
   formatSpokenDeltaTextForTts,
+  isLowEmotionUtterance,
+  smoothLowEmotionPausesForTts,
   splitIntoSpeakChunks,
 } from '../src/services/voiceEngine';
-import { DEFAULT_SETTINGS, createEmptyDailyMemory } from '../src/services/defaults';
+import { DEFAULT_KID1_VOICE_ID, DEFAULT_SETTINGS, createEmptyDailyMemory } from '../src/services/defaults';
 import {
   GEAR_VALUE_THRESHOLDS,
   META_GUN_BUILDS,
@@ -694,7 +696,8 @@ describe('Qwen TTS Quota & Auth Circuit-Breaker Classifier (shared/ttsError)', (
     expect(DEFAULT_SETTINGS.ttsModel).toBe('qwen-audio-3.0-tts-plus');
     expect(DEFAULT_SETTINGS.ttsVoiceId).toBe('qwen-audio-3.0-tts-plus-longlanlingying');
     expect(DEFAULT_SETTINGS.ttsVoiceId30).toBe('qwen-audio-3.0-tts-plus-longlanlingying');
-    expect(DEFAULT_SETTINGS.ttsVoiceId31).toBe('anyuqing_v3.1');
+    expect(DEFAULT_SETTINGS.ttsVoiceId31).toBe(DEFAULT_KID1_VOICE_ID);
+    expect(DEFAULT_SETTINGS.ttsModel31).toBe('cosyvoice-v3.5-plus');
     expect(DEFAULT_SETTINGS.ttsStylePreset).toBe('lively');
     expect(DEFAULT_SETTINGS.asrModel).toBe('qwen-audio-3.0-asr-flash');
     expect(DEFAULT_SETTINGS.ttsWsUrl).toBe('wss://cn-beijing.maas.qianwenaiapi.com/api-ws/v1/inference');
@@ -2935,6 +2938,50 @@ describe('V2 Style A Companion Polish & Delta Force Memes', () => {
     expect(formatSpokenDeltaTextForTts('代码 M1X8 和 5.56x45mm 子弹，3x4火箭燃料')).toBe(
       '代码 M1X8 和 5.56x45mm 子弹，3乘4火箭燃料',
     );
+
+    expect(isLowEmotionUtterance('刚下班，先去普坝，摸两把，热热手吧～', 'energetic')).toBe(true);
+    expect(isLowEmotionUtterance('卧槽出了个大红！快塞安全箱！', 'ecstatic')).toBe(false);
+    expect(
+      smoothLowEmotionPausesForTts('刚下班，先去普坝，摸两把，热热手吧～', 'energetic'),
+    ).toBe('刚下班先去普坝摸两把热热手吧');
+    expect(
+      smoothLowEmotionPausesForTts('卧槽，出了个大红！快塞，安全箱！', 'ecstatic'),
+    ).toBe('卧槽，出了个大红！快塞，安全箱！');
+    expect(
+      formatSpokenDeltaTextForTts('对了，大坝今天密码是0713，主变电站下面，右边那个门。', 'energetic'),
+    ).toBe('对了大坝今天密码是零七一三，主变电站下面右边那个门。');
+    expect(
+      smoothLowEmotionPausesForTts(
+        '刚下班别急着冲绝航了，先去普坝摸两把热热手，说不定下个保险箱直接出大红呢！',
+        'energetic',
+      ),
+    ).toBe('刚下班别急着冲绝航了先去普坝摸两把热热手，说不定下个保险箱直接出大红呢！');
+    expect(
+      smoothLowEmotionPausesForTts(
+        '耳机头便宜能听脚步但没防，自闭头便宜耐修就是视野听力差，听力头又贵又能听。',
+        'happy',
+      ),
+    ).toContain('就是视野听力差，听力头又贵又能听');
+
+    const kid1CalmPayload = buildQwenWsRunTaskPayload({
+      taskId: 'task-kid1-calm',
+      model: 'cosyvoice-v3.5-plus',
+      voice: DEFAULT_KID1_VOICE_ID,
+      emotion: 'energetic',
+      enableInstruction: true,
+      stylePreset: 'lively',
+      voiceStyle: 'casual stream buddy prompt that should not bloat kid1 instruction',
+    });
+    expect(kid1CalmPayload.payload.parameters.rate).toBeGreaterThanOrEqual(1.1);
+    const kid1Inst = String(kid1CalmPayload.payload.parameters.instruction);
+    expect(kid1Inst).toContain('少停顿');
+    expect(kid1Inst).not.toContain('女性游戏好友');
+    expect(kid1Inst).not.toContain('一口气');
+    const weightedLen = Array.from(kid1Inst).reduce(
+      (sum, ch) => sum + (/[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]/.test(ch) ? 2 : 1),
+      0,
+    );
+    expect(weightedLen).toBeLessThanOrEqual(100);
   });
 });
 

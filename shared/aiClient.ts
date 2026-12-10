@@ -108,20 +108,20 @@ export function resolveQwenApiKeyWithEnv(settings: {
 }
 
 const EMOTION_VOICE_INSTRUCTIONS: Record<EmotionId, string> = {
-  energetic: '语气轻快自然，像开黑好友日常开口聊天一样松弛，不用刻意端腔。',
-  smug: '带着一点熟人之间的小得意和接梗感，说话利落自然。',
+  energetic: '语气轻快利落，节奏明快连贯、自然顺畅少停顿。',
+  smug: '带着熟人之间的小得意和接梗感，说话干脆利落少停顿。',
   excited: '语气上扬有干劲，像朋友在语音频道里刚打出好操作或出货时那样开心。',
   quiet: '压低声音轻声提醒，像怕盖住对面脚步声一样简短克制。',
-  happy: '声音里带点笑意，像和老朋友一起撤离成功时那样开心轻松。',
+  happy: '声音里带点轻快笑意，日常聊天节奏明快连贯、自然顺畅少停顿。',
   ecstatic: '忍不住激动笑出声，像开箱出了大红一样惊喜雀跃。',
-  sad: '先轻轻叹半口气共情，再很自然地安抚两句，不要演苦情戏。',
-  worried: '语气温和实在，像朋友拉着别上头那样放慢一点劝两句。',
-  empathetic: '带着点熟人之间的自嘲和共情，轻松陪伴。',
-  caring: '温柔家常，像好朋友顺嘴提醒喝口水休息一下一样自然。',
+  sad: '声音温和带着共情，自然地安抚两句。',
+  worried: '语气温和实在，像朋友拉着别上头那样温和劝两句。',
+  empathetic: '带着熟人之间的自嘲和共情，轻松连贯地说完。',
+  caring: '温柔家常，顺嘴自然提醒，节奏连贯顺畅少停顿。',
   sleepy: '略带慵懒放松，语速稍慢，像深夜打完几把有点犯困。',
-  bored: '随口轻轻嘟囔着，语气随意松弛。',
+  bored: '随口轻轻嘟囔着，语调连贯顺畅带过。',
   annoyed: '熟人之间开玩笑似的小嫌弃，语速快一点但语气很友好。',
-  expectant: '声音清亮轻快，带着一点顺口期待感。',
+  expectant: '声音清亮轻快，节奏明快连贯、自然顺畅少停顿。',
 };
 
 // Subtle natural prosody deltas so Qwen TTS does not sound artificially rushed or pitch-shifted
@@ -143,11 +143,56 @@ const EMOTION_PROSODY: Record<EmotionId, { rate: number; pitch: number }> = {
   expectant: { rate: 1.01, pitch: 1.0 },
 };
 
+const CALM_FLOW_EMOTIONS = new Set<EmotionId>([
+  'energetic',
+  'smug',
+  'happy',
+  'empathetic',
+  'caring',
+  'expectant',
+  'bored',
+]);
+
+const COSYVOICE_CJK_RE = /[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]/;
+
+/**
+ * DashScope CosyVoice counts each Chinese character as 2 weighted chars and other chars as 1,
+ * with a hard 100-char limit per request.
+ */
+export function truncateCosyVoiceInstruction(text: string, maxWeighted = 96): string {
+  let weight = 0;
+  let out = '';
+  for (const ch of text.trim()) {
+    const w = COSYVOICE_CJK_RE.test(ch) ? 2 : 1;
+    if (weight + w > maxWeighted) break;
+    out += ch;
+    weight += w;
+  }
+  return out.trim();
+}
+
+const COSYVOICE35_EMOTION_INSTRUCTIONS: Record<EmotionId, string> = {
+  energetic: '语速偏快，连贯流畅，少停顿。',
+  happy: '语速偏快轻快，连贯流畅，少停顿。',
+  smug: '带点小得意，语速偏快连贯，少停顿。',
+  caring: '温和连贯，语速轻快顺畅，少停顿。',
+  empathetic: '自然共情，连贯流畅，少停顿。',
+  expectant: '清亮轻快，语速偏快连贯，少停顿。',
+  bored: '随口轻声嘀咕，语速偏快连贯，少停顿。',
+  ecstatic: '惊喜雀跃，语调上扬充满干劲。',
+  excited: '开心激动，节奏明快有干劲。',
+  sad: '语气温和共情，轻声安慰。',
+  worried: '语气关切认真，温和提醒。',
+  annoyed: '熟人玩笑般小嫌弃，语速利落。',
+  quiet: '压低声音轻声提醒，简短克制。',
+  sleepy: '声音略带慵懒放松，语速稍慢。',
+};
+
 const VOICE_STYLE_PRESET_HINTS: Record<'natural' | 'lively' | 'cool' | 'sweet', string> = {
-  natural: '用平常和熟人开黑聊天的中文口吻表达，语速适中、停顿呼吸自然，拒绝播音腔和朗诵腔。',
-  lively: '用平常爱接梗、好相处的女性游戏好友口吻说话，自然松弛有呼吸感，拒绝动漫配音感和播音腔。',
-  cool: '声音平稳淡定、微冷微酷但很口语化，像老练队友在语音频道顺手报点聊天。',
-  sweet: '语气温和亲切、微带笑意和一点熟稔感，像好相处的软妹队友日常闲聊。',
+  natural: '用平常和熟人开黑聊天的中文口吻表达，节奏明快连贯、自然顺畅少停顿。',
+  lively: '用清脆机灵、好相处的女性游戏好友口吻说话，节奏明快连贯、自然顺畅少停顿。',
+  cool: '声音平稳淡定、微冷微酷但很口语化，像老练队友在语音频道顺手报点聊天，直来直去少停顿。',
+  sweet: '声线清甜灵动、轻快自然，节奏明快连贯、自然顺畅少停顿，像桌边陪玩的机灵小搭档。',
 };
 
 const QWEN_AUDIO_EMOTION_TAGS: Record<EmotionId, string> = {
@@ -183,6 +228,7 @@ export function decorateTextWithQwenAudioTags(
 }
 
 function resolveQwenTtsProsodyAndInstruction(params: {
+  model?: string;
   voice?: string;
   emotion?: EmotionId;
   voiceStyle?: string;
@@ -211,17 +257,32 @@ function resolveQwenTtsProsodyAndInstruction(params: {
             ? 1.03
             : 1.01
           : 1.0;
-  const finalRate = Number(Math.max(0.75, Math.min(1.25, prosody.rate * userRateMul)).toFixed(2));
+  const lowerModel = params.model?.trim().toLowerCase() ?? '';
+  const isCalmFlowModel = lowerModel.startsWith('cosyvoice-v3.5-');
+  const isAnyCosyVoiceModel = lowerModel.startsWith('cosyvoice-');
+  const calmFlowBoost =
+    isCalmFlowModel && (!params.emotion || CALM_FLOW_EMOTIONS.has(params.emotion)) ? 1.14 : 1;
+  const finalRate = Number(
+    Math.max(0.75, Math.min(1.25, prosody.rate * userRateMul * calmFlowBoost)).toFixed(2),
+  );
   const finalPitch = Number(
     Math.max(0.8, Math.min(1.2, prosody.pitch * userPitchMul * presetPitchBias)).toFixed(2),
   );
   let instruction: string | undefined;
   if (params.enableInstruction) {
-    const presetHint = VOICE_STYLE_PRESET_HINTS[effectiveStyle];
-    const emoHint = params.emotion ? EMOTION_VOICE_INSTRUCTIONS[params.emotion] : '';
-    const combined = [presetHint, params.voiceStyle, emoHint].filter(Boolean).join(' ');
-    if (combined) {
-      instruction = combined;
+    if (isCalmFlowModel) {
+      const targetEmotion = params.emotion ?? 'energetic';
+      const concise = COSYVOICE35_EMOTION_INSTRUCTIONS[targetEmotion];
+      instruction = truncateCosyVoiceInstruction(concise, 96);
+    } else {
+      const presetHint = VOICE_STYLE_PRESET_HINTS[effectiveStyle];
+      const emoHint = params.emotion ? EMOTION_VOICE_INSTRUCTIONS[params.emotion] : '';
+      const combined = [presetHint, params.voiceStyle, emoHint].filter(Boolean).join(' ');
+      if (combined) {
+        instruction = isAnyCosyVoiceModel
+          ? truncateCosyVoiceInstruction(combined, 96)
+          : combined;
+      }
     }
   }
   return { finalRate, finalPitch, instruction };

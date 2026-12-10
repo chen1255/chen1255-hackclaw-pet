@@ -51,6 +51,7 @@ import { useHandsFreeVoice } from './hooks/useHandsFreeVoice';
 import { useLiveScreenWatch } from './hooks/useLiveScreenWatch';
 import { isElectronEnv, runtimeBridge } from './services/bridge';
 import {
+  DEFAULT_KID1_VOICE_ID,
   DEFAULT_SETTINGS,
   STORAGE_KEYS,
   getTodayDateStr,
@@ -318,6 +319,15 @@ export const App: React.FC = () => {
             mergedSettings.petScale = DEFAULT_SETTINGS.petScale;
           }
           localStorage.setItem('hackclaw_compact_topright_v1', '1');
+        }
+        if (!localStorage.getItem('hackclaw_kid1_voice_v1')) {
+          mergedSettings.ttsModel31 = 'cosyvoice-v3.5-plus';
+          mergedSettings.ttsVoiceId31 = DEFAULT_KID1_VOICE_ID;
+          if (mergedSettings.qwenVoiceProfile === 'prod_31_flash') {
+            mergedSettings.ttsModel = 'cosyvoice-v3.5-plus';
+            mergedSettings.ttsVoiceId = DEFAULT_KID1_VOICE_ID;
+          }
+          localStorage.setItem('hackclaw_kid1_voice_v1', '1');
         }
       } catch {
         // ignore storage restrictions

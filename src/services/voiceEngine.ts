@@ -49,11 +49,94 @@ function toSpokenDigits(code: string): string {
     .join('');
 }
 
+const HIGH_EMOTION_TTS_SET = new Set<EmotionId>([
+  'ecstatic',
+  'excited',
+  'sad',
+  'worried',
+  'annoyed',
+  'quiet',
+  'sleepy',
+]);
+
+export function isLowEmotionUtterance(text: string, emotion?: EmotionId): boolean {
+  if (emotion && HIGH_EMOTION_TTS_SET.has(emotion)) {
+    return false;
+  }
+  const trimmed = text.trim();
+  if (!trimmed) return false;
+  if (
+    /[！!].*[！!]|卧槽|哇塞|我趣|出大红了|出了个.{0,6}红|非洲之心|海洋之泪|起飞|红温|疯了/.test(
+      trimmed,
+    )
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Collapses choppy comma/ellipsis micro-pauses on calm / low-emotion spoken sentences
+ * so CosyVoice / Qwen TTS delivers everyday lines in a smooth conversational flow.
+ */
+export function smoothLowEmotionPausesForTts(text: string, emotion?: EmotionId): string {
+  if (!isLowEmotionUtterance(text, emotion)) {
+    return text;
+  }
+
+  let out = text
+    .replace(/…+(?=.)/g, '，')
+    .replace(/[…～~]+$/g, '')
+    .replace(
+      /^(对了|行|行吧|行行行|来啦|早呀|上线了|上线啦|没事|别急|嗯|好吧|刚下班|今天|另外|其实|那)[，,]\s*/g,
+      '$1',
+    )
+    .replace(/[；;]\s*/g, '，')
+    .trim();
+
+  const segments = out.split(/([。！？!?])/);
+  const smoothedSegments: string[] = [];
+  for (let s = 0; s < segments.length; s += 2) {
+    const body = segments[s];
+    const punct = segments[s + 1] ?? '';
+    if (!body) {
+      if (punct) smoothedSegments.push(punct);
+      continue;
+    }
+    const clauses = body
+      .split(/[，,]\s*/)
+      .map((c) => c.trim())
+      .filter(Boolean);
+    if (clauses.length <= 1) {
+      smoothedSegments.push((clauses[0] ?? '') + punct);
+      continue;
+    }
+    const merged: string[] = [];
+    let cur = clauses[0];
+    for (let i = 1; i < clauses.length; i += 1) {
+      const next = clauses[i];
+      const hasCodeBoundary = /\d$/.test(cur) || /[零一二三四五六七八九]{4}$/.test(cur);
+      const hasEchoCollision = cur.length >= 2 && next.length >= 2 && cur.slice(-2) === next.slice(0, 2);
+      if (!hasCodeBoundary && !hasEchoCollision && cur.length <= 11 && next.length <= 10 && cur.length + next.length <= 20) {
+        cur = `${cur}${next}`;
+      } else {
+        merged.push(cur);
+        cur = next;
+      }
+    }
+    merged.push(cur);
+    smoothedSegments.push(merged.join('，') + punct);
+  }
+
+  return smoothedSegments.join('');
+}
+
 /**
  * Formats Delta Force domain shorthand (dimensions, thresholds, ranges, and 4-digit door codes)
  * into natural spoken Chinese right before TTS synthesis while leaving UI display text untouched.
+ * When `emotion` is passed, also smooths excessive pauses on calm/low-emotion utterances.
  */
-export function formatSpokenDeltaTextForTts(text: string): string {
+export function formatSpokenDeltaTextForTts(text: string, emotion?: EmotionId): string {
   let out = sanitizeTextForNaturalTts(text);
   if (!out) return '';
   out = out
@@ -75,6 +158,9 @@ export function formatSpokenDeltaTextForTts(text: string): string {
       /((?:大坝|长弓|溪谷|巴克什|航天|监狱|核电站)[^，。！？\n]{0,8}?(?:是|为)\s*)(\d{4})(?!\d|[万块元年秒分米]|哈夫币)/g,
       (_, prefix: string, code: string) => `${prefix}${toSpokenDigits(code)}`,
     );
+  if (emotion !== undefined) {
+    out = smoothLowEmotionPausesForTts(out, emotion);
+  }
   return out;
 }
 
@@ -1011,7 +1097,7 @@ class VoiceEngine {
       overrideVoiceStyle?: string,
     ) => {
       if (!canStreamQwen || cancelled || failedStream || chunkCount >= 6) return;
-      const clean = formatSpokenDeltaTextForTts(chunkText);
+      const clean = formatSpokenDeltaTextForTts(chunkText, overrideEmotion ?? emotion ?? 'energetic');
       if (!clean) return;
 
       if (!started) {
@@ -1239,7 +1325,7 @@ class VoiceEngine {
     this.stopSpeaking();
     const myGen = this.speakGeneration;
 
-    const cleanWhole = formatSpokenDeltaTextForTts(text);
+    const cleanWhole = formatSpokenDeltaTextForTts(text, emotion ?? 'energetic');
     if (!cleanWhole) return { mode: 'visual_only' };
 
     // For cacheable preset single-lines, check whole-line cache first for 0ms playback
@@ -1325,7 +1411,7 @@ class VoiceEngine {
 
     if (allowLocalFallback && typeof window !== 'undefined' && 'speechSynthesis' in window) {
       this.speakWithBrowserSynthesis(
-        formatSpokenDeltaTextForTts(text),
+        cleanWhole,
         emotion,
         settings.ttsVolume,
         settings.ttsSpeechRate ?? 1.0,
