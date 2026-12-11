@@ -1,0 +1,60 @@
+{
+  "generatedAt": "2026-12-10T17:06:07.057Z",
+  "seed": 20261210,
+  "valRatio": 0.1,
+  "includeExpanded": true,
+  "total": 699,
+  "train": 629,
+  "val": 70,
+  "actualValRatio": 0.1001,
+  "skippedInvalidLines": 0,
+  "byCategory": [
+    {
+      "category": "出大红得吃",
+      "train": 112,
+      "val": 13
+    },
+    {
+      "category": "局内报点",
+      "train": 76,
+      "val": 9
+    },
+    {
+      "category": "战前整备",
+      "train": 76,
+      "val": 9
+    },
+    {
+      "category": "改枪地图",
+      "train": 84,
+      "val": 9
+    },
+    {
+      "category": "深夜陪玩",
+      "train": 56,
+      "val": 6
+    },
+    {
+      "category": "白给破防",
+      "train": 122,
+      "val": 13
+    },
+    {
+      "category": "边界防跳戏",
+      "train": 59,
+      "val": 6
+    },
+    {
+      "category": "黑话问答",
+      "train": 44,
+      "val": 5
+    }
+  ],
+  "checks": {
+    "noOverlap": true,
+    "countsMatch": true,
+    "valNotEmpty": true,
+    "ratioClose": true,
+    "messagesMirrorSharegpt": true
+  }
+}

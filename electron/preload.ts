@@ -26,6 +26,9 @@ const hackclawBridge = {
     ipcRenderer.invoke('pet:set-manual-click-through', enabled),
   setAutoLaunch: (enabled: boolean): Promise<boolean> =>
     ipcRenderer.invoke('pet:set-auto-launch', enabled),
+  /** 注册/更新全局一键闭麦快捷键；返回最终生效的快捷键（注册失败时回退旧值） */
+  setQuickMuteShortcut: (accelerator: string): Promise<string> =>
+    ipcRenderer.invoke('pet:set-quick-mute-shortcut', accelerator),
   getGameStatus: (): Promise<GameProcessStatus> => ipcRenderer.invoke('pet:get-game-status'),
   listDisplays: (): Promise<DisplayInfo[]> => ipcRenderer.invoke('pet:list-displays'),
   captureActiveScreen: (options?: ScreenCaptureOptions): Promise<ScreenCaptureResult> =>

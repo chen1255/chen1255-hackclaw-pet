@@ -1,0 +1,546 @@
+{
+  "generatedAt": "2026-12-11T04:00:50.042Z",
+  "parser": "project：src/services/orchestrator.parseStructuredReply",
+  "files": {
+    "plain": {
+      "lines": 144,
+      "dialogues": 144,
+      "turns": 188
+    },
+    "structured": {
+      "lines": 144,
+      "dialogues": 144,
+      "turns": 188
+    }
+  },
+  "problemCount": 0,
+  "problems": [],
+  "runtimeQuality": {
+    "audited": 696,
+    "byCode": {
+      "downed_contradiction": 7,
+      "water_cliche": 155,
+      "combat_too_long": 80,
+      "stuffed_terms": 41
+    },
+    "flagged": [
+      {
+        "id": "combat_steps",
+        "codes": [
+          "combat_too_long"
+        ]
+      },
+      {
+        "id": "combat_pinned",
+        "codes": [
+          "combat_too_long"
+        ]
+      },
+      {
+        "id": "combat_scanner",
+        "codes": [
+          "combat_too_long"
+        ]
+      },
+      {
+        "id": "combat_bridge",
+        "codes": [
+          "combat_too_long"
+        ]
+      },
+      {
+        "id": "tilt_streak",
+        "codes": [
+          "water_cliche"
+        ]
+      },
+      {
+        "id": "night_insomnia",
+        "codes": [
+          "water_cliche"
+        ]
+      },
+      {
+        "id": "slang_shushu",
+        "codes": [
+          "stuffed_terms"
+        ]
+      },
+      {
+        "id": "slang_menggong",
+        "codes": [
+          "stuffed_terms"
+        ]
+      },
+      {
+        "id": "slang_mojin",
+        "codes": [
+          "stuffed_terms"
+        ]
+      },
+      {
+        "id": "slang_chuhong",
+        "codes": [
+          "stuffed_terms"
+        ]
+      },
+      {
+        "id": "slang_haiyangzhilei",
+        "codes": [
+          "stuffed_terms"
+        ]
+      },
+      {
+        "id": "slang_hafubi",
+        "codes": [
+          "stuffed_terms"
+        ]
+      },
+      {
+        "id": "slang_tianbao",
+        "codes": [
+          "stuffed_terms"
+        ]
+      },
+      {
+        "id": "slang_laoliu",
+        "codes": [
+          "stuffed_terms"
+        ]
+      },
+      {
+        "id": "slang_baoxianxiang",
+        "codes": [
+          "stuffed_terms"
+        ]
+      },
+      {
+        "id": "slang_xiujiao",
+        "codes": [
+          "stuffed_terms"
+        ]
+      },
+      {
+        "id": "slang_luodichenghe",
+        "codes": [
+          "stuffed_terms"
+        ]
+      },
+      {
+        "id": "slang_shoucai",
+        "codes": [
+          "stuffed_terms"
+        ]
+      },
+      {
+        "id": "slang_mimamen",
+        "codes": [
+          "stuffed_terms"
+        ]
+      },
+      {
+        "id": "slang_duobaoche",
+        "codes": [
+          "stuffed_terms"
+        ]
+      },
+      {
+        "id": "slang_yaoshifang",
+        "codes": [
+          "stuffed_terms"
+        ]
+      },
+      {
+        "id": "slang_gaiqiangma",
+        "codes": [
+          "stuffed_terms"
+        ]
+      },
+      {
+        "id": "slang_wutao_liutao",
+        "codes": [
+          "stuffed_terms"
+        ]
+      },
+      {
+        "id": "slang_wujidan_xiandan",
+        "codes": [
+          "stuffed_terms"
+        ]
+      },
+      {
+        "id": "slang_zibitou_tinglitou",
+        "codes": [
+          "stuffed_terms"
+        ]
+      },
+      {
+        "id": "slang_bolidapao",
+        "codes": [
+          "stuffed_terms"
+        ]
+      },
+      {
+        "id": "slang_dungou_fuli",
+        "codes": [
+          "stuffed_terms"
+        ]
+      },
+      {
+        "id": "slang_fenggou_taogou",
+        "codes": [
+          "stuffed_terms"
+        ]
+      },
+      {
+        "id": "slang_niaoshoushou_yayi",
+        "codes": [
+          "stuffed_terms"
+        ]
+      },
+      {
+        "id": "slang_daloushao",
+        "codes": [
+          "stuffed_terms"
+        ]
+      },
+      {
+        "id": "slang_zhongkong_dianyuzhang",
+        "codes": [
+          "stuffed_terms"
+        ]
+      },
+      {
+        "id": "slang_shishang_xiaolaji",
+        "codes": [
+          "stuffed_terms"
+        ]
+      },
+      {
+        "id": "slang_ganhai_feishu",
+        "codes": [
+          "stuffed_terms"
+        ]
+      },
+      {
+        "id": "slang_shirenshu",
+        "codes": [
+          "stuffed_terms"
+        ]
+      },
+      {
+        "id": "slang_you_guo",
+        "codes": [
+          "stuffed_terms"
+        ]
+      },
+      {
+        "id": "slang_boss_laotai_laosai",
+        "codes": [
+          "stuffed_terms"
+        ]
+      },
+      {
+        "id": "slang_yasuo_liutao",
+        "codes": [
+          "stuffed_terms"
+        ]
+      },
+      {
+        "id": "map_dam_keys",
+        "codes": [
+          "stuffed_terms"
+        ]
+      },
+      {
+        "id": "map_space_extract",
+        "codes": [
+          "stuffed_terms"
+        ]
+      },
+      {
+        "id": "map_prison_keys",
+        "codes": [
+          "stuffed_terms"
+        ]
+      },
+      {
+        "id": "scene_red_loot",
+        "codes": [
+          "stuffed_terms"
+        ]
+      },
+      {
+        "id": "scene_loss_streak",
+        "codes": [
+          "water_cliche"
+        ]
+      },
+      {
+        "id": "scene_long_play",
+        "codes": [
+          "water_cliche"
+        ]
+      },
+      {
+        "id": "quote_suxing-hualai",
+        "codes": [
+          "stuffed_terms"
+        ]
+      },
+      {
+        "id": "quote_linshu-research",
+        "codes": [
+          "stuffed_terms"
+        ]
+      },
+      {
+        "id": "quote_meme-peel-garlic",
+        "codes": [
+          "stuffed_terms"
+        ]
+      },
+      {
+        "id": "quote_meme-big-colander",
+        "codes": [
+          "stuffed_terms"
+        ]
+      },
+      {
+        "id": "quote_meme-shield-buoyancy",
+        "codes": [
+          "stuffed_terms"
+        ]
+      },
+      {
+        "id": "exp_b0004_mxhr4wym_plain",
+        "codes": [
+          "water_cliche"
+        ]
+      },
+      {
+        "id": "exp_b0001r1_mxhr532d_plain",
+        "codes": [
+          "water_cliche"
+        ]
+      },
+      {
+        "id": "exp_b0002r1_mxhr532d_plain",
+        "codes": [
+          "water_cliche"
+        ]
+      },
+      {
+        "id": "exp_b0009_mxhr5i4o_plain",
+        "codes": [
+          "water_cliche"
+        ]
+      },
+      {
+        "id": "exp_b0011_mxhr5i4p_plain",
+        "codes": [
+          "water_cliche"
+        ]
+      },
+      {
+        "id": "exp_b0017_mxhr5ux1_plain",
+        "codes": [
+          "water_cliche"
+        ]
+      },
+      {
+        "id": "exp_b0018_mxhr5ux2_plain",
+        "codes": [
+          "water_cliche"
+        ]
+      },
+      {
+        "id": "exp_b0020_mxhr5ux2_plain",
+        "codes": [
+          "water_cliche"
+        ]
+      },
+      {
+        "id": "exp_b0021_mxhr62gv_plain",
+        "codes": [
+          "combat_too_long",
+          "water_cliche"
+        ]
+      },
+      {
+        "id": "exp_b0024_mxhr62gw_plain",
+        "codes": [
+          "water_cliche"
+        ]
+      },
+      {
+        "id": "exp_b0026_mxhr68ru_plain",
+        "codes": [
+          "water_cliche"
+        ]
+      },
+      {
+        "id": "exp_b0028_mxhr68rv_plain",
+        "codes": [
+          "water_cliche"
+        ]
+      }
+    ]
+  },
+  "stats": {
+    "totalDialogues": 144,
+    "totalTurns": 188,
+    "avgAssistantChars": 47.2,
+    "minAssistantChars": 12,
+    "maxAssistantChars": 132,
+    "avgTurnsPerDialogue": 1.31,
+    "byCategory": [
+      {
+        "category": "黑话问答",
+        "dialogues": 49,
+        "turns": 49,
+        "avgChars": 73.8
+      },
+      {
+        "category": "改枪地图",
+        "dialogues": 20,
+        "turns": 28,
+        "avgChars": 48.6
+      },
+      {
+        "category": "战前整备",
+        "dialogues": 19,
+        "turns": 25,
+        "avgChars": 42
+      },
+      {
+        "category": "白给破防",
+        "dialogues": 18,
+        "turns": 24,
+        "avgChars": 40.2
+      },
+      {
+        "category": "出大红得吃",
+        "dialogues": 15,
+        "turns": 21,
+        "avgChars": 38.3
+      },
+      {
+        "category": "局内报点",
+        "dialogues": 8,
+        "turns": 15,
+        "avgChars": 26.1
+      },
+      {
+        "category": "深夜陪玩",
+        "dialogues": 8,
+        "turns": 13,
+        "avgChars": 25.1
+      },
+      {
+        "category": "边界防跳戏",
+        "dialogues": 7,
+        "turns": 13,
+        "avgChars": 27.2
+      }
+    ],
+    "byScene": [
+      {
+        "scene": "greeting",
+        "count": 35
+      },
+      {
+        "scene": "game_start",
+        "count": 30
+      },
+      {
+        "scene": "extract_success",
+        "count": 17
+      },
+      {
+        "scene": "kia",
+        "count": 16
+      },
+      {
+        "scene": "red_loot",
+        "count": 13
+      },
+      {
+        "scene": "in_game",
+        "count": 8
+      },
+      {
+        "scene": "heavy_loss",
+        "count": 8
+      },
+      {
+        "scene": "late_night",
+        "count": 6
+      },
+      {
+        "scene": "loss_streak",
+        "count": 4
+      },
+      {
+        "scene": "password_update",
+        "count": 3
+      },
+      {
+        "scene": "long_play",
+        "count": 1
+      },
+      {
+        "scene": "idle_sleep",
+        "count": 1
+      },
+      {
+        "scene": "poked",
+        "count": 1
+      },
+      {
+        "scene": "season_event",
+        "count": 1
+      }
+    ],
+    "bySource": [
+      {
+        "source": "slang",
+        "count": 49
+      },
+      {
+        "source": "seed",
+        "count": 44
+      },
+      {
+        "source": "quote",
+        "count": 25
+      },
+      {
+        "source": "scene",
+        "count": 14
+      },
+      {
+        "source": "map",
+        "count": 12
+      }
+    ],
+    "byTier": [
+      {
+        "tier": "S4_lobby_chat",
+        "count": 130
+      },
+      {
+        "tier": "S3_settlement",
+        "count": 24
+      },
+      {
+        "tier": "S1_combat_brief",
+        "count": 17
+      },
+      {
+        "tier": "S2_loot_highlight",
+        "count": 17
+      }
+    ]
+  }
+}

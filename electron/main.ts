@@ -135,9 +135,34 @@ function createPetWindow() {
   });
 }
 
+/** 当前生效的一键闭麦快捷键（可在设置中自定义） */
+let quickMuteAccelerator = 'Alt+M';
+
+function registerQuickMuteShortcut(accelerator: string): string {
+  const next = (accelerator || '').trim() || 'Alt+M';
+  try {
+    if (globalShortcut.isRegistered(next)) {
+      globalShortcut.unregister(next);
+    }
+    const ok = globalShortcut.register(next, () => {
+      // 立即打断正在播报的 TTS 由渲染进程处理（voiceEngine.setQuickMuted）
+      mainWindow?.webContents.send('tray:command', { type: 'toggle_quick_mute' });
+    });
+    if (!ok) {
+      console.warn(`[Hackclaw] 一键闭麦快捷键注册失败：${next}`);
+      return quickMuteAccelerator;
+    }
+    quickMuteAccelerator = next;
+  } catch (err) {
+    console.warn('[Hackclaw] 一键闭麦快捷键注册异常：', err);
+  }
+  return quickMuteAccelerator;
+}
+
 function registerGlobalShortcuts() {
   // Works even while Delta Force is fullscreen (no alt-tab required!)
   try {
+    registerQuickMuteShortcut(quickMuteAccelerator);
     globalShortcut.register('Alt+Shift+P', () => {
       mainWindow?.webContents.send('tray:command', { type: 'broadcast_passwords' });
     });
@@ -302,6 +327,9 @@ function registerIpcHandlers() {
     return manualClickThrough;
   });
 
+  ipcMain.handle('pet:set-quick-mute-shortcut', (_event, accelerator: string) =>
+    registerQuickMuteShortcut(String(accelerator ?? '')),
+  );
   ipcMain.handle('pet:set-auto-launch', (_event, enabled: boolean) => {
     const openAtLogin = Boolean(enabled);
     try {

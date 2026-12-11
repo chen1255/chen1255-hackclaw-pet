@@ -1,0 +1,37 @@
+{
+  "hackclaw_delta_cloud_train": {
+    "file_name": "train_sharegpt.jsonl",
+    "formatting": "sharegpt",
+    "columns": {
+      "messages": "conversations",
+      "system": "system"
+    },
+    "tags": {
+      "role_tag": "from",
+      "content_tag": "value",
+      "user_tag": "human",
+      "assistant_tag": "gpt"
+    }
+  },
+  "hackclaw_delta_cloud_val": {
+    "file_name": "val_sharegpt.jsonl",
+    "formatting": "sharegpt",
+    "columns": {
+      "messages": "conversations",
+      "system": "system"
+    },
+    "tags": {
+      "role_tag": "from",
+      "content_tag": "value",
+      "user_tag": "human",
+      "assistant_tag": "gpt"
+    }
+  },
+  "hackclaw_delta_cloud_messages": {
+    "file_name": "train_messages.jsonl",
+    "formatting": "openai",
+    "columns": {
+      "messages": "messages"
+    }
+  }
+}

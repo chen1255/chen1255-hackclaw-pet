@@ -1,0 +1,46 @@
+# 骇爪 / 三角洲行动 LoRA SFT 云端精调模板
+# 与 Tencent-Hunyuan/Hy4-flash 官方 hy_v4_flash_lora_sft.yaml 用法一致：
+# 只把 dataset / dataset_dir 换成本目录注册的数据集，其余超参按官方模板对齐。
+# 用法：llamafactory-cli train data/training/cloud/hy_v4_flash_lora_sft.yaml
+
+### model
+model_name_or_path: Tencent-Hunyuan/Hy4-flash
+trust_remote_code: true
+
+### method
+stage: sft
+do_train: true
+finetuning_type: lora
+lora_rank: 16
+lora_alpha: 32
+lora_dropout: 0.05
+lora_target: q_proj,k_proj,v_proj,o_proj,gate_proj,up_proj,down_proj
+
+### dataset
+dataset: hackclaw_delta_cloud_train
+eval_dataset: hackclaw_delta_cloud_val
+dataset_dir: data/training/cloud
+template: hy4
+cutoff_len: 2048
+max_samples: null
+overwrite_cache: true
+preprocessing_num_workers: 4
+
+### output
+output_dir: saves/hackclaw-hy4-lora
+logging_steps: 10
+save_steps: 200
+eval_steps: 200
+plot_loss: true
+overwrite_output_dir: true
+
+### train
+per_device_train_batch_size: 1
+gradient_accumulation_steps: 8
+learning_rate: 1.0e-4
+num_train_epochs: 3
+lr_scheduler_type: cosine
+warmup_ratio: 0.1
+bf16: true
+gradient_checkpointing: true
+report_to: none

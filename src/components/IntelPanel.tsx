@@ -444,15 +444,32 @@ export const IntelPanel: React.FC<IntelPanelProps> = ({
                     <strong style={{ fontSize: 13 }}>{item.name}</strong>
                   </div>
                   <div style={{ textAlign: 'right' }}>
-                    <div className="price-value">{formatHafni(item.price)}</div>
-                    <div
-                      style={{
-                        fontSize: 10.5,
-                        color: item.changePct >= 0 ? '#86efac' : '#fca5a5',
-                      }}
-                    >
-                      {item.changePct >= 0 ? `+${item.changePct}%` : `${item.changePct}%`}
-                    </div>
+                    {typeof item.price === 'number' ? (
+                      <>
+                        <div className="price-value">{formatHafni(item.price)}</div>
+                        <div
+                          style={{
+                            fontSize: 10.5,
+                            color:
+                              typeof item.changePct !== 'number'
+                                ? 'var(--text-muted)'
+                                : item.changePct >= 0
+                                  ? '#86efac'
+                                  : '#fca5a5',
+                          }}
+                        >
+                          {typeof item.changePct !== 'number'
+                            ? '暂无涨跌数据'
+                            : item.changePct >= 0
+                              ? `+${item.changePct}%`
+                              : `${item.changePct}%`}
+                        </div>
+                      </>
+                    ) : (
+                      <div className="price-value" style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                        实时查询
+                      </div>
+                    )}
                   </div>
                 </div>
                 {item.note && (
@@ -562,7 +579,7 @@ export const IntelPanel: React.FC<IntelPanelProps> = ({
                     type="button"
                     className="btn btn-primary"
                     style={{ padding: '3px 9px', fontSize: 11, flexShrink: 0 }}
-                    onClick={() => copyText(build.code, build.id, `${build.weapon} 改枪码`)}
+                    onClick={() => copyText(build.code, build.id, `${build.weapon} 配装提示`)}
                   >
                     {copiedKey === build.id ? <Check size={11} /> : <Copy size={11} />}
                     复制

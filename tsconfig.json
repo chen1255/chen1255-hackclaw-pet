@@ -6,6 +6,7 @@
     "module": "ESNext",
     "skipLibCheck": true,
     "moduleResolution": "bundler",
+    "resolveJsonModule": true,
     "allowImportingTsExtensions": true,
     "isolatedModules": true,
     "moduleDetection": "force",
@@ -21,5 +22,5 @@
       "@shared/*": ["shared/*"]
     }
   },
-  "include": ["src", "shared", "tests"]
+  "include": ["src", "shared", "tests", "scripts"]
 }

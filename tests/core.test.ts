@@ -2180,8 +2180,6 @@ describe('V2 Style A Companion Polish & Delta Force Memes', () => {
       ['这把13抖枪实在太嘉豪了', 'meme-jiahao-style'],
       ['转角撞见剥蒜的情谊双拉', 'meme-peel-garlic'],
       ['绝航遭遇航天公式化过就死', 'meme-space-formula'],
-      ['诶，怎么触发检视了？', 'meme-inspect-trigger'],
-      ['直接赛季安全箱宣传片开机', 'meme-safebox-ad'],
       ['前面那队纯纯大漏勺', 'meme-big-colander'],
       ['大声喊出天空属于哈夫克', 'meme-sky-haavk'],
       ['今天中控典狱长发力了', 'meme-central-warden'],
@@ -2405,9 +2403,16 @@ describe('V2 Style A Companion Polish & Delta Force Memes', () => {
     }
     expect(SCENE_MATRIX.red_loot.lines.spicy[2]).toContain('别走丢包撤');
 
+    // P0 审计：本地已彻底删除静态报价，价格字段一律为 null（只保留占格/产出点等事实）
     const oceanTear = REFERENCE_MARKET_PRICES.find((item) => item.id === 'tear-of-ocean')!;
-    expect(oceanTear.price).toBeGreaterThanOrEqual(20_000_000);
+    expect(oceanTear.price).toBeNull();
+    expect(oceanTear.changePct).toBeNull();
     expect(oceanTear.note).toContain('潮汐监狱');
+    for (const item of REFERENCE_MARKET_PRICES) {
+      expect(item.price).toBeNull();
+      expect(item.changePct).toBeNull();
+      expect(item.source).toContain('无报价');
+    }
 
     const layali = MAP_INTEL_GUIDES.find((m) => m.mapId === 'layali')!;
     expect(JSON.stringify(layali)).not.toContain('海洋之泪');
@@ -2441,7 +2446,10 @@ describe('V2 Style A Companion Polish & Delta Force Memes', () => {
     expect(livePrompt).toContain('严禁再喊“赶紧撤');
     expect(fullPrompt).toContain('倒了');
     expect(fullPrompt).toContain('趴地上');
-    expect(fullPrompt).toContain('百万起步');
+    // P0 审计：静态报价已彻底删除，prompt 必须强制"不报数、引导查实时价"
+    expect(fullPrompt).toContain('我查一下实时价');
+    expect(fullPrompt).not.toContain('百万起步');
+    expect(fullPrompt).not.toMatch(/(?:约|价格)\s*\d{3,4}\s*万/);
   });
 
   it('unwraps double-escaped JSON outputs and validates Cycle 2 skill verbs, bosses, market & slang accuracy', () => {

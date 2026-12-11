@@ -29,6 +29,7 @@ import {
 import { GEAR_VALUE_THRESHOLDS } from '../data/gameKnowledge';
 import { searchMapKnowledge } from '../data/mapKnowledge';
 import { runtimeBridge } from './bridge';
+import { describeRoute, routeScene, type RouteConfig } from './sceneRouter';
 
 export interface OrchestratorContext {
   settings: UserSettings;
@@ -48,6 +49,10 @@ export interface OrchestratorContext {
   matchTimeline?: string[];
   matchArchive?: StructuredMatchRecord[];
   onCreateCraftTimer?: (benchName: string, itemName: string, durationMinutes: number) => void;
+  /** 游戏是否在前台（sceneRouter 用：全屏交火要压成极简报点） */
+  isGameForeground?: boolean;
+  /** 游戏是否全屏 */
+  isGameFullscreen?: boolean;
 }
 
 const VALID_EMOTIONS = new Set<EmotionId>([
@@ -226,7 +231,7 @@ const HY4_TOOLS = [
     type: 'function',
     function: {
       name: 'lookup_streamer_quote',
-      description: '查询《三角洲行动》知名主播名台词与抖音/B站热梗语录（如杨齐家「金图纸一个宝贝～」、苏醒「花来」、老飞宇「肥肥得吃」、保洁部部长哈基蜂、嘉豪威龙、剥蒜的情谊、航天公式化、怎么触发检视了、赛季安全箱宣传片、大漏勺、中控典狱长、八宝粥等）及其出处与触发场景。',
+      description: '查询《三角洲行动》知名主播名台词与抖音/B站热梗语录（如杨齐家「金图纸一个宝贝～」、苏醒「花来」、老飞宇「肥肥得吃」、保洁部部长哈基蜂、嘉豪威龙、剥蒜的情谊、航天公式化、大漏勺、中控典狱长、八宝粥等）及其出处与触发场景。',
       parameters: {
         type: 'object',
         properties: {
@@ -296,7 +301,7 @@ export function selectToolsForTurn(userText: string, recentMessages?: ChatMessag
     wanted.add('lookup_slang');
   }
   if (
-    /(?:主播|语录|名台词|杨齐家|苏醒|老飞宇|花来|金图纸|肥肥得吃|剥蒜|公式化|怎么触发检视|安全箱宣传片|义乌之心|大沙匕)/.test(
+    /(?:主播|语录|名台词|杨齐家|苏醒|老飞宇|花来|金图纸|肥肥得吃|剥蒜|公式化|义乌之心|大沙匕)/.test(
       intentText,
     )
   ) {
@@ -396,12 +401,37 @@ function executeLocalTool(
         }),
       };
     }
+    // 本地已不存任何静态报价（P0 审计）：只有实时接口（coolxi）返回的条目才有 price。
+    // 命中清单但没有实时价时，只给占格/撤离等不随版本失效的事实，严禁给价格或区间。
+    const priced = matches.filter((i) => typeof i.price === 'number');
+    const unpriced = matches.filter((i) => typeof i.price !== 'number');
+    if (priced.length === 0) {
+      return {
+        result: JSON.stringify({
+          status: 'no_live_price',
+          items: unpriced.map((i) => ({
+            name: i.name,
+            category: i.category,
+            note: i.note,
+          })),
+          message:
+            `本地物价库只存清单、不存报价（静态价格随赛季过时，已全部清除）。` +
+            `被问到「${args.keyword || '这些物资'}」的价格时，必须回答“我查一下实时价”——` +
+            `让玩家去看游戏内交易行或配置实时接口。严禁自行报数字、严禁凭记忆给区间、严禁说“大概多少万”。` +
+            `可以照常告知占格、产出地图、撤离禁忌等非价格事实。`,
+        }),
+      };
+    }
     return {
       result: JSON.stringify({
-        items: matches.map((i) => ({
+        status: 'live',
+        items: priced.map((i) => ({
           name: i.name,
-          price: `${formatNumber(i.price)} 哈夫币`,
-          changePct: `${i.changePct >= 0 ? '+' : ''}${i.changePct}%`,
+          price: `${formatNumber(i.price as number)} 哈夫币`,
+          changePct:
+            typeof i.changePct === 'number'
+              ? `${i.changePct >= 0 ? '+' : ''}${i.changePct}%`
+              : '暂无涨跌数据',
           source: i.source,
           updatedAt: i.updatedAt,
           note: i.note,
@@ -660,6 +690,8 @@ export interface PartialStructuredReply {
   text: string;
   emotion?: EmotionId;
   actionId?: ActionId;
+  /** 协议里 noise_tier 排在 text 之前，首句抢播时就能拿到，用于决定 TTS 腔调 */
+  noiseTier?: CompanionNoiseTier;
 }
 
 export function extractPartialStructuredReply(rawStream: string): PartialStructuredReply {
@@ -680,20 +712,25 @@ export function extractPartialStructuredReply(rawStream: string): PartialStructu
   }
   const emoMatch = trimmed.match(/"emotion"\s*:\s*"([a-z_]+)"/i);
   const actMatch = trimmed.match(/"action_id"\s*:\s*"([a-z_]+)"/i);
+  const tierMatch = trimmed.match(/"noise_tier"\s*:\s*"([a-z0-9_]+)"/i);
   const rawEmo = emoMatch?.[1]?.toLowerCase() as EmotionId | undefined;
   const rawAct = actMatch?.[1]?.toLowerCase() as ActionId | undefined;
+  const rawTier = tierMatch?.[1] as CompanionNoiseTier | undefined;
   const emotion = rawEmo && VALID_EMOTIONS.has(rawEmo) ? rawEmo : undefined;
   const actionId = rawAct && VALID_ACTIONS.has(rawAct) ? rawAct : undefined;
+  const noiseTier =
+    rawTier && VALID_NOISE_TIERS.has(rawTier) ? rawTier : undefined;
   return {
     text,
     ...(emotion ? { emotion } : {}),
     ...(actionId ? { actionId } : {}),
+    ...(noiseTier ? { noiseTier } : {}),
   };
 }
 
 export function inferEmotionFromPartialText(text: string, fallback: EmotionId): EmotionId {
   if (!text) return fallback;
-  if (/(?:出大红|大红|非洲之心|海洋之泪|呼吸机|起飞|发财|暴富|百万|千万|肥肥得吃|触发检视|安全箱宣传片|大漏勺)/.test(text)) {
+  if (/(?:出大红|大红|非洲之心|海洋之泪|呼吸机|起飞|发财|暴富|百万|千万|肥肥得吃|大漏勺)/.test(text)) {
     return 'ecstatic';
   }
   if (/(?:连倒|连败|别上头|喝口水|深呼吸|稳住心态|先歇|别急|抱抱|缓缓)/.test(text)) {
@@ -1055,9 +1092,25 @@ export function runOfflinePersonaReply(
         (userText.includes('房卡') && item.id === 'key-admin-mgr'),
     );
     if (matched) {
-      const trend = matched.changePct >= 0 ? `涨 ${matched.changePct}%` : `跌 ${Math.abs(matched.changePct)}%`;
+      // 本地不存报价（P0 审计）：只有实时接口给了 price 才报数，否则一律引导查实时价。
+      if (typeof matched.price !== 'number') {
+        return {
+          text: `「${matched.name}」的价格我查一下实时价——本地只记着它的占格和出货点，报价随赛季浮动太大，我不报死数。${matched.note || ''}你瞄一眼游戏内交易行最准。`,
+          emotion: 'caring',
+          action_id: 'decode',
+          need_tts: true,
+          toolUsed: ['get_market_prices'],
+          isDemo: true,
+        };
+      }
+      const trend =
+        typeof matched.changePct === 'number'
+          ? matched.changePct >= 0
+            ? `涨 ${matched.changePct}%`
+            : `跌 ${Math.abs(matched.changePct)}%`
+          : '暂无涨跌数据';
       return {
-        text: `看了眼交易行参考价，「${matched.name}」大概 ${formatNumber(matched.price)} 哈夫币（${trend}）。${matched.note || ''}`,
+        text: `看了眼交易行实时价，「${matched.name}」大概 ${formatNumber(matched.price)} 哈夫币（${trend}）。${matched.note || ''}`,
         emotion: matched.tier === 'red' ? 'excited' : 'smug',
         action_id: 'decode',
         need_tts: true,
@@ -1065,10 +1118,16 @@ export function runOfflinePersonaReply(
         isDemo: true,
       };
     }
-    const topRed = ctx.marketPrices.slice(0, 3).map((i) => `${i.name} 约${formatNumber(i.price)}`).join('、');
+    const liveTop = ctx.marketPrices
+      .filter((i) => typeof i.price === 'number')
+      .slice(0, 3)
+      .map((i) => `${i.name} 约${formatNumber(i.price as number)}`)
+      .join('、');
     return {
-      text: `几样热门大红的参考价大概在：${topRed}（哈夫币），想看实时成交价可以去设置里配好接口。`,
-      emotion: 'smug',
+      text: liveTop
+        ? `几样热门大红的实时价大概在：${liveTop}（哈夫币），以游戏内交易行为准。`
+        : `物价我这边不存死数——静态报价随赛季过时得厉害。你想看哪件？我查一下实时价，或者你直接瞄游戏内交易行最准。`,
+      emotion: 'caring',
       action_id: 'decode',
       need_tts: true,
       toolUsed: ['get_market_prices'],
@@ -1104,7 +1163,8 @@ export function runOfflinePersonaReply(
           (userText.includes('猛攻') && g.playstyle === '猛攻'),
       ) || ctx.gunBuilds[0];
     return {
-      text: `可以试试这套「${matched.weapon} · ${matched.title}」（预算 ${matched.budget}），改枪码 ${matched.code}。${matched.notes} 右边「实时情报 → 改枪码」直接复制就行。`,
+      text: `可以试试这套「${matched.weapon} · ${matched.title}」（预算 ${matched.budget}）。${matched.notes} 改枪码随时版本变，别照抄静态码——去 g.aitags.cn/delta-force-code 按当前版本核对再导入，免得白给一次。`,
+
       emotion: 'excited',
       action_id: 'headphones',
       need_tts: true,
@@ -1148,7 +1208,7 @@ export function runOfflinePersonaReply(
   }
 
   // 7. Battle story / slang understanding (F-31)
-  if (/(?:出红|大红|非洲之心|海洋之泪|呼吸机|触发检视|安全箱宣传片)/.test(userText)) {
+  if (/(?:出红|大红|非洲之心|海洋之泪|呼吸机)/.test(userText)) {
     return {
       text: '卧槽出大红了？！快塞安全箱锁死，能撤就赶紧找机会撤！',
       emotion: 'ecstatic',
@@ -1256,14 +1316,26 @@ export function runOfflinePersonaReply(
  * - Merges consecutive same-role messages (e.g., multiple battle report announcements).
  * - Drops any dangling trailing `user` message right before appending the current user turn.
  */
+/** 对话历史窗口：默认回溯 14 条（约 7 轮问答），比原来的 8 条更能记住前文 */
+export const HISTORY_MAX_TURNS = 14;
+/** 历史总字符预算：防止 14 条长回复把 prompt 撑爆（约 6k 中文字符） */
+export const HISTORY_MAX_CHARS = 6000;
+/** 单条历史消息上限：一条超长战报不该吃掉整个窗口 */
+const HISTORY_SINGLE_MSG_MAX_CHARS = 700;
+
 export function sanitizeHistoryForLlm(
   recentMessages: ChatMessage[],
-  maxTurns = 8,
+  maxTurns = HISTORY_MAX_TURNS,
+  maxChars = HISTORY_MAX_CHARS,
 ): Array<{ role: 'user' | 'assistant'; content: string }> {
   const normalized: Array<{ role: 'user' | 'assistant'; content: string }> = [];
   for (const m of recentMessages.slice(-maxTurns)) {
-    const content = m.text?.trim();
-    if (!content) continue;
+    const raw = m.text?.trim();
+    if (!raw) continue;
+    const content =
+      raw.length > HISTORY_SINGLE_MSG_MAX_CHARS
+        ? `${raw.slice(0, HISTORY_SINGLE_MSG_MAX_CHARS)}…`
+        : raw;
     const role: 'user' | 'assistant' = m.role === 'assistant' ? 'assistant' : 'user';
     if (normalized.length === 0 && role === 'assistant') {
       continue;
@@ -1275,17 +1347,96 @@ export function sanitizeHistoryForLlm(
       normalized.push({ role, content });
     }
   }
+  // 丢弃未完成的最后一轮（只有用户提问、没有回复）
   while (normalized.length > 0 && normalized[normalized.length - 1].role === 'user') {
     normalized.pop();
   }
-  return normalized;
+
+  // 字符预算：从最新一条往前累加，超预算就丢掉更早的整条
+  let total = 0;
+  let firstKept = 0;
+  for (let i = normalized.length - 1; i >= 0; i -= 1) {
+    total += normalized[i].content.length;
+    if (total > maxChars) {
+      firstKept = i + 1;
+      break;
+    }
+  }
+  let trimmed = firstKept > 0 ? normalized.slice(firstKept) : normalized;
+  // 裁剪后若以 assistant 开头，去掉它，保证首条永远是用户
+  while (trimmed.length > 0 && trimmed[0].role === 'assistant') {
+    trimmed = trimmed.slice(1);
+  }
+  return trimmed;
 }
 
-async function runStreamingRound(
+/**
+ * 增量检测「第一个可播报的完整短句」。
+ *
+ * 阈值与 voiceEngine.extractNextStreamableSentence 对齐：强感叹 ≥5 字、普通句末 ≥8 字、
+ * 逗号停顿 ≥28 字、波浪号 ≥12 字。返回 null 表示还没攒够一句。
+ */
+export function detectFirstSentence(partialText: string): { sentence: string; nextConsumed: number } | null {
+  if (!partialText || partialText.startsWith('破译器正在检索')) return null;
+  for (let i = 0; i < partialText.length; i += 1) {
+    const ch = partialText[i];
+    const len = i + 1;
+    const isTerminal = /[。！？!?\n;；]/.test(ch);
+    const isStrongExclaim = /[！？!?]/.test(ch);
+    const isCommaPause = /[，,]/.test(ch);
+    const isTilde = /[～~]/.test(ch);
+    if (
+      (isStrongExclaim && len >= 5) ||
+      (isTerminal && len >= 8) ||
+      (isCommaPause && len >= 28) ||
+      (isTilde && len >= 12 && len < partialText.length)
+    ) {
+      const candidate = partialText.slice(0, len).trim();
+      if ([...candidate].length >= 4) {
+        return { sentence: candidate, nextConsumed: len };
+      }
+    }
+  }
+  return null;
+}
+
+export interface StreamingRoundHooks {
+  onPartialText?: (
+    text: string,
+    meta?: { emotion?: EmotionId; actionId?: ActionId; noiseTier?: CompanionNoiseTier },
+  ) => void;
+  /** 首个完整短句就绪：不等整段 JSON 吐完，立即送 TTS 抢播 */
+  onFirstSentence?: (
+    sentence: string,
+    meta: {
+      emotion?: EmotionId;
+      actionId?: ActionId;
+      noiseTier?: CompanionNoiseTier;
+      nextConsumed: number;
+      elapsedMs: number;
+    },
+  ) => void;
+  /** 请求发起时刻（performance.now()），用于计算首句延迟 */
+  requestStartedAt?: number;
+  /**
+   * 协议里 `need_tts` 排在 `text` 之后，所以首句抢播时它还没出现。
+   * 若最终发现 `need_tts:false`，这里回调上层立即打断已抢播的首句。
+   */
+  onTtsDisabled?: () => void;
+}
+
+export async function runStreamingRound(
   payload: Parameters<typeof runtimeBridge.chatWithHy4Flash>[0],
-  onPartialText?: (text: string, meta?: { emotion?: EmotionId; actionId?: ActionId }) => void,
+  onPartialText?: (
+    text: string,
+    meta?: { emotion?: EmotionId; actionId?: ActionId; noiseTier?: CompanionNoiseTier },
+  ) => void,
+  hooks?: StreamingRoundHooks,
 ) {
   let rawBuffer = '';
+  let firstSentenceSent = false;
+  let ttsDisabled = false;
+  const startedAt = hooks?.requestStartedAt ?? (typeof performance !== 'undefined' ? performance.now() : Date.now());
   let result: {
     ok: boolean;
     message?: {
@@ -1308,10 +1459,40 @@ async function runStreamingRound(
         onPartialText(partial.text, {
           emotion: partial.emotion,
           actionId: partial.actionId,
+          noiseTier: partial.noiseTier,
         });
+      }
+      // 首句抢播：silent:true 一律不抢播；need_tts 排在 text 之后，只能事后打断
+      if (!firstSentenceSent && !ttsDisabled) {
+        if (/"need_tts"\s*:\s*false/i.test(rawBuffer)) {
+          ttsDisabled = true;
+          hooks?.onTtsDisabled?.();
+        } else if (partial.text) {
+          const first = detectFirstSentence(partial.text);
+          if (first) {
+            firstSentenceSent = true;
+            const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+            const elapsedMs = Math.round(now - startedAt);
+            console.log(
+              `[Hackclaw][perf] 发出请求 → 首句进入 TTS：${elapsedMs}ms（首句「${first.sentence}」）`,
+            );
+            hooks?.onFirstSentence?.(first.sentence, {
+              emotion: partial.emotion,
+              actionId: partial.actionId,
+              noiseTier: partial.noiseTier,
+              nextConsumed: first.nextConsumed,
+              elapsedMs,
+            });
+          }
+        }
       }
     } else if (ev.type === 'done') {
       result = { ok: ev.ok, message: ev.message, error: ev.error };
+      // 收尾再确认一次：整段 JSON 里 need_tts:false 就打断已抢播的首句
+      if (!ttsDisabled && /"need_tts"\s*:\s*false/i.test(rawBuffer)) {
+        ttsDisabled = true;
+        hooks?.onTtsDisabled?.();
+      }
     }
   });
 
@@ -1325,10 +1506,43 @@ export async function sendHackclawMessage(params: {
   ctx: OrchestratorContext;
   onPartialText?: (
     partialText: string,
-    meta?: { emotion?: EmotionId; actionId?: ActionId },
+    meta?: { emotion?: EmotionId; actionId?: ActionId; noiseTier?: CompanionNoiseTier },
   ) => void;
+  /** 首个完整短句就绪回调：立即送 TTS 抢播，不等整段 JSON */
+  onFirstSentence?: (
+    sentence: string,
+    meta: {
+      emotion?: EmotionId;
+      actionId?: ActionId;
+      noiseTier?: CompanionNoiseTier;
+      nextConsumed: number;
+      elapsedMs: number;
+    },
+  ) => void;
+  /** 最终发现 need_tts:false 时回调：立即打断已抢播的首句 */
+  onTtsDisabled?: () => void;
 }): Promise<AssistantStructuredReply> {
-  const { userText, imageDataUrl, visionMode = 'screenshot', ctx, onPartialText } = params;
+  const {
+    userText,
+    imageDataUrl,
+    visionMode = 'screenshot',
+    ctx,
+    onPartialText,
+    onFirstSentence,
+    onTtsDisabled,
+  } = params;
+
+  // Step 1.5: 场景前置路由（粗路由 + 细因子）——只调动态上下文与采样参数，不动稳定前缀
+  const route: RouteConfig = routeScene({
+    scene: ctx.activeScene,
+    userText,
+    visionMode,
+    hasImage: Boolean(imageDataUrl),
+    isGameForeground: ctx.isGameForeground,
+    isGameFullscreen: ctx.isGameFullscreen,
+    battleMemory: ctx.battleMemory,
+  });
+  console.log(`[Hackclaw][route] ${describeRoute(route)}｜命中：${route.reason}`);
 
   // Step 1: Input safety guard (PRD §11)
   const safety = filterInputSafety(userText);
@@ -1362,9 +1576,10 @@ export async function sendHackclawMessage(params: {
     matchArchive: ctx.matchArchive,
     recentAssistantTexts,
     promptMode: visionMode === 'live_watch' ? 'live_watch' : 'full',
+    route,
   });
 
-  const history = sanitizeHistoryForLlm(ctx.recentMessages, 8).map((h) =>
+  const history = sanitizeHistoryForLlm(ctx.recentMessages).map((h) =>
     h.role === 'assistant'
       ? {
           role: 'assistant' as const,
@@ -1427,18 +1642,25 @@ export async function sendHackclawMessage(params: {
   const callRoundWithSyncFallback = async (
     roundPayload: Parameters<typeof runtimeBridge.chatWithHy4Flash>[0],
   ) => {
+    // 路由下发的 max_tokens 一律生效（局内报点压到 120，情报查询放宽到 480）
+    const payloadWithRoute = { ...roundPayload, maxTokens: route.maxTokens };
     try {
-      const streamed = await runStreamingRound(roundPayload, onPartialText);
+      const streamed = await runStreamingRound(payloadWithRoute, onPartialText, {
+        onFirstSentence,
+        onTtsDisabled,
+        requestStartedAt:
+          typeof performance !== 'undefined' ? performance.now() : Date.now(),
+      });
       if (streamed.ok && streamed.message) {
         return streamed;
       }
       if (streamed.error === 'NO_API_KEY') {
         return streamed;
       }
-      const syncFallback = await runtimeBridge.chatWithHy4Flash(roundPayload);
+      const syncFallback = await runtimeBridge.chatWithHy4Flash(payloadWithRoute);
       return syncFallback.ok ? syncFallback : streamed;
     } catch {
-      return runtimeBridge.chatWithHy4Flash(roundPayload);
+      return runtimeBridge.chatWithHy4Flash(payloadWithRoute);
     }
   };
 
@@ -1707,7 +1929,7 @@ export async function reflectLongTermMemory(
 
   const recentDialogue = params.recentMessages
     .filter((m) => m.text && m.text.trim() && !m.isDemo)
-    .slice(-10)
+    .slice(-12)
     .map((m) => `${m.role === 'assistant' ? '麦晓雯' : '长官'}: ${m.text.trim().slice(0, 140)}`);
 
   const recentRaids = (params.matchArchive ?? []).slice(0, 5).map((r) => {
@@ -1748,17 +1970,24 @@ export async function reflectLongTermMemory(
     : '';
 
   const systemPrompt = [
-    '你是战术搭子「麦晓雯」的长期记忆提炼器（仅负责沉淀玩家习惯与真实复盘洞察）。',
-    '请从近期对话与近期对局战报中，提炼 0~2 条【真正值得长期记住的新结论】，避免与“已有记忆”重复。',
-    'category 只能是以下 4 种之一：',
-    '- "map": 常打/拿手地图、常去的资源点、或明显吃亏的地形',
-    '- "weapon": 偏好枪械、配件/护甲习惯、跑刀或满装预算风格',
-    '- "style": 战斗打法倾向、连败/出红后的心态波动、撤离/贪包习惯',
-    '- "note": 玩家称呼、常见组排时段、重要战果里程碑（如爆出百万大红）',
-    '要求：',
-    '1. 每条 note 必须是具体、高信息量的中文短句（8~36字），严禁泛泛而谈（如“注意安全”“继续加油”“普通对话”）。',
-    '2. 没有明确新信息就输出 {"items":[]}，宁缺毋滥。',
-    '3. 严格只输出纯 JSON，不要任何 Markdown 代码块或额外解释。支持格式：{"items":[{"category":"map|weapon|style|note","note":"..."}]}。',
+    '你是战术搭子「麦晓雯」的长期记忆提炼器。你只沉淀一件事：让下一次开口像“老熟人”，而不是像刚认识。',
+    '请从近期对话与近期对局战报里，提炼 0~2 条【真正值得长期记住的新结论】，已有记忆能推出的不要重复。',
+    '优先抓这五类信息（有就写，没有就跳过，别硬凑）：',
+    '1. 打法偏好：爱跑刀还是猛攻、爱贪包还是稳撤、习惯绕后还是正面干拉、出门几套几弹。',
+    '2. 常用枪械与配装：主枪、配件倾向、护甲/头盔习惯、预算档位（跑刀 / 半改 / 满改）。',
+    '3. 常去地图与点位：最常打哪张图、固定摸哪片资源区、在哪被架死过。',
+    '4. 破防点：连败、白给、被老六阴了之后是什么状态；什么话会让他更炸，什么话能把他拉回来。',
+    '5. 口癖与称呼：他常说的口头禅、怎么称呼你、报点习惯（说方位还是说地标）。',
+    'category 只能四选一：',
+    '- "map": 常驻地图、固定资源点、吃亏地形（对应第 3 类）',
+    '- "weapon": 枪械、配件、护甲与预算风格（对应第 2 类）',
+    '- "style": 打法倾向、破防点与心态波动（对应第 1、4 类）',
+    '- "note": 称呼、口癖、常上线时段、战果里程碑（对应第 5 类）',
+    '写法要求：',
+    '1. 每条 note 必须具体到能指导下一次开口（8~36 字），例如“连倒两把先损一句再劝歇，别提换游戏”；严禁“注意安全”“继续加油”“普通对话”这类空话。',
+    '2. 口癖要原样保留他的说法（如：他习惯说“稳一手”），不要改写成书面语。',
+    '3. 没有新信息就输出 {"items":[]}，宁缺毋滥；与已有记忆语义重复的不要输出。',
+    '4. 严格只输出纯 JSON，不要任何 Markdown 代码块或额外解释。支持格式：{"items":[{"category":"map|weapon|style|note","note":"..."}]}。',
   ].join('\n');
 
   const userPrompt = [

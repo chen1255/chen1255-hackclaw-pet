@@ -1,4 +1,11 @@
-import type { EmotionId, SceneId, StreamTtsEvent, UserSettings, VadTelemetry } from '@shared/types';
+import type {
+  CompanionNoiseTier,
+  EmotionId,
+  SceneId,
+  StreamTtsEvent,
+  UserSettings,
+  VadTelemetry,
+} from '@shared/types';
 import { isTokenPlanApiKey, resolveActiveQwenApiKey } from '@shared/qwenProfile';
 import { isNonRetryableTtsError, shouldUseQwenWsTts } from '@shared/ttsError';
 import { DELTA_FORCE_ASR_HOTWORDS } from '../data/gameKnowledge';
@@ -255,6 +262,10 @@ class VoiceEngine {
   private vadTelemetryListeners = new Set<(telemetry: VadTelemetry | null) => void>();
   private latestVadTelemetry: VadTelemetry | null = null;
   private speakGeneration = 0;
+  /** 全局一键闭麦：true 时立即打断当前播报并拒绝后续合成（伴看主动插嘴由上层暂停） */
+  private quickMuted = false;
+  /** 最近一次首句进入 TTS 的耗时（ms），供性能对比 */
+  private lastFirstChunkMs: number | null = null;
 
   // Circuit-breaker for Qwen TTS quota/arrearage/auth errors so we never keep hammering DashScope
   private qwenCircuitBrokenSig: string | null = null;
@@ -572,6 +583,30 @@ class VoiceEngine {
     }
   }
 
+  /**
+   * 全局一键闭麦开关。
+   * 开启时立刻打断正在播报的 TTS（含 duplex/PCM 流），并在恢复前拒绝一切新合成。
+   */
+  setQuickMuted(muted: boolean): void {
+    this.quickMuted = muted;
+    if (muted) {
+      this.stopSpeaking();
+    }
+  }
+
+  isQuickMuted(): boolean {
+    return this.quickMuted;
+  }
+
+  /** 记录「发出请求 → 首句进入 TTS」的耗时，供实测对比 */
+  recordFirstChunkLatency(ms: number): void {
+    this.lastFirstChunkMs = ms;
+  }
+
+  getLastFirstChunkLatency(): number | null {
+    return this.lastFirstChunkMs;
+  }
+
   stopSpeaking() {
     this.speakGeneration += 1;
     this.activePlaybackDepth = 0;
@@ -620,8 +655,9 @@ class VoiceEngine {
     emotion: EmotionId | undefined,
     settings: UserSettings,
     suppressEmotionTags = false,
+    noiseTier?: CompanionNoiseTier,
   ): string {
-    return `${settings.ttsModel}|${settings.ttsVoiceId}|${settings.ttsEnableEmotionInstruction ? 'ins' : 'std'}|${settings.ttsStylePreset ?? 'lively'}|r${settings.ttsSpeechRate ?? 1}|p${settings.ttsPitch ?? 1}|${emotion || 'neutral'}${suppressEmotionTags ? '|notag' : ''}|${text}`;
+    return `${settings.ttsModel}|${settings.ttsVoiceId}|${settings.ttsEnableEmotionInstruction ? 'ins' : 'std'}|${settings.ttsStylePreset ?? 'lively'}|r${settings.ttsSpeechRate ?? 1}|p${settings.ttsPitch ?? 1}|${emotion || 'neutral'}${suppressEmotionTags ? '|notag' : ''}|${noiseTier ?? 'any'}|${text}`;
   }
 
   private async fetchOrCacheChunk(
@@ -631,6 +667,7 @@ class VoiceEngine {
     cacheable: boolean,
     settings: UserSettings,
     suppressEmotionTags = false,
+    noiseTier?: CompanionNoiseTier,
   ): Promise<{
     ok: boolean;
     audioDataUrl?: string;
@@ -639,7 +676,7 @@ class VoiceEngine {
     circuitOpen?: boolean;
     trippedCircuit?: boolean;
   }> {
-    const cacheKey = this.makeCacheKey(chunkText, emotion, settings, suppressEmotionTags);
+    const cacheKey = this.makeCacheKey(chunkText, emotion, settings, suppressEmotionTags, noiseTier);
     if (cacheable) {
       const cached = await runtimeBridge.audioCacheGet(cacheKey);
       if (cached) {
@@ -660,6 +697,7 @@ class VoiceEngine {
       text: chunkText,
       emotion,
       voiceStyle,
+      noiseTier,
       suppressEmotionTags,
       settings: {
         qwenVoiceProfile: settings.qwenVoiceProfile,
@@ -975,16 +1013,24 @@ class VoiceEngine {
     settings: UserSettings;
     isGameFullscreen?: boolean;
     hasEnvDashscopeKey?: boolean;
+    noiseTier?: CompanionNoiseTier;
   }) {
     const { emotion, voiceStyle, settings, isGameFullscreen, hasEnvDashscopeKey } = params;
-    const muted = !settings.ttsEnabled || settings.ttsMuted || (isGameFullscreen && settings.muteInGame);
+    // 档位可能在首句之后才解析出来，所以用可变变量而不是常量快照
+    let activeNoiseTier = params.noiseTier;
+    // 闭麦可能在本轮播报中途被按下，所以必须每次读取而不是启动时快照
+    const muted = () =>
+      this.quickMuted ||
+      !settings.ttsEnabled ||
+      settings.ttsMuted ||
+      (isGameFullscreen && settings.muteInGame);
     const activeQwenKey = resolveActiveQwenApiKey(settings);
     const hasQwenKey = Boolean(activeQwenKey || hasEnvDashscopeKey);
     const circuit = this.getQwenCircuitStatus(settings);
-    const canStreamQwen = !muted && hasQwenKey && !circuit.broken;
-    const useWsPcm = canStreamQwen && shouldUseQwenWsTts(settings.ttsModel);
-    const wantsDuplexWs =
-      useWsPcm &&
+    const canStreamQwen = () => !muted() && hasQwenKey && !circuit.broken;
+    const useWsPcm = () => canStreamQwen() && shouldUseQwenWsTts(settings.ttsModel);
+    const wantsDuplexWs = () =>
+      useWsPcm() &&
       !isTokenPlanApiKey(activeQwenKey) &&
       settings.qwenVoiceProfile === 'prod_31_flash' &&
       typeof runtimeBridge.openQwenTtsDuplexSession === 'function';
@@ -1014,6 +1060,7 @@ class VoiceEngine {
       currentIdx: number,
       overrideEmotion?: EmotionId,
       overrideVoiceStyle?: string,
+      overrideNoiseTier?: CompanionNoiseTier,
     ) => {
       if (!pcmSession || cancelled || failedStream || sessionGen !== this.speakGeneration) return;
       const activePcmSession = pcmSession;
@@ -1036,6 +1083,7 @@ class VoiceEngine {
             text: clean,
             emotion: overrideEmotion ?? emotion,
             voiceStyle: overrideVoiceStyle ?? voiceStyle,
+            noiseTier: overrideNoiseTier ?? activeNoiseTier,
             suppressEmotionTags: currentIdx > 0,
             settings: this.buildTtsSettingsPayload(settings),
           },
@@ -1095,8 +1143,11 @@ class VoiceEngine {
       chunkText: string,
       overrideEmotion?: EmotionId,
       overrideVoiceStyle?: string,
+      overrideNoiseTier?: CompanionNoiseTier,
     ) => {
-      if (!canStreamQwen || cancelled || failedStream || chunkCount >= 6) return;
+      if (overrideNoiseTier) activeNoiseTier = overrideNoiseTier;
+      // 一键闭麦：按下后不再合成任何新句子
+      if (muted() || !canStreamQwen() || cancelled || failedStream || chunkCount >= 6) return;
       const clean = formatSpokenDeltaTextForTts(chunkText, overrideEmotion ?? emotion ?? 'energetic');
       if (!clean) return;
 
@@ -1106,7 +1157,7 @@ class VoiceEngine {
         started = true;
         releasedDepth = false;
         this.activePlaybackDepth += 1;
-        if (useWsPcm) {
+        if (useWsPcm()) {
           pcmSession = this.createPcmStreamPlaybackSession(settings.ttsVolume, sessionGen);
         }
       }
@@ -1114,14 +1165,15 @@ class VoiceEngine {
       const currentIdx = chunkCount;
       chunkCount += 1;
 
-      if (useWsPcm && pcmSession) {
+      if (useWsPcm() && pcmSession) {
         const activePcmSession = pcmSession;
-        if (wantsDuplexWs) {
+        if (wantsDuplexWs()) {
           if (!duplexPromise) {
             duplexPromise = runtimeBridge.openQwenTtsDuplexSession(
               {
                 emotion: overrideEmotion ?? emotion,
                 voiceStyle: overrideVoiceStyle ?? voiceStyle,
+                noiseTier: activeNoiseTier,
                 settings: this.buildTtsSettingsPayload(settings),
               },
               (ev: StreamTtsEvent) => {
@@ -1156,13 +1208,19 @@ class VoiceEngine {
             if (session) {
               session.pushText(clean);
             } else {
-              runPerSentenceWsStream(clean, currentIdx, overrideEmotion, overrideVoiceStyle);
+              runPerSentenceWsStream(
+                clean,
+                currentIdx,
+                overrideEmotion,
+                overrideVoiceStyle,
+                activeNoiseTier,
+              );
             }
           });
           return;
         }
 
-        runPerSentenceWsStream(clean, currentIdx, overrideEmotion, overrideVoiceStyle);
+        runPerSentenceWsStream(clean, currentIdx, overrideEmotion, overrideVoiceStyle, activeNoiseTier);
         return;
       }
 
@@ -1174,6 +1232,7 @@ class VoiceEngine {
         false,
         settings,
         currentIdx > 0,
+        activeNoiseTier,
       ).then(async (res) => {
         if (!res.ok || !res.audioDataUrl) return { res, decoded: null as AudioBuffer | null };
         const decoded = await this.decodeAudioDataUrl(res.audioDataUrl);
@@ -1220,14 +1279,16 @@ class VoiceEngine {
       consumedLength: number,
       finalEmotion?: EmotionId,
       finalVoiceStyle?: string,
+      finalNoiseTier?: CompanionNoiseTier,
     ): Promise<{
       mode: 'qwen_cached' | 'qwen_live' | 'browser_tts' | 'visual_only' | 'muted';
       error?: string;
       trippedCircuit?: boolean;
       circuitOpen?: boolean;
     }> => {
+      if (finalNoiseTier) activeNoiseTier = finalNoiseTier;
       try {
-        if (muted || cancelled) {
+        if (muted() || cancelled) {
           return { mode: 'muted' };
         }
 
@@ -1243,6 +1304,7 @@ class VoiceEngine {
             text: finalFullText,
             emotion: finalEmotion ?? emotion,
             voiceStyle: finalVoiceStyle ?? voiceStyle,
+            noiseTier: activeNoiseTier,
             cacheable: false,
             settings,
             isGameFullscreen,
@@ -1277,6 +1339,7 @@ class VoiceEngine {
             text: finalFullText,
             emotion: finalEmotion ?? emotion,
             voiceStyle: finalVoiceStyle ?? voiceStyle,
+            noiseTier: activeNoiseTier,
             cacheable: false,
             settings,
             isGameFullscreen,
@@ -1310,15 +1373,22 @@ class VoiceEngine {
     cacheable?: boolean;
     settings: UserSettings;
     isGameFullscreen?: boolean;
+    noiseTier?: CompanionNoiseTier;
   }): Promise<{
     mode: 'qwen_cached' | 'qwen_live' | 'browser_tts' | 'visual_only' | 'muted';
     error?: string;
     trippedCircuit?: boolean;
     circuitOpen?: boolean;
   }> {
-    const { text, emotion, voiceStyle, cacheable = false, settings, isGameFullscreen } = params;
+    const { text, emotion, voiceStyle, cacheable = false, settings, isGameFullscreen, noiseTier } =
+      params;
 
-    if (!settings.ttsEnabled || settings.ttsMuted || (isGameFullscreen && settings.muteInGame)) {
+    if (
+      this.quickMuted ||
+      !settings.ttsEnabled ||
+      settings.ttsMuted ||
+      (isGameFullscreen && settings.muteInGame)
+    ) {
       return { mode: 'muted' };
     }
 
@@ -1331,7 +1401,7 @@ class VoiceEngine {
     // For cacheable preset single-lines, check whole-line cache first for 0ms playback
     if (cacheable) {
       const wholeHit = await runtimeBridge.audioCacheGet(
-        this.makeCacheKey(cleanWhole, emotion, settings),
+        this.makeCacheKey(cleanWhole, emotion, settings, false, noiseTier),
       );
       if (wholeHit) {
         this.activePlaybackDepth += 1;
@@ -1348,7 +1418,15 @@ class VoiceEngine {
     if (chunks.length === 0) return { mode: 'visual_only' };
 
     // Kick off first chunk immediately; prefetch & pre-decode next chunk 1-ahead once first succeeds
-    const firstRes = await this.fetchOrCacheChunk(chunks[0], emotion, voiceStyle, cacheable, settings);
+    const firstRes = await this.fetchOrCacheChunk(
+      chunks[0],
+      emotion,
+      voiceStyle,
+      cacheable,
+      settings,
+      false,
+      noiseTier,
+    );
     if (myGen !== this.speakGeneration) {
       return { mode: 'muted' };
     }
@@ -1372,6 +1450,7 @@ class VoiceEngine {
                   false,
                   settings,
                   true,
+                  noiseTier,
                 ).then(
                   async (res) => ({
                     res,

@@ -3,6 +3,7 @@ import WebSocket from 'ws';
 import type {
   AsrRequestPayload,
   ChatRequestPayload,
+  CompanionNoiseTier,
   EmotionId,
   QwenTtsDuplexStartPayload,
   QwenVoiceProfileId,
@@ -107,21 +108,65 @@ export function resolveQwenApiKeyWithEnv(settings: {
   return process.env.DASHSCOPE_API_KEY?.trim() || process.env.TOKEN_PLAN_API_KEY?.trim() || '';
 }
 
+/**
+ * 14 种情绪的「表演指令」：写具体的发声动作（气息、尾音、重音、笑），
+ * 而不是「开心一点」这种抽象形容——模型对可执行的描述反应更明显。
+ * 注意：v3.5 通道会截断到 96 权重（约 48 个汉字），下面每条都控制在预算内。
+ */
 const EMOTION_VOICE_INSTRUCTIONS: Record<EmotionId, string> = {
-  energetic: '语气轻快利落，节奏明快连贯、自然顺畅少停顿。',
-  smug: '带着熟人之间的小得意和接梗感，说话干脆利落少停顿。',
-  excited: '语气上扬有干劲，像朋友在语音频道里刚打出好操作或出货时那样开心。',
-  quiet: '压低声音轻声提醒，像怕盖住对面脚步声一样简短克制。',
-  happy: '声音里带点轻快笑意，日常聊天节奏明快连贯、自然顺畅少停顿。',
-  ecstatic: '忍不住激动笑出声，像开箱出了大红一样惊喜雀跃。',
-  sad: '声音温和带着共情，自然地安抚两句。',
-  worried: '语气温和实在，像朋友拉着别上头那样温和劝两句。',
-  empathetic: '带着熟人之间的自嘲和共情，轻松连贯地说完。',
-  caring: '温柔家常，顺嘴自然提醒，节奏连贯顺畅少停顿。',
-  sleepy: '略带慵懒放松，语速稍慢，像深夜打完几把有点犯困。',
-  bored: '随口轻轻嘟囔着，语调连贯顺畅带过。',
-  annoyed: '熟人之间开玩笑似的小嫌弃，语速快一点但语气很友好。',
-  expectant: '声音清亮轻快，节奏明快连贯、自然顺畅少停顿。',
+  energetic: '语速快而利落，尾音收得干净，像边操作边说话。',
+  smug: '尾音上扬带点小得意，像憋着笑，句尾收得干脆。',
+  excited: '音调往上顶，气息发亮，字和字之间带点冲劲。',
+  quiet: '气声压低，贴着麦说，短句收住，别拖尾音。',
+  happy: '带笑意，尾音轻轻翘起，节奏松快不生硬。',
+  ecstatic: '先吸一口气再笑出来，音高冲上去，惊喜藏不住。',
+  sad: '气息往下沉，语速放缓，尾音软软地落下去。',
+  worried: '语气发紧，重音落在提醒上，像皱着眉说话。',
+  empathetic: '先轻叹口气，声音放软，像拍着肩说话。',
+  caring: '声音放软放缓，带点哄人的耐心，别像播报。',
+  sleepy: '气声多、音量小，语速拖慢，句尾含糊一点。',
+  bored: '平平地嘟囔，尾音往下掉，懒得使劲。',
+  annoyed: '鼻腔先哼一声，语速快半拍，嫌弃但不凶。',
+  expectant: '声音挑起来，故意留个尾巴等回应。',
+};
+
+/** CosyVoice v3.5 通道更短更口语的版本（每条 ≤ 48 汉字，留出噪声档位的预算） */
+const COSYVOICE35_EMOTION_INSTRUCTIONS: Record<EmotionId, string> = {
+  energetic: '语速快、尾音干净，像边打边聊，少停顿。',
+  smug: '尾音上扬，带憋笑的小得意，句尾干脆，少停顿。',
+  excited: '音调上顶，气息发亮，带着冲劲。',
+  quiet: '气声压低贴麦说，短句收住。',
+  happy: '带笑意，尾音轻翘，节奏松快少停顿。',
+  ecstatic: '先吸气再笑出来，音高冲上去。',
+  sad: '气息下沉，语速放慢，尾音发软。',
+  worried: '语气发紧，重音落在提醒上。',
+  empathetic: '先轻叹口气，声音放软，少停顿。',
+  caring: '放软放缓，带点哄人的耐心，少停顿。',
+  sleepy: '气声多音量小，语速拖慢，尾音发虚。',
+  bored: '平平地嘟囔，尾音往下掉，少停顿。',
+  annoyed: '先轻哼一声，语速快半拍，嫌弃不凶。',
+  expectant: '声音挑起来，留个尾巴等回应，少停顿。',
+};
+
+/**
+ * 噪声档位（noise_tier）决定「这一句在什么环境里说」：
+ * 同样的台词，交火报点和大厅闲聊必须听得出反差。
+ */
+const NOISE_TIER_VOICE_INSTRUCTIONS: Record<CompanionNoiseTier, string> = {
+  S0_silent: '',
+  S1_combat_brief: '再压低声线，贴麦快说，字咬清，不拖尾音。',
+  S2_loot_highlight: '气声带惊喜，往前顶着说，别飘。',
+  S3_settlement: '松下来，收尾自然，带点复盘口气。',
+  S4_lobby_chat: '像连麦闲聊，松弛自然，允许口头停顿。',
+};
+
+/** 档位对应的微调量：只做轻微偏移，避免和情绪指令打架 */
+const NOISE_TIER_PROSODY: Record<CompanionNoiseTier, { rate: number; pitch: number }> = {
+  S0_silent: { rate: 1, pitch: 1 },
+  S1_combat_brief: { rate: 1.04, pitch: 0.97 },
+  S2_loot_highlight: { rate: 1.03, pitch: 1.02 },
+  S3_settlement: { rate: 0.98, pitch: 1.0 },
+  S4_lobby_chat: { rate: 1.0, pitch: 1.0 },
 };
 
 // Subtle natural prosody deltas so Qwen TTS does not sound artificially rushed or pitch-shifted
@@ -171,22 +216,36 @@ export function truncateCosyVoiceInstruction(text: string, maxWeighted = 96): st
   return out.trim();
 }
 
-const COSYVOICE35_EMOTION_INSTRUCTIONS: Record<EmotionId, string> = {
-  energetic: '语速偏快，连贯流畅，少停顿。',
-  happy: '语速偏快轻快，连贯流畅，少停顿。',
-  smug: '带点小得意，语速偏快连贯，少停顿。',
-  caring: '温和连贯，语速轻快顺畅，少停顿。',
-  empathetic: '自然共情，连贯流畅，少停顿。',
-  expectant: '清亮轻快，语速偏快连贯，少停顿。',
-  bored: '随口轻声嘀咕，语速偏快连贯，少停顿。',
-  ecstatic: '惊喜雀跃，语调上扬充满干劲。',
-  excited: '开心激动，节奏明快有干劲。',
-  sad: '语气温和共情，轻声安慰。',
-  worried: '语气关切认真，温和提醒。',
-  annoyed: '熟人玩笑般小嫌弃，语速利落。',
-  quiet: '压低声音轻声提醒，简短克制。',
-  sleepy: '声音略带慵懒放松，语速稍慢。',
-};
+/** CosyVoice 的加权字数：汉字算 2，其它算 1（接口上限 100，内部按 96 留余量） */
+export function cosyVoiceInstructionWeight(text: string): number {
+  let weight = 0;
+  for (const ch of text) {
+    weight += COSYVOICE_CJK_RE.test(ch) ? 2 : 1;
+  }
+  return weight;
+}
+
+const COSYVOICE_INSTRUCTION_BUDGET = 96;
+
+/**
+ * 组装「情绪 + 环境」的表演指令，严格保证不超过 CosyVoice 的加权上限。
+ * 先给情绪（人设底色），再给档位（这一句的现场感），超出时只截情绪、保住档位。
+ */
+export function composeCosyVoiceInstruction(
+  emotion?: EmotionId,
+  noiseTier?: CompanionNoiseTier,
+  budget = COSYVOICE_INSTRUCTION_BUDGET,
+): string {
+  const emoText = COSYVOICE35_EMOTION_INSTRUCTIONS[emotion ?? 'energetic'];
+  const tierText = noiseTier ? NOISE_TIER_VOICE_INSTRUCTIONS[noiseTier] : '';
+  if (!tierText.trim()) {
+    return truncateCosyVoiceInstruction(emoText, budget);
+  }
+  const tierWeight = cosyVoiceInstructionWeight(tierText);
+  const emoBudget = Math.max(16, budget - tierWeight - 1);
+  const emoPart = truncateCosyVoiceInstruction(emoText, emoBudget);
+  return truncateCosyVoiceInstruction(`${emoPart} ${tierText}`, budget);
+}
 
 const VOICE_STYLE_PRESET_HINTS: Record<'natural' | 'lively' | 'cool' | 'sweet', string> = {
   natural: '用平常和熟人开黑聊天的中文口吻表达，节奏明快连贯、自然顺畅少停顿。',
@@ -236,8 +295,11 @@ function resolveQwenTtsProsodyAndInstruction(params: {
   speechRateMultiplier?: number;
   pitchMultiplier?: number;
   stylePreset?: 'natural' | 'lively' | 'cool' | 'sweet';
+  /** 噪声档位：交火报点压低声线快语速，大厅闲聊松弛，同一句台词听感不同 */
+  noiseTier?: CompanionNoiseTier;
 }) {
   const prosody = (params.emotion && EMOTION_PROSODY[params.emotion]) || { rate: 1, pitch: 1 };
+  const tierProsody = params.noiseTier ? NOISE_TIER_PROSODY[params.noiseTier] : null;
   const userRateMul =
     typeof params.speechRateMultiplier === 'number' && Number.isFinite(params.speechRateMultiplier)
       ? Math.max(0.8, Math.min(1.2, params.speechRateMultiplier))
@@ -263,21 +325,30 @@ function resolveQwenTtsProsodyAndInstruction(params: {
   const calmFlowBoost =
     isCalmFlowModel && (!params.emotion || CALM_FLOW_EMOTIONS.has(params.emotion)) ? 1.14 : 1;
   const finalRate = Number(
-    Math.max(0.75, Math.min(1.25, prosody.rate * userRateMul * calmFlowBoost)).toFixed(2),
+    Math.max(
+      0.75,
+      // 上限收紧到 1.18：再快就会糊字，交火报点靠「压低 + 短句」而不是一味赶
+      Math.min(1.18, prosody.rate * userRateMul * calmFlowBoost * (tierProsody?.rate ?? 1)),
+    ).toFixed(2),
   );
   const finalPitch = Number(
-    Math.max(0.8, Math.min(1.2, prosody.pitch * userPitchMul * presetPitchBias)).toFixed(2),
+    Math.max(
+      0.8,
+      Math.min(1.2, prosody.pitch * userPitchMul * presetPitchBias * (tierProsody?.pitch ?? 1)),
+    ).toFixed(2),
   );
   let instruction: string | undefined;
   if (params.enableInstruction) {
     if (isCalmFlowModel) {
-      const targetEmotion = params.emotion ?? 'energetic';
-      const concise = COSYVOICE35_EMOTION_INSTRUCTIONS[targetEmotion];
-      instruction = truncateCosyVoiceInstruction(concise, 96);
+      instruction = composeCosyVoiceInstruction(params.emotion, params.noiseTier);
     } else {
       const presetHint = VOICE_STYLE_PRESET_HINTS[effectiveStyle];
       const emoHint = params.emotion ? EMOTION_VOICE_INSTRUCTIONS[params.emotion] : '';
-      const combined = [presetHint, params.voiceStyle, emoHint].filter(Boolean).join(' ');
+      const tierHint = params.noiseTier ? NOISE_TIER_VOICE_INSTRUCTIONS[params.noiseTier] : '';
+      // CosyVoice 走 96 权重截断：情绪和档位排前面，避免被截掉后听起来毫无差别
+      const combined = isAnyCosyVoiceModel
+        ? [emoHint, tierHint, presetHint, params.voiceStyle].filter(Boolean).join(' ')
+        : [presetHint, params.voiceStyle, emoHint, tierHint].filter(Boolean).join(' ');
       if (combined) {
         instruction = isAnyCosyVoiceModel
           ? truncateCosyVoiceInstruction(combined, 96)
@@ -298,6 +369,7 @@ export function buildQwenWsRunTaskPayload(params: {
   speechRateMultiplier?: number;
   pitchMultiplier?: number;
   stylePreset?: 'natural' | 'lively' | 'cool' | 'sweet';
+  noiseTier?: CompanionNoiseTier;
   format?: 'mp3' | 'pcm';
 }) {
   const { finalRate, finalPitch, instruction } = resolveQwenTtsProsodyAndInstruction(params);
@@ -357,6 +429,7 @@ export function buildQwenAudioHttpTtsBody(params: {
   speechRateMultiplier?: number;
   pitchMultiplier?: number;
   stylePreset?: 'natural' | 'lively' | 'cool' | 'sweet';
+  noiseTier?: CompanionNoiseTier;
   format?: 'mp3' | 'pcm';
 }) {
   const { finalRate, finalPitch, instruction } = resolveQwenTtsProsodyAndInstruction(params);
@@ -445,7 +518,7 @@ function buildHy4RequestBody(payload: ChatRequestPayload, stream: boolean, confi
     messages: payload.messages,
     temperature: 0.8,
     presence_penalty: 0.45,
-    max_tokens: 480,
+    max_tokens: payload.maxTokens && payload.maxTokens > 0 ? Math.floor(payload.maxTokens) : 480,
     stream,
   };
 
@@ -1029,6 +1102,7 @@ export async function callQwenAudioWsTts(
         speechRateMultiplier: payload.settings.ttsSpeechRate,
         pitchMultiplier: payload.settings.ttsPitch,
         stylePreset: payload.settings.ttsStylePreset,
+        noiseTier: payload.noiseTier,
       });
       ws.send(JSON.stringify(runTask));
     } catch (err) {
@@ -1249,6 +1323,7 @@ export async function callQwenAudioHttpSseTtsStream(
       speechRateMultiplier: payload.settings.ttsSpeechRate,
       pitchMultiplier: payload.settings.ttsPitch,
       stylePreset: payload.settings.ttsStylePreset,
+      noiseTier: payload.noiseTier,
       format: 'pcm',
     });
 
@@ -1933,6 +2008,7 @@ export async function createQwenAudioWsDuplexSession(
       speechRateMultiplier: payload.settings.ttsSpeechRate,
       pitchMultiplier: payload.settings.ttsPitch,
       stylePreset: payload.settings.ttsStylePreset,
+      noiseTier: payload.noiseTier,
       format: 'pcm',
     });
     ws.send(JSON.stringify(runTask));

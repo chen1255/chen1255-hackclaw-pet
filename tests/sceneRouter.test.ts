@@ -1,0 +1,292 @@
+import { describe, expect, it, vi } from 'vitest';
+
+import { describeRoute, routeScene } from '../src/services/sceneRouter';
+import { detectFirstSentence, runStreamingRound } from '../src/services/orchestrator';
+import { runtimeBridge } from '../src/services/bridge';
+import type { DailyBattleMemory } from '@shared/types';
+
+const calmMemory: DailyBattleMemory = {
+  date: '2026-12-11',
+  extractions: 2,
+  redLoots: 1,
+  deaths: 0,
+  consecutiveDeaths: 0,
+  heavyLosses: 0,
+  records: [],
+};
+
+const fragileMemory: DailyBattleMemory = {
+  ...calmMemory,
+  deaths: 3,
+  consecutiveDeaths: 3,
+  heavyLosses: 2,
+};
+
+describe('sceneRouter 四类场景前置路由', () => {
+  it('局内报点 → combat_brief，并下发极简硬配置', () => {
+    const route = routeScene({
+      scene: 'in_game',
+      userText: '倒了倒了，等拉救我',
+      battleMemory: calmMemory,
+      isGameFullscreen: true,
+    });
+    expect(route.category).toBe('combat_brief');
+    expect(route.maxTokens).toBe(120);
+    expect(route.injectMemes).toBe(false);
+    expect(route.memeCount).toBe(0);
+    expect(route.injectLongTermMemory).toBe(false);
+    expect(route.exampleCount).toBe(1);
+    expect(route.exampleMaxChars).toBe(28);
+    expect(route.allowFollowUpQuestion).toBe(false);
+  });
+
+  it('结算/出大红 → settlement_emotion：挂战报、2 组示范 + 1 条热梗', () => {
+    const route = routeScene({
+      scene: 'red_loot',
+      userText: '卧槽真出了非洲之心',
+      battleMemory: calmMemory,
+    });
+    expect(route.category).toBe('settlement_emotion');
+    expect(route.injectMatchReport).toBe(true);
+    expect(route.exampleCount).toBe(2);
+    expect(route.injectMemes).toBe(true);
+    expect(route.memeCount).toBe(1);
+    expect(route.firstSentenceShort).toBe(true);
+  });
+
+  it('连跪/重亏 → isFragile=true 且热梗强制「先损后拉」', () => {
+    const route = routeScene({
+      scene: 'kia',
+      userText: '又白给了，心态崩了',
+      battleMemory: fragileMemory,
+    });
+    expect(route.category).toBe('settlement_emotion');
+    expect(route.isFragile).toBe(true);
+    expect(route.preferMemeStyle).toBe('roast_then_lift');
+  });
+
+  it('查密码/改枪/地图 → intel_query：保留工具与地图知识，放宽 max_tokens', () => {
+    const route = routeScene({
+      scene: 'greeting',
+      userText: '长弓溪谷列车撤离怎么拉闸？M4 怎么改',
+      battleMemory: calmMemory,
+    });
+    expect(route.category).toBe('intel_query');
+    expect(route.maxTokens).toBe(480);
+    expect(route.injectMapKnowledge).toBe(true);
+    expect(route.allowFollowUpQuestion).toBe(false);
+  });
+
+  it('复合句「又白给了，顺便问下 M4 怎么改」必须归 intel_query（先给准确结论）', () => {
+    const route = routeScene({
+      scene: 'kia',
+      userText: '又白给了，顺便问下 M4 怎么改',
+      battleMemory: fragileMemory,
+    });
+    expect(route.category).toBe('intel_query');
+    expect(route.injectMapKnowledge).toBe(true);
+    // 情绪信号也在，但情报权重更高
+    expect(route.scores.intel_query).toBeGreaterThan(route.scores.settlement_emotion);
+  });
+
+  it('大厅闲聊 → lobby_chat：全开热梗 + 长期记忆 + 3 组示范，允许反问', () => {
+    const route = routeScene({
+      scene: 'greeting',
+      userText: '来了来了，刚上线',
+      battleMemory: calmMemory,
+    });
+    expect(route.category).toBe('lobby_chat');
+    expect(route.injectMemes).toBe(true);
+    expect(route.memeCount).toBe(2);
+    expect(route.injectLongTermMemory).toBe(true);
+    expect(route.exampleCount).toBe(3);
+    expect(route.allowFollowUpQuestion).toBe(true);
+  });
+
+  it('结算截图视觉模式优先归 settlement_emotion', () => {
+    const route = routeScene({
+      scene: 'greeting',
+      userText: '（检测到疑似对局结算画面）',
+      visionMode: 'settlement',
+      battleMemory: calmMemory,
+    });
+    expect(route.category).toBe('settlement_emotion');
+  });
+
+  it('describeRoute 输出可验收的参数摘要', () => {
+    const route = routeScene({ scene: 'in_game', userText: '架枪', battleMemory: calmMemory });
+    const summary = describeRoute(route);
+    expect(summary).toContain('路由=combat_brief');
+    expect(summary).toContain('max_tokens=120');
+    expect(summary).toContain('热梗=关');
+    expect(summary).toContain('反问=禁止');
+  });
+});
+
+describe('Prompt Cache 前缀稳定性', () => {
+  it('4 类路由下静态人设与规则前缀完全一致（只改动态段）', async () => {
+    const { buildHackclawSystemPrompt } = await import('../src/data/persona');
+    const { DEFAULT_SETTINGS, createEmptyDailyMemory } = await import('../src/services/defaults');
+
+    const base = {
+      settings: DEFAULT_SETTINGS,
+      activeScene: 'greeting' as const,
+      activeEmotion: 'energetic' as const,
+      battleMemory: createEmptyDailyMemory('2026-12-11'),
+      userText: '来了来了，刚上线',
+      slangDictionary: [],
+    };
+    const inputs = [
+      { scene: 'in_game' as const, userText: '倒了，等拉' },
+      { scene: 'red_loot' as const, userText: '卧槽真出了' },
+      { scene: 'greeting' as const, userText: 'M4 怎么改' },
+      { scene: 'greeting' as const, userText: '来了来了' },
+    ];
+    const prefixes = inputs.map((input) => {
+      const route = routeScene({ scene: input.scene, userText: input.userText, battleMemory: calmMemory });
+      const prompt = buildHackclawSystemPrompt({ ...base, ...input, route });
+      const idx = prompt.indexOf('【当前上下文】');
+      expect(idx).toBeGreaterThan(0);
+      return prompt.slice(0, idx);
+    });
+
+    // 四类路由的稳定前缀必须逐字相同，才能命中 hy4-flash 的 Prompt Cache
+    for (const prefix of prefixes) {
+      expect(prefix).toBe(prefixes[0]);
+    }
+    // 首句抢播引导已写进稳定前缀（固定文本，不随轮次变化）
+    expect(prefixes[0]).toContain('首句抢播');
+  });
+});
+
+describe('流式首句抢播', () => {
+  it('detectFirstSentence 只在攒够一句时返回', () => {
+    expect(detectFirstSentence('卧槽')).toBeNull();
+    expect(detectFirstSentence('卧槽真出了？')).toEqual({
+      sentence: '卧槽真出了？',
+      nextConsumed: 6,
+    });
+    // 逗号太短不切
+    expect(detectFirstSentence('行，又扶贫了？')).toEqual({
+      sentence: '行，又扶贫了？',
+      nextConsumed: 7,
+    });
+  });
+
+  it('JSON 还没吐完就回调首句，且记录耗时', async () => {
+    const orig = runtimeBridge.chatStreamWithHy4Flash;
+    runtimeBridge.chatStreamWithHy4Flash = async (_payload, onEvent) => {
+      const full =
+        '{"noise_tier":"S3_settlement","silent":false,"emotion":"ecstatic","action_id":"cheer_coins","text":"卧槽真出了？这波血赚，赶紧塞安全箱。","need_tts":true}';
+      // 逐字符推送：首句在 text 尚未完整时就应该触发
+      for (const ch of full) {
+        onEvent({ type: 'delta', content: ch } as never);
+      }
+      onEvent({ type: 'done', ok: true, message: { role: 'assistant', content: full } } as never);
+    };
+
+    const onFirstSentence = vi.fn();
+    try {
+      await runStreamingRound(
+        { messages: [], settings: {} as never, enableTools: false },
+        undefined,
+        { onFirstSentence, requestStartedAt: performance.now() },
+      );
+    } finally {
+      runtimeBridge.chatStreamWithHy4Flash = orig;
+    }
+
+    expect(onFirstSentence).toHaveBeenCalledTimes(1);
+    const [sentence, meta] = onFirstSentence.mock.calls[0];
+    expect(sentence).toBe('卧槽真出了？');
+    expect(meta.nextConsumed).toBe(6);
+    expect(typeof meta.elapsedMs).toBe('number');
+    expect(meta.elapsedMs).toBeGreaterThanOrEqual(0);
+  });
+
+  it('silent:true 时不抢播', async () => {
+    const orig = runtimeBridge.chatStreamWithHy4Flash;
+    runtimeBridge.chatStreamWithHy4Flash = async (_payload, onEvent) => {
+      const full =
+        '{"noise_tier":"S0_silent","silent":true,"emotion":"quiet","action_id":"headphones","text":"","need_tts":false}';
+      for (const ch of full) onEvent({ type: 'delta', content: ch } as never);
+      onEvent({ type: 'done', ok: true, message: { role: 'assistant', content: full } } as never);
+    };
+
+    const onFirstSentence = vi.fn();
+    try {
+      await runStreamingRound(
+        { messages: [], settings: {} as never, enableTools: false },
+        undefined,
+        { onFirstSentence, requestStartedAt: performance.now() },
+      );
+    } finally {
+      runtimeBridge.chatStreamWithHy4Flash = orig;
+    }
+    expect(onFirstSentence).not.toHaveBeenCalled();
+  });
+
+  it('need_tts:false 时事后回调打断（协议里 need_tts 排在 text 之后）', async () => {
+    const orig = runtimeBridge.chatStreamWithHy4Flash;
+    runtimeBridge.chatStreamWithHy4Flash = async (_payload, onEvent) => {
+      const full =
+        '{"noise_tier":"S4_lobby_chat","silent":false,"emotion":"happy","action_id":"wave","text":"行，又扶贫了？","need_tts":false}';
+      for (const ch of full) onEvent({ type: 'delta', content: ch } as never);
+      onEvent({ type: 'done', ok: true, message: { role: 'assistant', content: full } } as never);
+    };
+
+    const onTtsDisabled = vi.fn();
+    try {
+      await runStreamingRound(
+        { messages: [], settings: {} as never, enableTools: false },
+        undefined,
+        { onTtsDisabled, requestStartedAt: performance.now() },
+      );
+    } finally {
+      runtimeBridge.chatStreamWithHy4Flash = orig;
+    }
+    expect(onTtsDisabled).toHaveBeenCalled();
+  });
+});
+
+describe('全局一键闭麦', () => {
+  it('setQuickMuted 立即生效并可恢复', async () => {
+    const { voiceEngine } = await import('../src/services/voiceEngine');
+    const { DEFAULT_SETTINGS } = await import('../src/services/defaults');
+    expect(voiceEngine.isQuickMuted()).toBe(false);
+
+    voiceEngine.setQuickMuted(true);
+    expect(voiceEngine.isQuickMuted()).toBe(true);
+
+    // 闭麦期间 speak 直接返回 muted，不合成
+    const res = await voiceEngine.speak({
+      text: '这句不该被播出来',
+      emotion: 'happy',
+      settings: { ...DEFAULT_SETTINGS, ttsEnabled: true, ttsMuted: false, muteInGame: false },
+    });
+    expect(res.mode).toBe('muted');
+
+    voiceEngine.setQuickMuted(false);
+    expect(voiceEngine.isQuickMuted()).toBe(false);
+  });
+
+  it('闭麦期间流式分句一律不入队', async () => {
+    const { voiceEngine } = await import('../src/services/voiceEngine');
+    const { DEFAULT_SETTINGS } = await import('../src/services/defaults');
+    voiceEngine.setQuickMuted(true);
+    const speaker = voiceEngine.createStreamSpeaker({
+      settings: { ...DEFAULT_SETTINGS, ttsEnabled: true, ttsMuted: false, muteInGame: false },
+    });
+    // 不抛错、不合成
+    speaker.pushChunk('这句不该播', 'happy', undefined);
+    const result = await speaker.finish('这句不该播', 0, 'happy', undefined);
+    expect(result.mode).toBe('muted');
+    voiceEngine.setQuickMuted(false);
+  });
+
+  it('记录首句进入 TTS 的耗时', async () => {
+    const { voiceEngine } = await import('../src/services/voiceEngine');
+    voiceEngine.recordFirstChunkLatency(187);
+    expect(voiceEngine.getLastFirstChunkLatency()).toBe(187);
+  });
+});

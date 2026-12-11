@@ -1,0 +1,80 @@
+{
+  "generatedAt": "2026-12-11T04:00:48.574Z",
+  "output": "src/data/dynamicExamples.json",
+  "sizeBytes": 39428,
+  "sizeKb": 38.5,
+  "inputRecords": 144,
+  "candidates": 100,
+  "selected": 100,
+  "seedSelected": 100,
+  "waterSamples": 7,
+  "waterRatio": 0.07,
+  "checks": {
+    "withinTargetRange": true,
+    "noFactViolations": true,
+    "under300Kb": true,
+    "waterUnder10Pct": true,
+    "allScenesCovered": true,
+    "emotionCoveredAtLeast6": true,
+    "noEmptyTurns": true
+  },
+  "factGuard": {
+    "rules": 35,
+    "blocked": 0,
+    "blockedSamples": []
+  },
+  "qualityAuditInput": {
+    "downed_contradiction": 0,
+    "water_cliche": 4,
+    "combat_too_long": 4,
+    "stuffed_terms": 40
+  },
+  "byScene": {
+    "extract_success": 9,
+    "game_start": 18,
+    "greeting": 29,
+    "heavy_loss": 7,
+    "idle_sleep": 1,
+    "in_game": 4,
+    "kia": 9,
+    "late_night": 6,
+    "loss_streak": 4,
+    "password_update": 2,
+    "poked": 1,
+    "red_loot": 8,
+    "season_event": 1,
+    "long_play": 1
+  },
+  "byAction": {
+    "cheer_coins": 9,
+    "unbox": 5,
+    "dodge": 9,
+    "hold_head": 5,
+    "spin_dagger_sleep": 2,
+    "pass_water": 6,
+    "corner_hide": 6,
+    "yawn": 2,
+    "decode": 34,
+    "headphones": 7,
+    "stretch": 3,
+    "wave": 6,
+    "empty_pockets": 4,
+    "takeoff": 2
+  },
+  "byEmotion": {
+    "happy": 6,
+    "expectant": 9,
+    "smug": 38,
+    "empathetic": 6,
+    "bored": 2,
+    "worried": 8,
+    "sleepy": 4,
+    "annoyed": 8,
+    "ecstatic": 2,
+    "quiet": 2,
+    "caring": 5,
+    "energetic": 4,
+    "excited": 5,
+    "sad": 1
+  }
+}

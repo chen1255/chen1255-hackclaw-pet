@@ -12,7 +12,13 @@
     "build": "npm run build:web && npm run build:electron",
     "dev:electron": "concurrently -k \"npm run dev\" \"wait-on http://localhost:5173 && npm run build:electron && electron .\"",
     "package:win": "npm run build && electron-builder --win",
-    "test": "vitest run"
+    "test": "vitest run",
+    "data:build": "vite-node scripts/buildDeltaSftDataset.ts",
+    "data:validate": "vite-node scripts/validateSftDataset.ts",
+    "data:export": "npm run data:export:local && npm run data:export:cloud && npm run data:runtime",
+    "data:export:local": "vite-node scripts/exportForTraining.ts",
+    "data:export:cloud": "vite-node scripts/exportCloudTraining.ts",
+    "data:runtime": "vite-node scripts/buildDynamicExamples.ts"
   },
   "dependencies": {
     "lucide-react": "^0.469.0",

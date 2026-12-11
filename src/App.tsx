@@ -4,6 +4,7 @@ import type {
   BattleHistoryDay,
   BlackSiteProfit,
   ChatMessage,
+  CompanionNoiseTier,
   CraftTimer,
   DailyBattleMemory,
   DailyPasswordBundle,
@@ -91,9 +92,6 @@ export const App: React.FC = () => {
   const [activeScene, setActiveScene] = useState<SceneId>('greeting');
   const [activeEmotion, setActiveEmotion] = useState<EmotionId>('energetic');
   const [activeAction, setActiveAction] = useState<ActionId>('wave');
-  const [bubbleText, setBubbleText] = useState<string | null>(
-    pickSceneLine('greeting', DEFAULT_SETTINGS.toxicLevel, DEFAULT_SETTINGS.userTitle, 0),
-  );
 
   // Drawer & notifications
   const [drawerOpen, setDrawerOpen] = useState(!inElectron);
@@ -138,6 +136,13 @@ export const App: React.FC = () => {
     REFERENCE_BLACKSITE_PROFITS,
   );
   const [craftTimers, setCraftTimers] = useState<CraftTimer[]>([]);
+  /** 全局一键闭麦：立即打断 TTS + 暂停伴看主动插嘴 */
+  const [quickMuted, setQuickMuted] = useState(false);
+  const quickMutedRef = useRef(false);
+  quickMutedRef.current = quickMuted;
+  /** 交火静默状态由 useLiveScreenWatch 提供，这里用 ref 镜像给前置的定时器读取 */
+  const combatQuietActiveRef = useRef(false);
+
   const [gameStatus, setGameStatus] = useState<GameProcessStatus>({
     isRunning: false,
     isForegroundFullscreen: false,
@@ -332,7 +337,6 @@ export const App: React.FC = () => {
       } catch {
         // ignore storage restrictions
       }
-      mergedSettings.showSpeechBubble = false;
       setSettings(mergedSettings);
 
       hydrateBattleMemory(savedMemory, savedHistory, today);
@@ -357,7 +361,6 @@ export const App: React.FC = () => {
       setDailyUsage(savedUsage?.date === today ? savedUsage : { date: today, count: 0 });
 
       const greetingText = pickSceneLine('greeting', mergedSettings.toxicLevel, mergedSettings.userTitle, 0);
-      setBubbleText(greetingText);
 
       if (Array.isArray(savedChat) && savedChat.length > 0) {
         setMessages(savedChat);
@@ -593,7 +596,6 @@ export const App: React.FC = () => {
       setActiveScene(sceneId);
       setActiveEmotion(def.emotion);
       setActiveAction(def.actionId);
-      setBubbleText(text);
 
       if (options?.appendToChat) {
         setMessages((prev) => [
@@ -812,6 +814,20 @@ export const App: React.FC = () => {
     });
   }, [triggerScene]);
 
+  // 把设置里的一键闭麦快捷键同步给主进程注册（默认 Alt+M）
+  useEffect(() => {
+    if (!inElectron) return;
+    const accelerator = settings.quickMuteShortcut?.trim() || 'Alt+M';
+    void runtimeBridge
+      .setQuickMuteShortcut(accelerator)
+      .then((applied) => {
+        if (applied && applied !== accelerator) {
+          showToast(`一键闭麦快捷键「${accelerator}」被占用，已沿用「${applied}」`);
+        }
+      })
+      .catch(() => {});
+  }, [inElectron, settings.quickMuteShortcut, showToast]);
+
   useEffect(() => {
     const unsubGame = runtimeBridge.onGameStatusChanged(handleGameStatusTransition);
     const unsubTray = runtimeBridge.onTrayCommand((cmd) => {
@@ -832,6 +848,12 @@ export const App: React.FC = () => {
         setSettings((prev) => ({ ...prev, clickThrough: Boolean(cmd.value) }));
       } else if (cmd.type === 'toggle_mute') {
         setSettings((prev) => ({ ...prev, ttsMuted: !prev.ttsMuted }));
+      } else if (cmd.type === 'toggle_quick_mute') {
+        const next = !quickMutedRef.current;
+        quickMutedRef.current = next;
+        setQuickMuted(next);
+        voiceEngine.setQuickMuted(next);
+        showToast(next ? '已闭麦：正在播报已打断，伴看不再主动插嘴（再按一次恢复）' : '已恢复开麦');
       } else if (cmd.type === 'capture_screen_react') {
         void captureScreenReactRef.current('manual');
       } else if (cmd.type === 'toggle_live_watch') {
@@ -867,6 +889,11 @@ export const App: React.FC = () => {
         return changed ? next : prev;
       });
 
+      // 全屏交火 / 一键闭麦时：久玩、深夜提醒只留文字，绝不出声打断听脚步
+      const quietNow =
+        quickMutedRef.current ||
+        (combatQuietActiveRef.current && gameStatus.isForegroundFullscreen);
+
       // 2. Long play reminder (default >= 120 minutes)
       if (
         gameSessionStartRef.current &&
@@ -874,7 +901,7 @@ export const App: React.FC = () => {
         now - gameSessionStartRef.current >= settings.longPlayReminderMinutes * 60 * 1000
       ) {
         longPlayAlertedRef.current = true;
-        triggerScene('long_play', { appendToChat: true });
+        triggerScene('long_play', { appendToChat: true, speak: !quietNow });
       }
 
       // 3. Late-night check (00:00 ~ 04:59, once per night)
@@ -882,7 +909,7 @@ export const App: React.FC = () => {
       const today = getTodayDateStr();
       if (hour >= 0 && hour < 5 && lateNightAlertedDateRef.current !== today) {
         lateNightAlertedDateRef.current = today;
-        triggerScene('late_night', { appendToChat: true });
+        triggerScene('late_night', { appendToChat: true, speak: !quietNow });
       }
 
       // 4. 10-minute idle sleep (spin dagger / dream)
@@ -1017,6 +1044,11 @@ export const App: React.FC = () => {
       setStreamingText(null);
       setDailyUsage({ date: today, count: currentCount + 1 });
 
+      // 一键闭麦期间：自动伴看的主动插嘴一律不出声（手动发消息仍可文字回复）
+      if (isAutoWatch && quickMutedRef.current) {
+        return { spoke: false, silent: true };
+      }
+
       const nowMs = Date.now();
       matchTimelineRef.current = matchTimelineRef.current.filter((e) => nowMs - e.at <= 15 * 60 * 1000);
       const currentMatchTimeline = matchTimelineRef.current.map((e) => e.note);
@@ -1035,6 +1067,8 @@ export const App: React.FC = () => {
       let streamConsumedLen = 0;
       let streamedEmotion: EmotionId | undefined;
       let streamedAction: ActionId | undefined;
+      let streamedNoiseTier: CompanionNoiseTier | undefined;
+      let firstSentencePushed = false;
 
       try {
         const reply = await sendHackclawMessage({
@@ -1059,6 +1093,25 @@ export const App: React.FC = () => {
             matchTimeline: currentMatchTimeline,
             matchArchive,
             onCreateCraftTimer: handleAddCraftTimer,
+            isGameForeground: Boolean(
+              gameStatus.isRunning && (gameStatus.isForeground ?? gameStatus.isForegroundFullscreen),
+            ),
+            isGameFullscreen: gameStatus.isForegroundFullscreen,
+          },
+          onTtsDisabled: () => {
+            // 协议里 need_tts 在 text 之后：发现不需要播报就立刻打断已抢播的首句
+            streamSpeaker.cancel();
+            voiceEngine.stopSpeaking();
+          },
+          onFirstSentence: (sentence, meta) => {
+            // 首句抢播：不等整段 JSON 吐完，先把第一句送进 TTS 队列
+            if (firstSentencePushed || quickMutedRef.current) return;
+            firstSentencePushed = true;
+            streamConsumedLen = Math.max(streamConsumedLen, meta.nextConsumed);
+            voiceEngine.recordFirstChunkLatency(meta.elapsedMs);
+            const chunkEmotion =
+              meta.emotion ?? streamedEmotion ?? inferEmotionFromPartialText(sentence, activeEmotion);
+            streamSpeaker.pushChunk(sentence, chunkEmotion, undefined, meta.noiseTier);
           },
           onPartialText: (partial, meta) => {
             if (meta?.emotion && meta.emotion !== streamedEmotion) {
@@ -1069,22 +1122,27 @@ export const App: React.FC = () => {
               streamedAction = meta.actionId;
               setActiveAction(meta.actionId);
             }
+            if (meta?.noiseTier) streamedNoiseTier = meta.noiseTier;
             if (partial) {
               setStreamingText(partial);
-              setBubbleText(partial);
               while (true) {
                 const next = extractNextStreamableSentence(partial, streamConsumedLen);
                 if (!next) break;
                 streamConsumedLen = next.nextConsumed;
                 const chunkEmotion =
                   streamedEmotion ?? inferEmotionFromPartialText(next.sentence, activeEmotion);
-                streamSpeaker.pushChunk(next.sentence, chunkEmotion, undefined);
+                streamSpeaker.pushChunk(
+                  next.sentence,
+                  chunkEmotion,
+                  undefined,
+                  streamedNoiseTier,
+                );
               }
             }
           },
         });
 
-        if (reply.silent || (!reply.text.trim() && !reply.need_tts)) {
+        if (reply.silent || reply.need_tts === false || (!reply.text.trim() && !reply.need_tts)) {
           streamSpeaker.cancel();
           setActiveEmotion(reply.emotion || 'quiet');
           setActiveAction(reply.action_id || 'headphones');
@@ -1155,7 +1213,6 @@ export const App: React.FC = () => {
         setActiveScene(nextScene);
         setActiveEmotion(nextEmotion);
         setActiveAction(nextAction);
-        setBubbleText(reply.text);
 
         const lootSignalText = `${reply.match_detail?.redLootItem ?? ''} ${reply.text} ${userText}`;
         if (/(?:纵横棋盘|国际象棋|纵横)/.test(lootSignalText)) {
@@ -1241,6 +1298,7 @@ export const App: React.FC = () => {
               streamConsumedLen,
               nextEmotion,
               SCENE_MATRIX[nextScene]?.voiceStyle,
+              reply.noise_tier ?? streamedNoiseTier,
             )
             .then((res) => {
               if (res.trippedCircuit) {
@@ -1300,13 +1358,11 @@ export const App: React.FC = () => {
         setActiveScene('red_loot');
         setActiveEmotion('ecstatic');
         setActiveAction('takeoff');
-        setBubbleText(line);
         setExternalFloatingTag({ id: Date.now(), text: '🔴 出红预警!' });
         void speakLine(line, 'ecstatic', SCENE_MATRIX.red_loot?.voiceStyle, true, true);
       } else {
         setActiveEmotion('worried');
         setActiveAction('hold_head');
-        setBubbleText('血线见红了，快找掩体打药拉状态！');
         setExternalFloatingTag({ id: Date.now(), text: '⚠️ 残血掩体!' });
       }
     },
@@ -1317,7 +1373,6 @@ export const App: React.FC = () => {
     voiceEngine.stopSpeaking();
     setActiveEmotion('energetic');
     setActiveAction('wave');
-    setBubbleText('我在听，请讲～');
     setExternalFloatingTag({ id: Date.now(), text: '🎙️ 听你说…' });
   }, []);
 
@@ -1325,7 +1380,6 @@ export const App: React.FC = () => {
   const handleCheekPinch = useCallback(() => {
     const line = `呀、别老捏人家脸啦${settings.userTitle}，再捏真的要变圆了！`;
     setActiveEmotion('happy');
-    setBubbleText(line);
     const now = Date.now();
     if (now - lastCheekSpeakAtRef.current >= 8000) {
       lastCheekSpeakAtRef.current = now;
@@ -1354,7 +1408,6 @@ export const App: React.FC = () => {
     (fortune: DailyLootFortune) => {
       setActiveEmotion(fortune.emotion);
       setActiveAction(fortune.emotion === 'ecstatic' ? 'takeoff' : 'wave');
-      setBubbleText(fortune.line);
       void speakLine(fortune.line, fortune.emotion, '俏皮玄学', true, false);
     },
     [speakLine],
@@ -1378,12 +1431,13 @@ export const App: React.FC = () => {
     isSendingRef,
     handleSendMessage,
     onFastReflexEvent: handleFastReflex,
+    quickMuted,
     setActiveAction,
-    setBubbleText,
     setDrawerOpen,
     setDrawerTab,
     showToast,
   });
+  combatQuietActiveRef.current = combatQuietActive;
 
   const {
     handsFreeEnabled,
@@ -1512,7 +1566,6 @@ export const App: React.FC = () => {
       setActiveScene(sceneId);
       setActiveEmotion(entry.emotion);
       setActiveAction(entry.actionId);
-      setBubbleText(text);
       setMessages((prev) => [
         ...prev,
         {
@@ -1586,7 +1639,6 @@ export const App: React.FC = () => {
         timestamp: Date.now(),
       },
     ]);
-    setBubbleText(greet);
     showToast('已彻底清空本机聊天记录、战况记忆、缓存和配置');
   }, [clearAllBattleMemory, showToast]);
 
@@ -1744,7 +1796,6 @@ export const App: React.FC = () => {
                 QWEN_VOICE_PROFILES[effectiveSettings.qwenVoiceProfile || 'train_30_plan'];
               voiceEngine.resetQwenCircuit();
               const sample = `嘿嘿，通讯频道连接成功啦！${effectiveSettings.userTitle}，我是你的战术搭子骇爪小麦，今天也要把把出大红哦～`;
-              setBubbleText(sample);
               const res = await voiceEngine.speak({
                 text: sample,
                 emotion: 'happy',

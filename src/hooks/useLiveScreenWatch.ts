@@ -28,8 +28,9 @@ interface UseLiveScreenWatchParams {
     },
   ) => Promise<{ spoke: boolean; silent: boolean } | void>;
   onFastReflexEvent?: (kind: 'red_loot_flash' | 'low_hp_danger') => void;
+  /** 全局一键闭麦：true 时自动伴看彻底不出声 */
+  quickMuted?: boolean;
   setActiveAction: Dispatch<SetStateAction<ActionId>>;
-  setBubbleText: Dispatch<SetStateAction<string | null>>;
   setDrawerOpen: Dispatch<SetStateAction<boolean>>;
   setDrawerTab: Dispatch<SetStateAction<DrawerTab>>;
   showToast: (msg: string) => void;
@@ -45,8 +46,8 @@ export function useLiveScreenWatch({
   isSendingRef,
   handleSendMessage,
   onFastReflexEvent,
+  quickMuted = false,
   setActiveAction,
-  setBubbleText,
   setDrawerOpen,
   setDrawerTab,
   showToast,
@@ -76,6 +77,8 @@ export function useLiveScreenWatch({
   isGameInForegroundRef.current = isGameInForeground;
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
+  const quickMutedRef = useRef(quickMuted);
+  quickMutedRef.current = quickMuted;
 
   const liveWatchPausedOffGame = Boolean(
     liveWatchEnabled && settings.liveWatchOnlyInGame !== false && !isGameInForeground,
@@ -99,6 +102,10 @@ export function useLiveScreenWatch({
   const handleCaptureScreenReact = useCallback(
     async (mode: 'manual' | 'auto' | 'settlement' = 'manual') => {
       const isWatchLike = mode === 'auto' || mode === 'settlement';
+      // 一键闭麦：伴看与结算播报一律不出声（手动「看当前画面」不受影响）
+      if (isWatchLike && quickMutedRef.current) {
+        return;
+      }
       if (isWatchLike && settings.liveWatchOnlyInGame !== false && !isGameInForegroundRef.current) {
         return;
       }
@@ -180,14 +187,17 @@ export function useLiveScreenWatch({
 
         if (mode === 'manual') {
           setActiveAction('decode');
-          setBubbleText('正在瞄一眼当前画面……');
         }
 
+        // 全屏交火时进一步收紧：只准极短报点或静默，严禁长闲聊打断听脚步
+        const fullscreenTight = Boolean(gameStatus.isForegroundFullscreen);
         const promptText =
           mode === 'settlement'
             ? '（检测到疑似对局结算画面）判断是已撤离成功还是撤离失败/淘汰，注意这是赛后已结束界面，只用已完成时态短评（绝不说“赶紧撤”）。'
             : mode === 'auto'
-              ? '（伴看抓帧）先判场景层级：第一人称交火/倒地/守撤离点倒计时/跑图/加载或局外装备价值仓库一律静默 silent:true；但若打开局内「个人物资」背包出大红（见本局收获+红品）或赛后结算，必须开口说一句短人话。'
+              ? fullscreenTight
+                ? '（伴看抓帧·全屏交火收紧）只允许两种输出：① 交火/倒地/守撤离点/跑图/听脚步/加载 → 一律静默 {"noise_tier":"S0_silent","silent":true,...}；② 确实在报点或打开背包出大红 → 只给 ≤12 字的极短一句（S1_combat_brief / S2_loot_highlight）。**严禁长闲聊、严禁安慰说教、严禁反问、严禁久玩/熬夜提醒**。'
+                : '（伴看抓帧）先判场景层级：第一人称交火/倒地/守撤离点倒计时/跑图/加载或局外装备价值仓库一律静默 silent:true；但若打开局内「个人物资」背包出大红（见本局收获+红品）或赛后结算，必须开口说一句短人话。'
               : '看看当前画面，按场景层级给一句贴合战况的简短点评。';
 
         const sendResult = await handleSendMessage(promptText, cap.dataUrl, {
@@ -213,8 +223,8 @@ export function useLiveScreenWatch({
       dailyUsage,
       handleSendMessage,
       setActiveAction,
-      setBubbleText,
       showToast,
+      gameStatus.isForegroundFullscreen,
     ],
   );
 

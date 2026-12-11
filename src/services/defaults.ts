@@ -40,6 +40,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
   ttsVolume: 0.85,
   ttsMuted: false,
   muteInGame: true,
+  quickMuteShortcut: 'Alt+M',
   useBrowserSpeechFallback: true,
 
   coolxiBaseUrl: '',
@@ -61,7 +62,6 @@ export const DEFAULT_SETTINGS: UserSettings = {
   liveWatchOnlyInGame: true,
   liveWatchDisplayId: null,
   autoStartLiveWatch: false,
-  showSpeechBubble: false,
   minimalPetUi: true,
   petOpacity: 0.9,
   lockPetDrag: true,

@@ -60,6 +60,7 @@ interface ElectronBridgeApi {
   audioCacheClear: () => Promise<number>;
   onGameStatusChanged: (callback: (status: GameProcessStatus) => void) => () => void;
   onTrayCommand: (callback: (cmd: { type: string; value?: boolean }) => void) => () => void;
+  setQuickMuteShortcut?: (accelerator: string) => Promise<string>;
 }
 
 declare global {
@@ -583,5 +584,14 @@ export const runtimeBridge = {
       return eb.onTrayCommand(cb);
     }
     return () => {};
+  },
+
+  /** 把一键闭麦快捷键同步给主进程注册（仅 Electron 生效） */
+  async setQuickMuteShortcut(accelerator: string): Promise<string> {
+    const eb = getElectronBridge();
+    if (eb && typeof eb.setQuickMuteShortcut === 'function') {
+      return eb.setQuickMuteShortcut(accelerator);
+    }
+    return accelerator;
   },
 };

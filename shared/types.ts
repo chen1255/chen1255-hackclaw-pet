@@ -78,13 +78,25 @@ export interface DailyPasswordBundle {
   notice?: string;
 }
 
+/**
+ * 物资条目。
+ *
+ * 重要（P0 审计结论）：价格字段允许为 null —— 本地**不再存放任何静态报价**。
+ * 静态物价随赛季/版本持续波动，任何写死的数字都会在版本更新后变成错误答案
+ * （万金泪冠 388 万 → 258 万 → 253~264 万、复苏呼吸机 265 万、非洲之心 1314 万
+ * 都曾是仓库里的"死数"并直接污染了下游语料）。因此 price / changePct 一律留空，
+ * 只保留占格、产出地图、撤离禁忌等**不随版本失效**的事实；被问到价格时必须
+ * 引导用户查游戏内交易行或实时接口，严禁自行报数。
+ */
 export interface MarketItemPrice {
   id: string;
   name: string;
   category: '大红藏品' | '高价值物资' | '金弹/配件' | '护甲/头盔';
   tier: 'red' | 'gold' | 'purple';
-  price: number;
-  changePct: number;
+  /** 本地不存报价；仅在实时接口（coolxi）返回时才有值 */
+  price: number | null;
+  /** 本地不存涨跌幅；仅在实时接口（coolxi）返回时才有值 */
+  changePct: number | null;
   updatedAt: string;
   source: string;
   note?: string;
@@ -288,6 +300,8 @@ export interface UserSettings {
   ttsVolume: number;
   ttsMuted: boolean;
   muteInGame: boolean;
+  /** 全局一键闭麦快捷键（Electron globalShortcut 语法，默认 Alt+M） */
+  quickMuteShortcut: string;
   useBrowserSpeechFallback: boolean;
 
   // Live Data Sources
@@ -311,7 +325,6 @@ export interface UserSettings {
   autoStartLiveWatch: boolean;
   liveWatchOnlyInGame?: boolean;
   liveWatchDisplayId?: number | null;
-  showSpeechBubble: boolean;
   minimalPetUi: boolean;
   petOpacity: number;
   lockPetDrag: boolean;
@@ -448,6 +461,8 @@ export interface ChatRequestPayload {
         | 'dashscopeCustomUrl'
       >
     >;
+  /** 仅用于离线批量任务（如语料扩增）；不传时保持运行时对话的 480 上限 */
+  maxTokens?: number;
   tools?: unknown[];
   enableTools?: boolean;
 }
@@ -456,6 +471,8 @@ export interface TtsRequestPayload {
   text: string;
   emotion?: EmotionId;
   voiceStyle?: string;
+  /** 噪声档位：S1 交火报点压低声线快语速、S3 结算放松、S4 大厅松弛 */
+  noiseTier?: CompanionNoiseTier;
   suppressEmotionTags?: boolean;
   settings: Pick<
     UserSettings,
@@ -478,6 +495,7 @@ export interface TtsRequestPayload {
 export interface QwenTtsDuplexStartPayload {
   emotion?: EmotionId;
   voiceStyle?: string;
+  noiseTier?: CompanionNoiseTier;
   settings: TtsRequestPayload['settings'];
 }
 

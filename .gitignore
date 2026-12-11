@@ -6,3 +6,6 @@ release/
 *.log
 .env
 .env.local
+
+# 语料扩增中间态（每次运行会变，不入库）
+data/training/.expand_state.json
