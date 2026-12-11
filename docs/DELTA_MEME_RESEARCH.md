@@ -336,7 +336,7 @@
 
 ## 八、对助手的落地方案
 
-1. `src/data/memeBank.json` 存 25–40 条精选热梗，字段：`id / term / aliases / meaning / source / triggers / redlines / style / lines`。
+1. `src/data/memeBank.json` 存 **25–48 条**精选热梗（下限 25 不变；上限由 40 放宽至 48，**每轮增量最多 +8**，满 48 后按置信度等量替换，避免周期性增量每次都得先删旧条目）。字段：`id / term / aliases / meaning / source / triggers / redlines / style / lines`。
 2. `exampleRetriever.ts` 增加 meme 检索：命中用户文本里的梗词时，把该梗的"麦晓雯化示范"作为附加 Few-Shot 召回。
 3. `persona.ts` 更新 `TOXIC_GUIDANCE`：明确"损友幽默、禁止纯攻击性辱骂"边界，并把这批梗的用法红线放进稳定前缀区（不破坏 Prompt Cache）。
 4. 四类转译句式（反讽夸奖 / 贴标签 / 暗号接梗 / 先损后拉）作为 `lines` 的四种 `style`，供检索器按场景挑。
