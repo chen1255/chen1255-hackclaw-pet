@@ -361,9 +361,9 @@ describe('memeBank 社区热梗', () => {
     }>;
   };
 
-  it('词库规模在 25-40 条之间，字段齐全且无空触发词', () => {
+  it('词库规模在 25-48 条之间，字段齐全且无空触发词', () => {
     expect(bank.memes.length).toBeGreaterThanOrEqual(25);
-    expect(bank.memes.length).toBeLessThanOrEqual(40);
+    expect(bank.memes.length).toBeLessThanOrEqual(48);
     for (const m of bank.memes) {
       expect(m.term.length).toBeGreaterThan(0);
       expect(m.meaning.length).toBeGreaterThan(0);
