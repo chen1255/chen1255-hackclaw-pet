@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { isGunShakeBanter, pickCompanionClip, timedClips } from './data/animationManifest';
 import type {
   ActionId,
   BattleHistoryDay,
@@ -229,7 +230,7 @@ export const App: React.FC = () => {
 
       if (!mounted) return;
       setEnvKeyStatus(envStatus);
-      const mergedSettings: UserSettings = { ...DEFAULT_SETTINGS, ...savedSettings };
+      const mergedSettings: UserSettings = { ...DEFAULT_SETTINGS, ...savedSettings, outfit: 'ai_unified' };
       if (!savedSettings.qwenVoiceProfile) {
         if (
           savedSettings.dashscopeApiKey &&
@@ -1120,7 +1121,7 @@ export const App: React.FC = () => {
             }
             if (meta?.actionId && meta.actionId !== streamedAction) {
               streamedAction = meta.actionId;
-              setActiveAction(meta.actionId);
+              if (!['gun_shake', 'harmonica', 'heal_medkit'].includes(meta.actionId)) setActiveAction(meta.actionId);
             }
             if (meta?.noiseTier) streamedNoiseTier = meta.noiseTier;
             if (partial) {
@@ -1145,7 +1146,7 @@ export const App: React.FC = () => {
         if (reply.silent || reply.need_tts === false || (!reply.text.trim() && !reply.need_tts)) {
           streamSpeaker.cancel();
           setActiveEmotion(reply.emotion || 'quiet');
-          setActiveAction(reply.action_id || 'headphones');
+          setActiveAction(['gun_shake', 'harmonica', 'heal_medkit'].includes(reply.action_id) ? 'wave' : reply.action_id || 'headphones');
           return { spoke: false, silent: true };
         }
 
@@ -1212,10 +1213,23 @@ export const App: React.FC = () => {
 
         setActiveScene(nextScene);
         setActiveEmotion(nextEmotion);
-        setActiveAction(nextAction);
+        const special = reply.battle_outcome || isAutoWatch || imageDataUrl ? null : pickCompanionClip(userText, reply.text, nextAction);
+        if (nextAction === 'harmonica' || nextAction === 'heal_medkit') nextAction = 'wave';
+        const shake = !special && nextScene !== 'loss_streak' && reply.noise_tier !== 'S1_combat_brief' &&
+          !['worried', 'sad', 'empathetic', 'quiet'].includes(nextEmotion) &&
+          (nextAction === 'gun_shake' || isGunShakeBanter(userText + ' ' + reply.text));
+        if (shake) nextAction = 'gun_shake';
+        else if (nextAction === 'gun_shake') nextAction = /出红|出货/.test(userText + reply.text) ? 'cheer_coins' : 'wave';
+        // Keep the underlying pose idle so the timed clip can finish or evolve on click.
+        if (special) nextAction = special;
+        setActiveAction(special || shake ? 'wave' : nextAction);
 
         const lootSignalText = `${reply.match_detail?.redLootItem ?? ''} ${reply.text} ${userText}`;
-        if (/(?:纵横棋盘|国际象棋|纵横)/.test(lootSignalText)) {
+        if (special) {
+          setExternalInteraction({ id: Date.now(), interaction: special, durationMs: timedClips[special] });
+        } else if (shake) {
+          setExternalInteraction({ id: Date.now(), interaction: 'gun_shake', durationMs: timedClips.gun_shake });
+        } else if (/(?:纵横棋盘|国际象棋|纵横)/.test(lootSignalText)) {
           const ts = Date.now();
           setExternalInteraction({ id: ts, interaction: 'show_chess', durationMs: 4200 });
           setExternalFloatingTag({ id: ts, text: '出纵横棋盘啦! ♟️' });
@@ -1653,15 +1667,9 @@ export const App: React.FC = () => {
             settings={settings}
             drawerOpen={drawerOpen}
             onTriggerScene={(sceneId) => triggerScene(sceneId, { appendToChat: false })}
-            onChangeOutfit={(outfit) => {
-              handleUpdateSettings({ outfit });
-              const labels = {
-                ai_unified: 'AI统一精绘版',
-                tactical: '战术原版',
-                ink_cloud: '水墨云图风',
-                crimson_horn: '红角联动风',
-              } as const;
-              showToast(`已切换外观：${labels[outfit]}`);
+            onChangeOutfit={() => {
+              handleUpdateSettings({ outfit: 'ai_unified' });
+              showToast('当前外观：麦小鼠萌化版');
             }}
             onChangeAvatarMode={(avatarMode) => {
               handleUpdateSettings({ avatarMode });

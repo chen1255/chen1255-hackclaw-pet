@@ -87,6 +87,7 @@ const VALID_ACTIONS = new Set<ActionId>([
   'spin_dagger_sleep',
   'dodge',
   'unbox',
+  'harmonica', 'heal_medkit', 'gun_shake',
 ]);
 
 const EMOTION_ACTION_POOLS: Record<EmotionId, ActionId[]> = {

@@ -1699,14 +1699,6 @@ body.electron-transparent .companion-drawer {
   transition: transform 0.05s linear, filter 0.25s ease;
 }
 
-.hc-reduced-motion .hc-photo-rig {
-  animation: none;
-}
-
-.hc-reduced-motion .hc-photo-sprite {
-  transition: none;
-}
-
 .hc-photo-sprite-ghost {
   position: absolute;
   inset: 0;
@@ -1855,7 +1847,17 @@ body.electron-transparent .companion-drawer {
   color: var(--text-secondary);
 }
 
-.hc-interact-sleepy_doze .hc-photo-rig {
+.hc-photo-stage.hc-action-wave .hc-photo-rig {
+  animation: hc-idle-sway 3.8s ease-in-out infinite;
+}
+
+@keyframes hc-idle-sway {
+  0%, 100% { transform: translateY(0) rotate(-0.6deg) scale(1.01, 0.99); }
+  50% { transform: translateY(-3px) rotate(0.6deg) scale(0.99, 1.015); }
+}
+
+.hc-photo-stage.hc-clip-sleepy_doze .hc-photo-rig,
+.hc-photo-stage.hc-interact-sleepy_doze .hc-photo-rig {
   animation: hc-doze-sway 3.6s ease-in-out infinite !important;
 }
 
@@ -1867,6 +1869,38 @@ body.electron-transparent .companion-drawer {
   50% {
     transform: translateY(5px) rotate(2.4deg) scale(1.015, 0.97);
   }
+}
+
+.hc-photo-stage.hc-interact-gun_shake .hc-photo-rig {
+  animation: hc-gun-shake 0.24s ease-in-out infinite;
+}
+
+@keyframes hc-gun-shake {
+  0%, 100% { transform: translate(-1px, 0) rotate(-2.4deg); }
+  25% { transform: translate(1.5px, -1px) rotate(2.4deg); }
+  50% { transform: translate(-1.5px, 1px) rotate(-1.8deg); }
+  75% { transform: translate(1px, -0.5px) rotate(1.8deg); }
+}
+
+.hc-photo-stage.hc-interact-jiahao_shake .hc-photo-rig {
+  transform-origin: 50% 100%;
+  animation: hc-jiahao-bobble 0.32s ease-in-out infinite;
+}
+
+@keyframes hc-jiahao-bobble {
+  0%, 100% { transform: translateY(0) rotate(-7deg); }
+  25% { transform: translateY(-3px) rotate(0deg); }
+  50% { transform: translateY(0) rotate(7deg); }
+  75% { transform: translateY(-3px) rotate(0deg); }
+}
+
+/* Keep reduced motion after the equally specific interaction rules. */
+.hc-photo-stage.hc-reduced-motion .hc-photo-rig {
+  animation: none !important;
+}
+
+.hc-photo-stage.hc-reduced-motion .hc-photo-sprite {
+  transition: none;
 }
 
 .pet-avatar-stage.pet-drop-target {

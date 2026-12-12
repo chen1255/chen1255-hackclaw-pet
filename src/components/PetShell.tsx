@@ -502,6 +502,16 @@ export const PetShell: React.FC<PetShellProps> = ({
       return;
     }
 
+    // A click during warm-up evolves the animation before normal poke handling.
+    if (interaction === 'gun_shake') {
+      clickTimestamps.current = [];
+      triggerSquishPulse();
+      if (!settings.ttsMuted) voiceEngine.playSafeboxLatch(settings.ttsVolume);
+      showFloatingTag('给我往里豪! 😎');
+      triggerTimedInteraction('jiahao_shake', 3600);
+      return;
+    }
+
     // Rapid-tap wooden fish while knocking to keep stacking luck!
     if (interaction === 'wooden_fish') {
       triggerSquishPulse();
@@ -772,6 +782,33 @@ export const PetShell: React.FC<PetShellProps> = ({
           >
             <Swords size={12} color="#67e8f9" />
             <span>甩飞刀耍帅</span>
+          </button>
+          <button
+            type="button"
+            className={`pet-ctx-item ${interaction === 'gun_shake' ? 'active' : ''}`}
+            onClick={() => {
+              setMenuOpen(false);
+              triggerSquishPulse();
+              showFloatingTag('抖枪热身! 🔫');
+              triggerTimedInteraction('gun_shake', 3000);
+            }}
+          >
+            <Swords size={12} color="#38bdf8" />
+            <span>战术抖枪</span>
+          </button>
+          <button
+            type="button"
+            className={`pet-ctx-item ${interaction === 'jiahao_shake' ? 'active' : ''}`}
+            onClick={() => {
+              setMenuOpen(false);
+              triggerSquishPulse();
+              if (!settings.ttsMuted) voiceEngine.playSafeboxLatch(settings.ttsVolume);
+              showFloatingTag('给我往里豪! 😎');
+              triggerTimedInteraction('jiahao_shake', 3600);
+            }}
+          >
+            <Swords size={12} color="#f87171" />
+            <span>嘉豪抖枪</span>
           </button>
           <button
             type="button"

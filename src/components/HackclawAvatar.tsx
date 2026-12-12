@@ -8,6 +8,8 @@ import {
 } from '../data/spriteManifest';
 import {
   ANIMATION_SEQUENCES,
+  isTimedClip,
+  timedClips,
   getAllAnimationFramePaths,
   type AnimationClipId,
 } from '../data/animationManifest';
@@ -24,6 +26,8 @@ export type PetInteractionAnim =
   | 'tea_heal'
   | 'wooden_fish'
   | 'dagger_trick'
+  | 'harmonica' | 'heal_medkit' | 'gun_shake'
+  | 'jiahao_shake'
   | 'bush_peek'
   | 'safebox_stuff'
   | 'show_chess'
@@ -92,6 +96,8 @@ export const LIP_SYNC_TALK_ACTIONS = new Set<ActionId>([
   'decode',
   'headphones',
   'stretch',
+  'pass_water',
+  'yawn',
 ]);
 
 export function resolveSpeakingMouthFrame(mouthOpen: number): 0 | 1 | 2 | 3 {
@@ -165,14 +171,7 @@ const PhotoSceneFxOverlay: React.FC<{
   isCursorNear = false,
   forceShowProps = false,
 }) => {
-  const accent =
-    outfit === 'crimson_horn'
-      ? '#f87171'
-      : outfit === 'ink_cloud'
-        ? '#f59e0b'
-        : outfit === 'ai_unified'
-          ? '#34d399'
-          : '#2dd4bf';
+  const accent = '#34d399';
 
   // The 14 bespoke AI-unified bitmaps already include hand-drawn scene props (decoder, headset,
   // Heart of Africa, medkit, tea cup, Mandelbrick, etc.), unless vector chibi mode requests props!
@@ -841,7 +840,6 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
   const [isBlinking, setIsBlinking] = useState(false);
   const [isSquishing, setIsSquishing] = useState(false);
   const [gaze, setGaze] = useState({ x: 0, y: 0 });
-  const [tilt, setTilt] = useState({ rx: 0, ry: 0, leanDeg: 0 });
   const [isCursorNear, setIsCursorNear] = useState(false);
 
   useEffect(() => {
@@ -900,6 +898,8 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
 
   // Natural blinking loop (for vector mode)
   useEffect(() => {
+    setIsBlinking(false);
+    if (isAnimeMode) return;
     let cancelled = false;
     let timeoutId: number;
     const scheduleBlink = () => {
@@ -919,7 +919,7 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
       cancelled = true;
       window.clearTimeout(timeoutId);
     };
-  }, []);
+  }, [isAnimeMode]);
 
   // Subtle eye gaze + 3D look-at tilt throttled by rAF and written directly to CSS vars in anime mode
   useEffect(() => {
@@ -957,7 +957,6 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
       }
       if (!isAnimeMode) {
         setGaze({ x: res.gazeX, y: res.gazeY });
-        setTilt({ rx: res.rx, ry: res.ry, leanDeg: res.leanDeg });
       }
     };
 
@@ -1021,6 +1020,14 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
   }, [isAnimeMode, outfit]);
 
   // Resolve multi-frame 2D animation clip for current interaction / scene while preserving alternate outfits
+  const [completedAction, setCompletedAction] = useState<ActionId | null>(null);
+  useEffect(() => {
+    setCompletedAction(null);
+    if (!isTimedClip(actionId)) return;
+    const timer = window.setTimeout(() => setCompletedAction(actionId), timedClips[actionId]);
+    return () => window.clearTimeout(timer);
+  }, [actionId]);
+
   const activeClipId: AnimationClipId | null = (() => {
     if (!isAnimeMode) return null;
     if (outfit !== 'ai_unified') {
@@ -1028,6 +1035,8 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
         interaction === 'croc_ride' ||
         interaction === 'wooden_fish' ||
         interaction === 'dagger_trick' ||
+        interaction === 'gun_shake' ||
+        interaction === 'jiahao_shake' ||
         interaction === 'bush_peek' ||
         interaction === 'safebox_stuff' ||
         interaction === 'show_chess' ||
@@ -1044,33 +1053,35 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
     if (actionId === 'cheer_coins') return 'cheer_coins';
     if (actionId === 'hold_head') return 'hold_head';
     if (actionId === 'pass_water') return 'pass_water';
+    if (isTimedClip(actionId)) return completedAction === actionId ? 'idle' : actionId;
     if (actionId === 'unbox') return 'unbox';
     if (actionId === 'empty_pockets') return 'empty_pockets';
     if (actionId === 'spin_dagger_sleep') return 'sleepy_doze';
     return null;
   })();
 
-  const [frameIdx, setFrameIdx] = useState(0);
+  const [frameState, setFrameState] = useState<{ clipId: AnimationClipId | null; idx: number }>({
+    clipId: null,
+    idx: 0,
+  });
+  // A newly selected clip must render its first frame before effects run.
+  const frameIdx = frameState.clipId === activeClipId ? frameState.idx : 0;
 
   useEffect(() => {
-    setFrameIdx(0);
-  }, [activeClipId]);
-
-  useEffect(() => {
+    if (frameState.clipId !== activeClipId) {
+      setFrameState({ clipId: activeClipId, idx: 0 });
+    }
     if (!activeClipId || activeClipId === 'talk') return;
     const clip = ANIMATION_SEQUENCES[activeClipId];
     if (!clip || clip.steps.length <= 1) return;
     const safeIdx = frameIdx % clip.steps.length;
-    const step = clip.steps[safeIdx];
+    if (!clip.loop && safeIdx === clip.steps.length - 1) return;
     const timer = window.setTimeout(() => {
-      setFrameIdx((prev) => {
-        const next = prev + 1;
-        if (next >= clip.steps.length) {
-          return clip.loop ? 0 : clip.steps.length - 1;
-        }
-        return next;
+      setFrameState({
+        clipId: activeClipId,
+        idx: clip.loop ? (safeIdx + 1) % clip.steps.length : safeIdx + 1,
       });
-    }, step.durationMs);
+    }, clip.steps[safeIdx].durationMs);
     return () => window.clearTimeout(timer);
   }, [activeClipId, frameIdx]);
 
@@ -1090,34 +1101,38 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
         : baseSpec.src);
 
   const clipGroupKey = `${outfit}-${activeClipId ?? baseSpec.fileName}`;
+  const shouldFlipX = interaction === 'croc_ride' ? facingDir === 'right' : Boolean(baseSpec.flipX);
+  const baseScale = activeClipId ? 1.06 : (baseSpec.scale ?? 1);
+  const baseY = activeClipId ? 0 : (baseSpec.offsetY ?? 0);
+  type SpriteSnapshot = { src: string; filter?: string; flipX: boolean; baseScale: number; baseY: number };
+  const snapshot: SpriteSnapshot = { src: activeSrc, filter: baseSpec.filter, flipX: shouldFlipX, baseScale, baseY };
   const lastClipGroupRef = useRef(clipGroupKey);
-  const lastSrcRef = useRef(activeSrc);
-  const [ghostLayer, setGhostLayer] = useState<{ id: number; src: string } | null>(null);
+  const lastSnapshotRef = useRef(snapshot);
+  const [ghostLayer, setGhostLayer] = useState<(SpriteSnapshot & { id: number }) | null>(null);
 
   useEffect(() => {
-    if (!isAnimeMode || reducedMotion) {
+    if (isAnimeMode && !reducedMotion && clipGroupKey !== lastClipGroupRef.current && lastSnapshotRef.current.src !== activeSrc) {
+      setGhostLayer({ ...lastSnapshotRef.current, id: Date.now() + Math.random() });
+    } else if (!isAnimeMode || reducedMotion) {
       setGhostLayer(null);
-      lastClipGroupRef.current = clipGroupKey;
-      lastSrcRef.current = activeSrc;
-      return;
-    }
-    if (clipGroupKey !== lastClipGroupRef.current && lastSrcRef.current !== activeSrc) {
-      const gid = Date.now() + Math.random();
-      setGhostLayer({ id: gid, src: lastSrcRef.current });
-      const timer = window.setTimeout(() => {
-        setGhostLayer((cur) => (cur?.id === gid ? null : cur));
-      }, 195);
-      lastClipGroupRef.current = clipGroupKey;
-      lastSrcRef.current = activeSrc;
-      return () => window.clearTimeout(timer);
     }
     lastClipGroupRef.current = clipGroupKey;
-    lastSrcRef.current = activeSrc;
-  }, [isAnimeMode, reducedMotion, clipGroupKey, activeSrc]);
+    lastSnapshotRef.current = { src: activeSrc, filter: baseSpec.filter, flipX: shouldFlipX, baseScale, baseY };
+  }, [isAnimeMode, reducedMotion, clipGroupKey, activeSrc, baseSpec.filter, shouldFlipX, baseScale, baseY]);
+
+  useEffect(() => {
+    if (!ghostLayer) return;
+    const timer = window.setTimeout(() => setGhostLayer(null), 195);
+    return () => window.clearTimeout(timer);
+  }, [ghostLayer]);
 
   // ==================== MODE 1: Multi-Frame Animated 2D Chibi Sprite Engine (Default) ====================
   if (isAnimeMode) {
-    const activeAura = isDropTarget
+    const activeAura = interaction === 'jiahao_shake'
+      ? 'rgba(248, 113, 113, 0.48)'
+      : interaction === 'gun_shake'
+      ? 'rgba(56, 189, 248, 0.42)'
+      : isDropTarget
       ? 'rgba(251, 113, 133, 0.48)'
       : interaction === 'sleepy_doze' || (isNightSleepy && interaction === 'none')
         ? 'rgba(129, 140, 248, 0.34)'
@@ -1146,9 +1161,6 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
                               : baseSpec.auraColor;
 
     const proximityScale = isDropTarget ? 1.05 : isCursorNear ? 1.02 : 1;
-    // Croc sprite naturally faces LEFT, so flip horizontally when walking RIGHT
-    const shouldFlipX =
-      interaction === 'croc_ride' ? facingDir === 'right' : Boolean(baseSpec.flipX);
 
     const speakGlowColor =
       emotion === 'ecstatic'
@@ -1183,6 +1195,7 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
       'hc-photo-stage',
       `hc-action-${actionId}`,
       interaction !== 'none' ? `hc-interact-${interaction}` : '',
+      activeClipId === 'sleepy_doze' ? 'hc-clip-sleepy_doze' : '',
       justLanded ? 'hc-just-landed' : '',
       isSpeaking ? 'hc-speaking' : '',
       reducedMotion ? 'hc-reduced-motion' : '',
@@ -1198,6 +1211,7 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
         role="img"
         aria-label={`骇爪麦晓雯 2D 帧动画桌宠（${activeClip?.label ?? actionId}）`}
       >
+        <div className="hc-photo-aura" aria-hidden="true" style={{ background: `radial-gradient(ellipse, ${activeAura}, transparent 70%)` }} />
         <div className="hc-body-rig hc-photo-rig">
           <div className={`hc-sprite-stack ${isSquishing ? 'hc-jelly-tap' : ''}`}>
             <img
@@ -1229,6 +1243,12 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
                 alt=""
                 aria-hidden="true"
                 className="hc-photo-sprite hc-photo-sprite-ghost"
+                style={{
+                  filter: ghostLayer.filter,
+                  '--hc-flip-x': ghostLayer.flipX ? '-1' : '1',
+                  '--hc-base-scale': String(ghostLayer.baseScale),
+                  '--hc-base-y': `${ghostLayer.baseY}px`,
+                } as React.CSSProperties}
                 draggable={false}
               />
             )}
@@ -1257,8 +1277,8 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
   }
 
   // ==================== MODE 2: Maskless Mai Xiaoshu 2D Vector Chibi Rig ====================
-  const isInkCloud = outfit === 'ink_cloud';
-  const isCrimson = outfit === 'crimson_horn';
+  const isInkCloud = false;
+  const isCrimson = false;
   const isAiUnified = outfit === 'ai_unified';
 
   const outlineColor = '#3c3633';
@@ -1454,7 +1474,7 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
           )}
 
           {/* Tactical: Striped Gray Scarf + Olive Chest Rig with 2 Tucked Knives */}
-          {outfit === 'tactical' && (
+          {false && (
             <g>
               {/* Olive Tactical Rig */}
               <rect x="88" y="162" width="64" height="34" rx="7" fill={topMain} stroke={outlineColor} strokeWidth="3.4" />
@@ -1541,7 +1561,7 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
             <circle cx="76" cy="194" r="8" fill={isAiUnified ? '#fde4da' : '#454347'} stroke={outlineColor} strokeWidth="2.6" />
 
             {/* Right arm (raised for wave/cheer/takeoff/decode/pass_water) */}
-            <g className={actionId === 'wave' ? 'hc-arm-wave' : ''}>
+            <g className="hc-arm-right">
               <path
                 d={
                   actionId === 'wave' || actionId === 'cheer_coins' || actionId === 'takeoff' || actionId === 'decode'
@@ -1700,7 +1720,7 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
           <ellipse cx="152" cy="58" rx="9" ry="6.5" fill="#ffffff" opacity="0.88" />
 
           {/* Left-Side Small Braid */}
-          {(outfit === 'tactical' || isAiUnified) && (
+          {isAiUnified && (
             <path
               d="M72 58 C64 68 68 78 60 88 C66 96 60 106 64 116"
               fill="none"

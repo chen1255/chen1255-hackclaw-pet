@@ -47,7 +47,10 @@ export type ActionId =
   | 'yawn'
   | 'spin_dagger_sleep'
   | 'dodge'
-  | 'unbox';
+  | 'unbox'
+  | 'harmonica'
+  | 'heal_medkit'
+  | 'gun_shake';
 
 export type ToxicLevel = 'gentle' | 'normal' | 'spicy';
 
@@ -317,7 +320,7 @@ export interface UserSettings {
   autoLaunch: boolean;
   longPlayReminderMinutes: number;
   avatarMode: 'photo_scene' | 'chibi_svg' | 'live2d_custom';
-  outfit: 'ai_unified' | 'tactical' | 'ink_cloud' | 'crimson_horn';
+  outfit: 'ai_unified';
   live2dModelPath: string;
   collectUnknownSlang: boolean;
   enableStreamerQuotes: boolean;

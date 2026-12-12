@@ -44,7 +44,7 @@ const EMOTIONS: EmotionId[] = [
 ];
 const ACTIONS: ActionId[] = [
   'wave', 'decode', 'headphones', 'corner_hide', 'cheer_coins', 'takeoff', 'hold_head',
-  'pass_water', 'empty_pockets', 'stretch', 'yawn', 'spin_dagger_sleep', 'dodge', 'unbox',
+  'pass_water', 'empty_pockets', 'stretch', 'yawn', 'spin_dagger_sleep', 'dodge', 'unbox', 'harmonica', 'heal_medkit', 'gun_shake',
 ];
 const TIERS = ['S0_silent', 'S1_combat_brief', 'S2_loot_highlight', 'S3_settlement', 'S4_lobby_chat'];
 const SCENES: SceneId[] = [

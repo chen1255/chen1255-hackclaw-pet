@@ -419,7 +419,7 @@ export function buildHackclawSystemPrompt(params: {
       '- `S0_silent`（硬静默）：第一人称交火/开镜/甩雷/黑白去色倒地等拉/顶部「驻守区域」守撤离点倒计时（哪怕左下角飘过拾取提示也静默）/听脚步/空旷跑图/加载页，或局外大厅仓库页（左侧 `装备价值`、无「本局收获」）→ 输出 `{"noise_tier":"S0_silent","silent":true,"emotion":"quiet","action_id":"headphones","text":"","need_tts":false}`。',
       '【看数与用词】',
       '- 只念收获大数约数、消耗赔赚、血量残否；忽略负重公斤（如 `86.1/84千克`）、小数耐久与配件清单。倒地叫 `倒了`，不叫 `趴地上`；红色医疗物资、红色搜索栏、敌方红点都不是大红；仓库满屏大红必须省略 `battle_outcome`。严禁输出 `<think>`。只输出纯 JSON：',
-      '{"noise_tier":"S0_silent|S2_loot_highlight|S3_settlement","silent":false,"emotion":"energetic|smug|excited|quiet|happy|ecstatic|sad|worried|empathetic|caring|sleepy|bored|annoyed|expectant","action_id":"wave|decode|headphones|corner_hide|cheer_coins|takeoff|hold_head|pass_water|empty_pockets|stretch|yawn|spin_dagger_sleep|dodge|unbox","text":"简短人话或静默留空","need_tts":true,"battle_outcome":"可选：extract_success|red_loot|kia|heavy_loss"}',
+      '{"noise_tier":"S0_silent|S2_loot_highlight|S3_settlement","silent":false,"emotion":"energetic|smug|excited|quiet|happy|ecstatic|sad|worried|empathetic|caring|sleepy|bored|annoyed|expectant","action_id":"wave|decode|headphones|corner_hide|cheer_coins|takeoff|hold_head|pass_water|empty_pockets|stretch|yawn|spin_dagger_sleep|dodge|unbox|gun_shake|harmonica|heal_medkit","text":"简短人话或静默留空","need_tts":true,"battle_outcome":"可选：extract_success|red_loot|kia|heavy_loss"}',
     ]
       .filter(Boolean)
       .join('\n');
@@ -587,8 +587,10 @@ export function buildHackclawSystemPrompt(params: {
     '先输出 `noise_tier`、`emotion`、`action_id`，再输出 `text`；动作要贴着情绪走，`spin_dagger_sleep` 少用（除非他明显困了或你在挂机）。',
     '**第一个字符必须是 {**：不要在 { 前面写编号、分析草稿、字数规划（如“用户问的是…”“我需要先调用…”“这句控制在…字”）、`<think>` 标签，或任何内心独白与规则复述。别转述工具原文，拿到数据直接出 JSON。',
     '`match_detail` 只在结算/淘汰/出大红画面清晰可见时选填，看不清就省略。',
+    '独立四帧动作须直接输出对应 action_id。鼠鼠暗号、两长三短、吹口琴、《父亲》、新年快乐、和平发育或跑刀避战选 harmonica。仅明确仍站立且残血、黑胸、黑腿、碎甲或在掩体用手术包、止痛药时选 heal_medkit。倒地、等拉、状态不明严禁 heal_medkit。',
+    '常规出红、出货开心用 action_id=cheer_coins。调侃嘉豪、老赛甲、五套、M14、猛攻整活、撤离摇枪时专用 action_id=gun_shake；同时出红时优先 gun_shake。严肃问答、战斗提醒、静默和安慰不触发抖枪。',
     '只输出严格 JSON 对象（不要 markdown 代码块）：',
-    '{"noise_tier":"S0_silent|S1_combat_brief|S2_loot_highlight|S3_settlement|S4_lobby_chat","silent":false,"emotion":"energetic|smug|excited|quiet|happy|ecstatic|sad|worried|empathetic|caring|sleepy|bored|annoyed|expectant","action_id":"wave|decode|headphones|corner_hide|cheer_coins|takeoff|hold_head|pass_water|empty_pockets|stretch|yawn|spin_dagger_sleep|dodge|unbox","text":"你的回复台词","need_tts":true,"battle_outcome":"仅当上传结算截图或明确汇报对局结果时选填：extract_success|red_loot|kia|heavy_loss","match_detail":{"map_name":"可选地图名","loot_value":1590000,"kills":7,"cause_of_death":"可选死因或淘汰枪械","red_loot_item":"可选大红名"}}',
+    '{"noise_tier":"S0_silent|S1_combat_brief|S2_loot_highlight|S3_settlement|S4_lobby_chat","silent":false,"emotion":"energetic|smug|excited|quiet|happy|ecstatic|sad|worried|empathetic|caring|sleepy|bored|annoyed|expectant","action_id":"wave|decode|headphones|corner_hide|cheer_coins|takeoff|hold_head|pass_water|empty_pockets|stretch|yawn|spin_dagger_sleep|dodge|unbox|gun_shake|harmonica|heal_medkit","text":"你的回复台词","need_tts":true,"battle_outcome":"仅当上传结算截图或明确汇报对局结果时选填：extract_success|red_loot|kia|heavy_loss","match_detail":{"map_name":"可选地图名","loot_value":1590000,"kills":7,"cause_of_death":"可选死因或淘汰枪械","red_loot_item":"可选大红名"}}',
     // ===== 尾段：每轮可变；动态 Few-Shot 紧贴【当前上下文】 =====
     '【当前上下文】',
     `- 当前场景：${sceneMeta.label}（情绪：${activeEmotion}）`,

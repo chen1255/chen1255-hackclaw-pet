@@ -372,7 +372,26 @@ describe('Streaming JSON Extraction, Hardened Reply Parser & Pipelined TTS Chunk
   });
 });
 
-describe('2D Photo-Scene Sprite Manifest (4 Outfits x 14 Scenes)', () => {
+it('blocks medkit when downed even if the reply proposes healing', async () => {
+  const { pickCompanionClip } = await import('../src/data/animationManifest');
+  expect(pickCompanionClip('我还站着残血，现在倒地等拉', '打手术包')).toBeNull();
+  expect(pickCompanionClip('倒了，黑腿', '还站着打药')).toBeNull();
+  expect(pickCompanionClip('残血')).toBeNull();
+  expect(pickCompanionClip('我还站着，黑胸残血')).toBe('heal_medkit');
+  expect(pickCompanionClip('鼠鼠暗号两长三短')).toBe('harmonica');
+});
+
+it('routes Jiahao banter to a four-frame loop without matching explanations', async () => {
+  const { isGunShakeBanter, ANIMATION_SEQUENCES } = await import('../src/data/animationManifest');
+  for (const line of ['嘉豪', '老赛甲', '五套', 'M14 大弹鼓', '猛攻整活', '撤离摇枪']) expect(isGunShakeBanter(line)).toBe(true);
+  expect(isGunShakeBanter('嘉豪是什么意思')).toBe(false);
+  expect(isGunShakeBanter('撤离成功')).toBe(false);
+  for (const line of ['出红了', '出货炫耀', '撤离整活', 'M140']) expect(isGunShakeBanter(line)).toBe(false);
+  expect(ANIMATION_SEQUENCES.gun_shake.loop).toBe(true);
+  expect(ANIMATION_SEQUENCES.gun_shake.steps.map(s => s.durationMs)).toEqual([150, 150, 150, 150]);
+});
+
+describe('2D Photo-Scene Sprite Manifest (1 Outfit x 14 Scenes)', () => {
   it('resolves every outfit x scene action to an existing transparent PNG sprite on disk', async () => {
     const fs = await import('node:fs');
     const path = await import('node:path');
@@ -380,7 +399,8 @@ describe('2D Photo-Scene Sprite Manifest (4 Outfits x 14 Scenes)', () => {
       '../src/data/spriteManifest'
     );
 
-    expect(OUTFIT_LIST.map((o) => o.id)).toEqual(['ai_unified', 'tactical', 'ink_cloud', 'crimson_horn']);
+    expect(OUTFIT_LIST.map((o) => o.id)).toEqual(['ai_unified']);
+    expect(resolveSceneSprite('tactical' as never, 'wave').src).toBe('./sprites/anim/idle_0.webp');
 
     const spritesDir = path.resolve(process.cwd(), 'public', 'sprites');
     for (const outfit of OUTFIT_LIST) {

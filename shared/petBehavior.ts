@@ -45,6 +45,8 @@ export interface AutonomousMiniShow {
   interaction:
     | 'bush_peek'
     | 'dagger_trick'
+    | 'gun_shake'
+    | 'jiahao_shake'
     | 'wooden_fish'
     | 'safebox_stuff'
     | 'show_chess'
@@ -58,6 +60,8 @@ export interface AutonomousMiniShow {
 const DAYTIME_SHOWS: AutonomousMiniShow[] = [
   { interaction: 'bush_peek', tag: '偷偷瞄你…', durationMs: 3400 },
   { interaction: 'dagger_trick', tag: '转转飞刀 ✨', durationMs: 3000 },
+  { interaction: 'gun_shake', tag: '抖枪热身! 🔫', durationMs: 3000 },
+  { interaction: 'jiahao_shake', tag: '给我往里豪! 😎', durationMs: 3200 },
   { interaction: 'wooden_fish', tag: '偷偷攒欧气…', durationMs: 2800 },
   { interaction: 'safebox_stuff', tag: '整理小金库…', durationMs: 3000 },
   { interaction: 'show_chess', tag: '炫耀纵横棋盘 ♟️', durationMs: 3400 },

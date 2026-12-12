@@ -17,6 +17,8 @@ export type AnimationClipId =
   | 'decode_scan'
   | 'wooden_fish'
   | 'dagger_trick'
+  | 'harmonica' | 'heal_medkit' | 'gun_shake'
+  | 'jiahao_shake'
   | 'bush_peek'
   | 'safebox_stuff'
   | 'show_chess'
@@ -119,6 +121,38 @@ export const ANIMATION_SEQUENCES: Record<AnimationClipId, AnimationClipSpec> = {
       { src: './sprites/anim/dagger_trick_1.webp', durationMs: 155 },
       { src: './sprites/anim/dagger_trick_2.webp', durationMs: 175 },
       { src: './sprites/anim/dagger_trick_3.webp', durationMs: 320 },
+    ],
+  },
+
+  harmonica: {
+    id: 'harmonica', label: '吹口琴', loop: true,
+    steps: [1, 2, 3, 4].map(n => ({ src: './sprites/anim/harmonica_' + n + '.webp', durationMs: 220 })),
+  },
+  heal_medkit: {
+    id: 'heal_medkit', label: '站立打药', loop: true,
+    steps: [1, 2, 3, 4].map(n => ({ src: './sprites/anim/heal_medkit_' + n + '.webp', durationMs: 200 })),
+  },
+  gun_shake: {
+    id: 'gun_shake',
+    label: '嘉豪五套抖枪',
+    loop: true,
+    steps: [
+      { src: './sprites/anim/gun_shake_0.webp', durationMs: 150 },
+      { src: './sprites/anim/gun_shake_1.webp', durationMs: 150 },
+      { src: './sprites/anim/gun_shake_2.webp', durationMs: 150 },
+      { src: './sprites/anim/gun_shake_3.webp', durationMs: 150 },
+    ],
+  },
+
+  jiahao_shake: {
+    id: 'jiahao_shake',
+    label: '顶级嘉豪抖枪',
+    loop: true,
+    steps: [
+      { src: './sprites/anim/jiahao_shake_0.webp', durationMs: 85 },
+      { src: './sprites/anim/jiahao_shake_1.webp', durationMs: 75 },
+      { src: './sprites/anim/jiahao_shake_2.webp', durationMs: 85 },
+      { src: './sprites/anim/jiahao_shake_3.webp', durationMs: 110 },
     ],
   },
 
@@ -317,6 +351,27 @@ export const ANIMATION_SEQUENCES: Record<AnimationClipId, AnimationClipSpec> = {
     ],
   },
 };
+
+export const timedClips = { gun_shake: 3000, harmonica: 2640, heal_medkit: 1600 } as const;
+export function isTimedClip(id: string): id is keyof typeof timedClips {
+  return Object.prototype.hasOwnProperty.call(timedClips, id);
+}
+
+export function pickCompanionClip(player: string, reply = '', selected?: string) {
+  const text = player + ' ' + reply;
+  if (/倒地|倒了|倒下|击倒|等拉|等救|求拉|扶我|拉我|黑白|去色|淘汰|阵亡|死了|站不起来|趴地|爬行/.test(text)) return null;
+  const standing = /^(?:我|本人|角色|玩家)?(?:现在|目前)?(?:人)?(?:还|仍然|仍)?(?:站着|站立|能站|在站立)/.test(player.trim());
+  if (standing && /残血|黑胸|黑腿|碎甲|手术包|止痛药/.test(player) && !/队友|敌人|不是|没有|别打|不要|怎么办吗|假如|如果/.test(player)) return 'heal_medkit' as const;
+  if (selected === 'harmonica') return 'harmonica';
+  if (/鼠鼠暗号|两长三短|吹口琴|《父亲》|新年快乐|和平发育|跑刀避战/.test(text)) return 'harmonica' as const;
+  return null;
+}
+
+export function isGunShakeBanter(text: string): boolean {
+  const line = text.replace(/\s+/g, '');
+  if (/什么意思|怎么用|怎么改|解释|科普|别抖|不要抖|别整活/.test(line)) return false;
+  return /嘉豪|老赛甲|五套|M14(?![0-9])|猛攻整活|撤离(?:摇枪|抖枪)/i.test(line);
+}
 
 export function getAllAnimationFramePaths(): string[] {
   const unique = new Set<string>();
