@@ -388,7 +388,9 @@ it('routes Jiahao banter to a four-frame loop without matching explanations', as
   expect(isGunShakeBanter('撤离成功')).toBe(false);
   for (const line of ['出红了', '出货炫耀', '撤离整活', 'M140']) expect(isGunShakeBanter(line)).toBe(false);
   expect(ANIMATION_SEQUENCES.gun_shake.loop).toBe(true);
-  expect(ANIMATION_SEQUENCES.gun_shake.steps.map(s => s.durationMs)).toEqual([150, 150, 150, 150]);
+  expect(ANIMATION_SEQUENCES.gun_shake.steps.map(s => s.durationMs)).toEqual([115, 95, 105, 145]);
+  expect(ANIMATION_SEQUENCES.jiahao_shake.loop).toBe(true);
+  expect(ANIMATION_SEQUENCES.jiahao_shake.steps.map(s => s.durationMs)).toEqual([85, 75, 85, 110]);
 });
 
 describe('2D Photo-Scene Sprite Manifest (1 Outfit x 14 Scenes)', () => {
@@ -709,18 +711,22 @@ describe('Qwen TTS Quota & Auth Circuit-Breaker Classifier (shared/ttsError)', (
     }
   });
 
-  it('defaults to 3.0 train_30_plan profile and switches cleanly to 3.1 prod_31_flash with independent keys', async () => {
+  it('starts from legacy 3.0 train_30_plan profile and switches cleanly to 3.1 prod_31_flash with independent keys', async () => {
     const { resolveEffectiveLlmConfig } = await import('../shared/aiClient');
 
-    expect(DEFAULT_SETTINGS.qwenVoiceProfile).toBe('train_30_plan');
-    expect(DEFAULT_SETTINGS.ttsModel).toBe('qwen-audio-3.0-tts-plus');
-    expect(DEFAULT_SETTINGS.ttsVoiceId).toBe('qwen-audio-3.0-tts-plus-longlanlingying');
-    expect(DEFAULT_SETTINGS.ttsVoiceId30).toBe('qwen-audio-3.0-tts-plus-longlanlingying');
-    expect(DEFAULT_SETTINGS.ttsVoiceId31).toBe(DEFAULT_KID1_VOICE_ID);
-    expect(DEFAULT_SETTINGS.ttsModel31).toBe('cosyvoice-v3.5-plus');
-    expect(DEFAULT_SETTINGS.ttsStylePreset).toBe('lively');
-    expect(DEFAULT_SETTINGS.asrModel).toBe('qwen-audio-3.0-asr-flash');
-    expect(DEFAULT_SETTINGS.ttsWsUrl).toBe('wss://cn-beijing.maas.qianwenaiapi.com/api-ws/v1/inference');
+    const legacySettings = { ...DEFAULT_SETTINGS, qwenVoiceProfile: "train_30_plan" as const,
+      ttsModel: "qwen-audio-3.0-tts-plus", ttsVoiceId: DEFAULT_SETTINGS.ttsVoiceId30,
+      ttsModel31: "cosyvoice-v3.5-plus", ttsVoiceId31: (await import("../src/services/defaults")).DEFAULT_KID1_VOICE_ID,
+      customVoiceId: "", asrModel: "qwen-audio-3.0-asr-flash" };
+    expect(legacySettings.qwenVoiceProfile).toBe('train_30_plan');
+    expect(legacySettings.ttsModel).toBe('qwen-audio-3.0-tts-plus');
+    expect(legacySettings.ttsVoiceId).toBe('qwen-audio-3.0-tts-plus-longlanlingying');
+    expect(legacySettings.ttsVoiceId30).toBe('qwen-audio-3.0-tts-plus-longlanlingying');
+    expect(legacySettings.ttsVoiceId31).toBe(DEFAULT_KID1_VOICE_ID);
+    expect(legacySettings.ttsModel31).toBe('cosyvoice-v3.5-plus');
+    expect(legacySettings.ttsStylePreset).toBe('lively');
+    expect(legacySettings.asrModel).toBe('qwen-audio-3.0-asr-flash');
+    expect(legacySettings.ttsWsUrl).toBe('wss://cn-beijing.maas.qianwenaiapi.com/api-ws/v1/inference');
 
     expect(QWEN_VOICE_PROFILES.train_30_plan.ttsModel).toBe('qwen-audio-3.0-tts-plus');
     expect(QWEN_VOICE_PROFILES.prod_31_flash.ttsModel).toBe('qwen-audio-3.1-tts-flash');

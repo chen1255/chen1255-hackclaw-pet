@@ -61,7 +61,8 @@ describe('运行时质量审计规则', () => {
 });
 
 describe('动态 Few-Shot 精选池', () => {
-  it('体积 <300KB，pass_water 严格低于 10%，字段精简', () => {
+  it('当前精选池为 221 组，体积 <300KB，pass_water 严格低于 10%，来源字段齐全', () => {
+    expect(pool).toHaveLength(221);
     const bytes = Buffer.byteLength(JSON.stringify(pool), 'utf-8');
     expect(bytes).toBeLessThan(300 * 1024);
     const water = pool.filter(
@@ -69,7 +70,12 @@ describe('动态 Few-Shot 精选池', () => {
     ).length;
     expect(water / pool.length).toBeLessThan(0.1);
     for (const ex of pool) {
-      expect(Object.keys(ex).sort()).toEqual(['category', 'id', 'scene', 'tags', 'turns']);
+      expect(Object.keys(ex).sort()).toEqual(ex.id.startsWith('picked_')
+        ? ['category', 'firstUserSources', 'id', 'scene', 'tags', 'turns']
+        : ['category', 'id', 'scene', 'tags', 'turns']);
+      if (ex.id.startsWith('picked_')) {
+        expect((ex as DynamicExample & { firstUserSources?: unknown[] }).firstUserSources?.length).toBeGreaterThan(0);
+      }
       expect(ex.turns.length).toBeGreaterThan(0);
       expect(ex.turns.every((t) => t.user && t.assistant)).toBe(true);
     }
@@ -361,9 +367,8 @@ describe('memeBank 社区热梗', () => {
     }>;
   };
 
-  it('词库规模在 25-40 条之间，字段齐全且无空触发词', () => {
-    expect(bank.memes.length).toBeGreaterThanOrEqual(25);
-    expect(bank.memes.length).toBeLessThanOrEqual(40);
+  it('词库规模为 50 条，字段齐全且无空触发词', () => {
+    expect(bank.memes).toHaveLength(50);
     for (const m of bank.memes) {
       expect(m.term.length).toBeGreaterThan(0);
       expect(m.meaning.length).toBeGreaterThan(0);

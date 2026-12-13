@@ -11,6 +11,14 @@ export function getTodayDateStr(): string {
 export const DEFAULT_KID1_VOICE_ID =
   'cosyvoice-v3.5-plus-vd-kid1-b57b9147a77e4d4b8a72d9d5649f9458';
 
+import { E_MODEL, E_VOICE } from "@shared/qwenProfile";
+
+export const E_DEFAULTS = {
+  qwenVoiceProfile: "prod_31_flash", ttsModel: E_MODEL, ttsModel31: E_MODEL,
+  ttsVoiceId: E_VOICE, ttsVoiceId31: E_VOICE, customVoiceId: E_VOICE,
+  asrModel: "qwen3-asr-flash",
+} as const;
+
 export const DEFAULT_SETTINGS: UserSettings = {
   userTitle: '长官',
   toxicLevel: 'normal',
@@ -23,19 +31,14 @@ export const DEFAULT_SETTINGS: UserSettings = {
   disableThinking: true,
   dailyMessageLimit: 120,
 
-  qwenVoiceProfile: 'train_30_plan',
+  ...E_DEFAULTS,
   dashscopeApiKey: '',
   dashscopeTokenPlanApiKey: '',
   dashscopeRegion: 'beijing',
   dashscopeCustomUrl: '',
   ttsWsUrl: 'wss://cn-beijing.maas.qianwenaiapi.com/api-ws/v1/inference',
-  ttsModel: 'qwen-audio-3.0-tts-plus',
-  ttsVoiceId: 'qwen-audio-3.0-tts-plus-longlanlingying',
   ttsVoiceId30: 'qwen-audio-3.0-tts-plus-longlanlingying',
-  ttsVoiceId31: DEFAULT_KID1_VOICE_ID,
-  ttsModel31: 'cosyvoice-v3.5-plus',
   ttsEnableEmotionInstruction: true,
-  asrModel: 'qwen-audio-3.0-asr-flash',
   ttsEnabled: true,
   ttsVolume: 0.85,
   ttsMuted: false,
@@ -67,7 +70,8 @@ export const DEFAULT_SETTINGS: UserSettings = {
   lockPetDrag: true,
   enableAutoRoam: false,
   reducedMotion: false,
-  ttsSpeechRate: 1.0,
+  ttsSpeechRate: 1.05,
+  actionSfxEnabled: true,
   ttsPitch: 1.0,
   ttsStylePreset: 'lively',
   enableEdgeFastTrigger: true,

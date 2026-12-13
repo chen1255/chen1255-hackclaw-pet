@@ -22,6 +22,7 @@ export async function captureScreenFrame(
   skipOpacityFade = false,
 ): Promise<ScreenCaptureResult> {
   const lightOnly = Boolean(options?.lightOnly);
+  const highResRoi = !lightOnly && (options?.cropRegion === "inventory" || options?.cropRegion === "settlement");
   let prevOpacity = 1;
   const canFadeWindow =
     !lightOnly && !skipOpacityFade && Boolean(mainWindow && !mainWindow.isDestroyed());
@@ -39,7 +40,8 @@ export async function captureScreenFrame(
   try {
     const sources = await desktopCapturer.getSources({
       types: ['screen'],
-      thumbnailSize: lightOnly ? { width: 320, height: 180 } : { width: 1280, height: 720 },
+      thumbnailSize: lightOnly ? { width: 320, height: 180 }
+        : highResRoi ? { width: 1920, height: 1080 } : { width: 1280, height: 720 },
     });
 
     if (!sources || sources.length === 0) {
@@ -105,7 +107,7 @@ export async function captureScreenFrame(
         const cropH = Math.max(16, Math.min(size.height - cropY, rawRect.height));
         const cropped = thumb.crop({ x: cropX, y: cropY, width: cropW, height: cropH });
         if (cropped && !cropped.isEmpty()) {
-          outputThumb = cropped;
+          outputThumb = cropped.getSize().width > 1120 ? cropped.resize({ width: 1120 }) : cropped;
         }
       } catch {
         outputThumb = thumb;
@@ -113,7 +115,7 @@ export async function captureScreenFrame(
     }
 
     const outSize = outputThumb.getSize();
-    const jpegBuf = outputThumb.toJPEG(84);
+    const jpegBuf = outputThumb.toJPEG(highResRoi ? 85 : 84);
     return {
       ok: true,
       dataUrl: `data:image/jpeg;base64,${jpegBuf.toString('base64')}`,

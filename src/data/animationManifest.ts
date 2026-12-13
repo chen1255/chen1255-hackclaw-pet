@@ -17,7 +17,7 @@ export type AnimationClipId =
   | 'decode_scan'
   | 'wooden_fish'
   | 'dagger_trick'
-  | 'harmonica' | 'heal_medkit' | 'gun_shake'
+  | 'harmonica' | 'heal_medkit' | 'gun_shake' | 'hug_red_loot' | 'rat_crouch' | "swipe_card" | "overweight_waddle" | "drop_bag_sprint"
   | 'jiahao_shake'
   | 'bush_peek'
   | 'safebox_stuff'
@@ -132,15 +132,60 @@ export const ANIMATION_SEQUENCES: Record<AnimationClipId, AnimationClipSpec> = {
     id: 'heal_medkit', label: '站立打药', loop: true,
     steps: [1, 2, 3, 4].map(n => ({ src: './sprites/anim/heal_medkit_' + n + '.webp', durationMs: 200 })),
   },
+  swipe_card: {
+    id: "swipe_card", label: "刷房卡滴卡", loop: true,
+    steps: [
+      { src: "./sprites/anim/swipe_card_0.webp", durationMs: 180 },
+      { src: "./sprites/anim/swipe_card_1.webp", durationMs: 180 },
+      { src: "./sprites/anim/swipe_card_2.webp", durationMs: 180 },
+      { src: "./sprites/anim/swipe_card_3.webp", durationMs: 180 },
+    ],
+  },
+  overweight_waddle: {
+    id: "overweight_waddle", label: "超重背大包摇晃", loop: true,
+    steps: [
+      { src: "./sprites/anim/overweight_waddle_0.webp", durationMs: 165 },
+      { src: "./sprites/anim/overweight_waddle_1.webp", durationMs: 165 },
+      { src: "./sprites/anim/overweight_waddle_2.webp", durationMs: 165 },
+      { src: "./sprites/anim/overweight_waddle_3.webp", durationMs: 165 },
+    ],
+  },
+  drop_bag_sprint: {
+    id: "drop_bag_sprint", label: "丢包撤抱胸挂冲刺", loop: true,
+    steps: [
+      { src: "./sprites/anim/drop_bag_sprint_0.webp", durationMs: 125 },
+      { src: "./sprites/anim/drop_bag_sprint_1.webp", durationMs: 125 },
+      { src: "./sprites/anim/drop_bag_sprint_2.webp", durationMs: 125 },
+      { src: "./sprites/anim/drop_bag_sprint_3.webp", durationMs: 125 },
+    ],
+  },
+  rat_crouch: {
+    id: "rat_crouch", label: "鼠鼠蹲起停火暗号", loop: true,
+    steps: [
+      { src: "./sprites/anim/rat_crouch_0.webp", durationMs: 135 },
+      { src: "./sprites/anim/rat_crouch_1.webp", durationMs: 135 },
+      { src: "./sprites/anim/rat_crouch_2.webp", durationMs: 135 },
+      { src: "./sprites/anim/rat_crouch_3.webp", durationMs: 135 },
+    ],
+  },
+  hug_red_loot: {
+    id: "hug_red_loot", label: "抱紧大红", loop: true,
+    steps: [
+      { src: "./sprites/anim/hug_red_loot_0.webp", durationMs: 165 },
+      { src: "./sprites/anim/hug_red_loot_1.webp", durationMs: 165 },
+      { src: "./sprites/anim/hug_red_loot_2.webp", durationMs: 165 },
+      { src: "./sprites/anim/hug_red_loot_3.webp", durationMs: 165 },
+    ],
+  },
   gun_shake: {
     id: 'gun_shake',
-    label: '嘉豪五套抖枪',
+    label: '战术抖枪整活',
     loop: true,
     steps: [
-      { src: './sprites/anim/gun_shake_0.webp', durationMs: 150 },
-      { src: './sprites/anim/gun_shake_1.webp', durationMs: 150 },
-      { src: './sprites/anim/gun_shake_2.webp', durationMs: 150 },
-      { src: './sprites/anim/gun_shake_3.webp', durationMs: 150 },
+      { src: './sprites/anim/gun_shake_0.webp', durationMs: 115 },
+      { src: './sprites/anim/gun_shake_1.webp', durationMs: 95 },
+      { src: './sprites/anim/gun_shake_2.webp', durationMs: 105 },
+      { src: './sprites/anim/gun_shake_3.webp', durationMs: 145 },
     ],
   },
 
@@ -352,7 +397,7 @@ export const ANIMATION_SEQUENCES: Record<AnimationClipId, AnimationClipSpec> = {
   },
 };
 
-export const timedClips = { gun_shake: 3000, harmonica: 2640, heal_medkit: 1600 } as const;
+export const timedClips = { swipe_card: 2880, overweight_waddle: 2640, drop_bag_sprint: 2500, hug_red_loot: 2640, rat_crouch: 2700, gun_shake: 2760, harmonica: 2640, heal_medkit: 1600 } as const;
 export function isTimedClip(id: string): id is keyof typeof timedClips {
   return Object.prototype.hasOwnProperty.call(timedClips, id);
 }

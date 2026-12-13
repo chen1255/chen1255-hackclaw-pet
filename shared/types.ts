@@ -50,7 +50,7 @@ export type ActionId =
   | 'unbox'
   | 'harmonica'
   | 'heal_medkit'
-  | 'gun_shake';
+  | 'gun_shake' | 'hug_red_loot' | 'rat_crouch' | "swipe_card" | "overweight_waddle" | "drop_bag_sprint";
 
 export type ToxicLevel = 'gentle' | 'normal' | 'spicy';
 
@@ -213,6 +213,8 @@ export interface ChatMessage {
   text: string;
   emotion?: EmotionId;
   actionId?: ActionId;
+  noiseTier?: CompanionNoiseTier;
+  interactionId?: "jiahao_shake";
   sceneId?: SceneId;
   imagePreview?: string;
   toolUsed?: string[];
@@ -294,6 +296,8 @@ export interface UserSettings {
   ttsWsUrl: string;
   ttsModel: string;
   ttsVoiceId: string;
+  customVoiceId?: string;
+  actionSfxEnabled?: boolean;
   ttsVoiceId30: string;
   ttsVoiceId31: string;
   ttsModel31?: string;
@@ -414,6 +418,7 @@ export interface AssistantStructuredReply {
   text: string;
   emotion: EmotionId;
   action_id: ActionId;
+  interactionId?: "jiahao_shake";
   need_tts: boolean;
   silent?: boolean;
   noise_tier?: CompanionNoiseTier;

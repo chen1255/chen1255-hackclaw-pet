@@ -142,6 +142,12 @@ export function resetExampleHistory(): void {
   recentHistory = [];
 }
 
+export function normalizeAsrQuery(text: string): string {
+  return text.replace(/麦[小晓]文/g, "麦晓雯").replace(/叔叔|树树/g, "鼠鼠")
+    .replace(/打红/g, "大红").replace(/微龙|威隆/g, "威龙").replace(/[加家]豪/g, "嘉豪")
+    .replace(/哈[佛弗]币/g, "哈夫币").replace(/巴克时/g, "巴克什").replace(/长工/g, "长弓");
+}
+
 function queryTagSet(userText: string): Set<string> {
   const tags = new Set<string>();
   const lower = userText.toLowerCase();
@@ -227,7 +233,7 @@ function fallbackSeeds(pool: DynamicExample[], count: number): DynamicExample[] 
 
 export function retrieveExamples(params: RetrieveExamplesParams): DynamicExample[] {
   const {
-    userText,
+    userText: rawText,
     scene,
     recentExampleIds,
     count = 3,
@@ -237,6 +243,7 @@ export function retrieveExamples(params: RetrieveExamplesParams): DynamicExample
   const pool = examples.length ? examples : EXAMPLES;
   const recent = recentExampleIds ?? recentHistory.slice(-RECENT_WINDOW);
   const recentIds = new Set(recent);
+  const userText = normalizeAsrQuery(rawText);
   const queryTags = queryTagSet(userText);
   const isDowned = DOWNED_QUERY_RE.test(userText);
 
@@ -296,19 +303,19 @@ export function resetMemeHistory(): void {
 function scoreMeme(meme: MemeEntry, lower: string): number {
   let score = 0;
   for (const trigger of meme.triggers) {
-    const t = trigger.toLowerCase();
+    const t = normalizeAsrQuery(trigger).toLowerCase();
     if (t.length >= 2 && lower.includes(t)) {
       score += t.length >= 4 ? 4 : 2;
     }
   }
   for (const alias of meme.aliases) {
-    const a = alias.toLowerCase();
+    const a = normalizeAsrQuery(alias).toLowerCase();
     if (a.length >= 2 && lower.includes(a)) {
       score += a.length >= 4 ? 3 : 2;
     }
   }
   // 梗词本名原样出现，权重最高
-  if (meme.term.length >= 2 && lower.includes(meme.term.toLowerCase())) {
+  if (meme.term.length >= 2 && lower.includes(normalizeAsrQuery(meme.term).toLowerCase())) {
     score += 5;
   }
   return score;
@@ -323,7 +330,7 @@ function scoreMeme(meme: MemeEntry, lower: string): number {
  */
 export function retrieveMemes(params: RetrieveMemesParams): MemeEntry[] {
   const { userText, count = 2, memes = MEMES, trackHistory = true } = params;
-  const lower = userText.toLowerCase();
+  const lower = normalizeAsrQuery(userText).toLowerCase();
   const recent = new Set(recentMemeHistory.slice(-MEME_RECENT_WINDOW));
 
   const ranked = memes

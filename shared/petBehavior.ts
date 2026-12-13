@@ -45,7 +45,7 @@ export interface AutonomousMiniShow {
   interaction:
     | 'bush_peek'
     | 'dagger_trick'
-    | 'gun_shake'
+    | 'gun_shake' | 'hug_red_loot' | 'rat_crouch' | "swipe_card" | "overweight_waddle" | "drop_bag_sprint"
     | 'jiahao_shake'
     | 'wooden_fish'
     | 'safebox_stuff'
@@ -60,7 +60,12 @@ export interface AutonomousMiniShow {
 const DAYTIME_SHOWS: AutonomousMiniShow[] = [
   { interaction: 'bush_peek', tag: '偷偷瞄你…', durationMs: 3400 },
   { interaction: 'dagger_trick', tag: '转转飞刀 ✨', durationMs: 3000 },
-  { interaction: 'gun_shake', tag: '抖枪热身! 🔫', durationMs: 3000 },
+  { interaction: "swipe_card", tag: "刷房卡滴卡", durationMs: 2880 },
+  { interaction: "overweight_waddle", tag: "超重背大包摇晃", durationMs: 2640 },
+  { interaction: "drop_bag_sprint", tag: "丢包撤抱胸挂冲刺", durationMs: 2500 },
+  { interaction: "rat_crouch", tag: "鼠鼠蹲起停火暗号", durationMs: 2700 },
+  { interaction: "hug_red_loot", tag: "抱紧大红", durationMs: 2640 },
+  { interaction: 'gun_shake', tag: '抖枪热身! 🔫', durationMs: 2800 },
   { interaction: 'jiahao_shake', tag: '给我往里豪! 😎', durationMs: 3200 },
   { interaction: 'wooden_fish', tag: '偷偷攒欧气…', durationMs: 2800 },
   { interaction: 'safebox_stuff', tag: '整理小金库…', durationMs: 3000 },

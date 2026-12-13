@@ -85,7 +85,8 @@ describe('sceneRouter 四类场景前置路由', () => {
     });
     expect(route.category).toBe('intel_query');
     expect(route.injectMapKnowledge).toBe(true);
-    // 情绪信号也在，但情报权重更高
+    expect(route.scores.intel_query).toBe(9);
+    expect(route.scores.settlement_emotion).toBe(8);
     expect(route.scores.intel_query).toBeGreaterThan(route.scores.settlement_emotion);
   });
 

@@ -57,6 +57,7 @@ import {
   DEFAULT_SETTINGS,
   STORAGE_KEYS,
   getTodayDateStr,
+  E_DEFAULTS,
 } from './services/defaults';
 import {
   inferEmotionFromPartialText,
@@ -326,7 +327,7 @@ export const App: React.FC = () => {
           }
           localStorage.setItem('hackclaw_compact_topright_v1', '1');
         }
-        if (!localStorage.getItem('hackclaw_kid1_voice_v1')) {
+        if (!savedSettings.ttsVoiceId31 && !savedSettings.ttsVoiceId && !savedSettings.customVoiceId && !localStorage.getItem('hackclaw_kid1_voice_v1')) {
           mergedSettings.ttsModel31 = 'cosyvoice-v3.5-plus';
           mergedSettings.ttsVoiceId31 = DEFAULT_KID1_VOICE_ID;
           if (mergedSettings.qwenVoiceProfile === 'prod_31_flash') {
@@ -337,6 +338,14 @@ export const App: React.FC = () => {
         }
       } catch {
         // ignore storage restrictions
+      }
+      if (!localStorage.getItem("hackclaw_e_voice_v1")) {
+        Object.assign(mergedSettings, E_DEFAULTS);
+        localStorage.setItem("hackclaw_e_voice_v1", "1");
+      }
+      mergedSettings.ttsSpeechRate = Math.min(1.18, mergedSettings.ttsSpeechRate ?? 1.05);
+      if (mergedSettings.customVoiceId && inferTargetModelFromCustomVoiceId(mergedSettings.customVoiceId) === mergedSettings.ttsModel) {
+        mergedSettings.ttsVoiceId = mergedSettings.customVoiceId;
       }
       setSettings(mergedSettings);
 
@@ -1070,6 +1079,10 @@ export const App: React.FC = () => {
       let streamedAction: ActionId | undefined;
       let streamedNoiseTier: CompanionNoiseTier | undefined;
       let firstSentencePushed = false;
+      const inventoryCheck = isAutoWatch && userText.startsWith("【背包复核】");
+      const holdForCue = () => inventoryCheck || (nextSettingsForTurn.actionSfxEnabled !== false && !isAutoWatch && !imageDataUrl &&
+        (!streamedAction || ["gun_shake", "harmonica", "heal_medkit"].includes(streamedAction) ||
+         !!pickCompanionClip(userText) || isGunShakeBanter(userText)));
 
       try {
         const reply = await sendHackclawMessage({
@@ -1106,7 +1119,7 @@ export const App: React.FC = () => {
           },
           onFirstSentence: (sentence, meta) => {
             // 首句抢播：不等整段 JSON 吐完，先把第一句送进 TTS 队列
-            if (firstSentencePushed || quickMutedRef.current) return;
+            if (holdForCue() || firstSentencePushed || quickMutedRef.current) return;
             firstSentencePushed = true;
             streamConsumedLen = Math.max(streamConsumedLen, meta.nextConsumed);
             voiceEngine.recordFirstChunkLatency(meta.elapsedMs);
@@ -1121,11 +1134,12 @@ export const App: React.FC = () => {
             }
             if (meta?.actionId && meta.actionId !== streamedAction) {
               streamedAction = meta.actionId;
-              if (!['gun_shake', 'harmonica', 'heal_medkit'].includes(meta.actionId)) setActiveAction(meta.actionId);
+              if (!['hug_red_loot', 'rat_crouch', "swipe_card", "overweight_waddle", "drop_bag_sprint", 'gun_shake', 'harmonica', 'heal_medkit'].includes(meta.actionId)) setActiveAction(meta.actionId);
             }
             if (meta?.noiseTier) streamedNoiseTier = meta.noiseTier;
             if (partial) {
               setStreamingText(partial);
+              if (holdForCue() || quickMutedRef.current) return;
               while (true) {
                 const next = extractNextStreamableSentence(partial, streamConsumedLen);
                 if (!next) break;
@@ -1143,25 +1157,43 @@ export const App: React.FC = () => {
           },
         });
 
+        if (inventoryCheck && (reply.isDemo || reply.battle_outcome !== "red_loot")) {
+          streamSpeaker.cancel();
+          setActiveAction("wave");
+          setActiveEmotion("quiet");
+          return { spoke: false, silent: true };
+        }
         if (reply.silent || reply.need_tts === false || (!reply.text.trim() && !reply.need_tts)) {
           streamSpeaker.cancel();
           setActiveEmotion(reply.emotion || 'quiet');
-          setActiveAction(['gun_shake', 'harmonica', 'heal_medkit'].includes(reply.action_id) ? 'wave' : reply.action_id || 'headphones');
+          setActiveAction(reply.action_id === 'jiahao_shake' || ['hug_red_loot', 'rat_crouch', "swipe_card", "overweight_waddle", "drop_bag_sprint", 'gun_shake', 'harmonica', 'heal_medkit'].includes(reply.action_id) ? 'wave' : reply.action_id || 'headphones');
           return { spoke: false, silent: true };
         }
 
         let nextScene = reply.scene_id ?? activeScene;
         let nextEmotion = reply.emotion;
-        let nextAction = reply.action_id;
+        let nextAction: ActionId | "jiahao_shake" = reply.action_id;
+        const lootSignalText = [reply.match_detail?.redLootItem, reply.text,
+          ...Object.values(reply.match_detail ?? {}).filter(v => typeof v === "string")].join(" ");
+        const positiveOutcome = reply.battle_outcome === "red_loot" || reply.battle_outcome === "extract_success";
 
         let archivedRecordForReflect: StructuredMatchRecord | null = null;
         if (reply.battle_outcome) {
           const outcome = reply.battle_outcome;
+          if (outcome === "red_loot" && !reply.isDemo && !settings.ttsMuted && !quickMutedRef.current) {
+            voiceEngine.playRedLootChime(settings.ttsVolume);
+          }
           const recordedScene = recordBattleOutcome(outcome);
           nextScene = recordedScene;
           if (recordedScene === 'loss_streak') {
             nextEmotion = 'worried';
             nextAction = 'pass_water';
+          } else if (outcome === "red_loot" && /非洲之心|海洋之泪/.test(lootSignalText)) {
+            nextAction = "hug_red_loot";
+          } else if (positiveOutcome && /非洲之心|海洋之泪|大红|爽吃|肥肥|红皮|起飞/.test(lootSignalText)) {
+            nextAction = "jiahao_shake";
+          } else if (outcome === "red_loot") {
+            nextAction = nextAction === "takeoff" ? "takeoff" : "cheer_coins";
           }
           const detail = extractMatchDetailFallback(reply.text, reply.match_detail);
           const recordTs = Date.now();
@@ -1213,30 +1245,38 @@ export const App: React.FC = () => {
 
         setActiveScene(nextScene);
         setActiveEmotion(nextEmotion);
-        const special = reply.battle_outcome || isAutoWatch || imageDataUrl ? null : pickCompanionClip(userText, reply.text, nextAction);
+        const newClip = nextAction === "hug_red_loot" || nextAction === "rat_crouch" ||
+          nextAction === "swipe_card" || nextAction === "overweight_waddle" || nextAction === "drop_bag_sprint" ? nextAction : null;
+        const special = newClip ?? (reply.battle_outcome || isAutoWatch || imageDataUrl ? null : pickCompanionClip(userText, reply.text, nextAction));
         if (nextAction === 'harmonica' || nextAction === 'heal_medkit') nextAction = 'wave';
-        const shake = !special && nextScene !== 'loss_streak' && reply.noise_tier !== 'S1_combat_brief' &&
-          !['worried', 'sad', 'empathetic', 'quiet'].includes(nextEmotion) &&
-          (nextAction === 'gun_shake' || isGunShakeBanter(userText + ' ' + reply.text));
-        if (shake) nextAction = 'gun_shake';
-        else if (nextAction === 'gun_shake') nextAction = /出红|出货/.test(userText + reply.text) ? 'cheer_coins' : 'wave';
-        // Keep the underlying pose idle so the timed clip can finish or evolve on click.
-        if (special) nextAction = special;
-        setActiveAction(special || shake ? 'wave' : nextAction);
-
-        const lootSignalText = `${reply.match_detail?.redLootItem ?? ''} ${reply.text} ${userText}`;
+        const canCelebrate = nextScene !== "loss_streak" && (!reply.battle_outcome || positiveOutcome);
+        const shake = !special && canCelebrate && (nextAction === "jiahao_shake" || nextAction === "gun_shake" ||
+          (!reply.battle_outcome && reply.noise_tier !== "S1_combat_brief" &&
+           !["worried", "sad", "empathetic", "quiet"].includes(nextEmotion) && isGunShakeBanter(userText + " " + reply.text)));
+        const jiahao = shake && nextAction === "jiahao_shake";
+        const pose: ActionId = special ?? (nextAction === "jiahao_shake" || nextAction === "gun_shake"
+          ? (shake ? "gun_shake" : "wave") : nextAction);
+        setActiveAction(special || shake ? "wave" : pose);
+        const ts = Date.now();
         if (special) {
-          setExternalInteraction({ id: Date.now(), interaction: special, durationMs: timedClips[special] });
+          setExternalInteraction({ id: ts, interaction: special, durationMs: timedClips[special] });
         } else if (shake) {
-          setExternalInteraction({ id: Date.now(), interaction: 'gun_shake', durationMs: timedClips.gun_shake });
-        } else if (/(?:纵横棋盘|国际象棋|纵横)/.test(lootSignalText)) {
-          const ts = Date.now();
-          setExternalInteraction({ id: ts, interaction: 'show_chess', durationMs: 4200 });
-          setExternalFloatingTag({ id: ts, text: '出纵横棋盘啦! ♟️' });
-        } else if (/(?:复苏呼吸机|呼吸机)/.test(lootSignalText)) {
-          const ts = Date.now();
-          setExternalInteraction({ id: ts, interaction: 'show_ventilator', durationMs: 4200 });
-          setExternalFloatingTag({ id: ts, text: '出复苏呼吸机啦! 🏥' });
+          setExternalInteraction({ id: ts, interaction: jiahao ? "jiahao_shake" : "gun_shake",
+            durationMs: jiahao ? 3600 : timedClips.gun_shake });
+        }
+        if ((!special || newClip) && canCelebrate && (positiveOutcome || !imageDataUrl)) {
+          const signal = positiveOutcome ? lootSignalText : lootSignalText + " " + userText;
+          if (/纵横棋盘|国际象棋|纵横/.test(signal)) {
+            if (!shake) setExternalInteraction({ id: ts, interaction: "show_chess", durationMs: 4200 });
+            setExternalFloatingTag({ id: ts, text: "出纵横棋盘啦! ♟️" });
+          } else if (/复苏呼吸机|呼吸机/.test(signal)) {
+            if (!shake) setExternalInteraction({ id: ts, interaction: "show_ventilator", durationMs: 4200 });
+            setExternalFloatingTag({ id: ts, text: "出复苏呼吸机啦! 🏥" });
+          } else if (positiveOutcome && /非洲之心/.test(signal)) {
+            setExternalFloatingTag({ id: ts, text: "💎 出非洲之心啦!!" });
+          } else if (positiveOutcome && /海洋之泪/.test(signal)) {
+            setExternalFloatingTag({ id: ts, text: "💧 出海洋之泪啦!!" });
+          }
         }
 
         const botMsg: ChatMessage = {
@@ -1244,7 +1284,9 @@ export const App: React.FC = () => {
           role: 'assistant',
           text: reply.text,
           emotion: nextEmotion,
-          actionId: nextAction,
+          actionId: pose,
+          noiseTier: reply.noise_tier ?? streamedNoiseTier,
+          interactionId: jiahao ? "jiahao_shake" : undefined,
           sceneId: nextScene,
           toolUsed: reply.toolUsed,
           isDemo: reply.isDemo,
@@ -1306,6 +1348,12 @@ export const App: React.FC = () => {
         }
 
         if (reply.need_tts) {
+          const cue = special || (shake ? "gun_shake" : null);
+          if (cue && !streamConsumedLen) {
+            const completed = await voiceEngine.playActionCue(cue, nextSettingsForTurn,
+              !options?.forceVoice && gameStatus.isForegroundFullscreen).catch(() => undefined);
+            if (completed === false || quickMutedRef.current) streamSpeaker.cancel();
+          }
           void streamSpeaker
             .finish(
               reply.text,
@@ -1368,6 +1416,13 @@ export const App: React.FC = () => {
   const handleFastReflex = useCallback(
     (kind: 'red_loot_flash' | 'low_hp_danger') => {
       if (kind === 'red_loot_flash') {
+        if (settings.llmApiKey.trim() || envKeyStatus.hasEnvLlmKey || resolveActiveQwenApiKey(settings) ||
+            hasActiveQwenEnvKey(settings.qwenVoiceProfile, envKeyStatus)) {
+          setActiveEmotion("expectant");
+          setActiveAction("decode");
+          setExternalFloatingTag({ id: Date.now(), text: "🔍 盯紧背包…" });
+          return;
+        }
         const line = '出大红啦！！快往安全箱塞！';
         setActiveScene('red_loot');
         setActiveEmotion('ecstatic');
@@ -1380,7 +1435,7 @@ export const App: React.FC = () => {
         setExternalFloatingTag({ id: Date.now(), text: '⚠️ 残血掩体!' });
       }
     },
-    [speakLine],
+    [speakLine, settings, envKeyStatus],
   );
 
   const handleBargeIn = useCallback(() => {
@@ -1464,6 +1519,7 @@ export const App: React.FC = () => {
     settings,
     envKeyStatus,
     combatQuietActive,
+    isSending,
     isSendingRef,
     handleSendMessage,
     onBargeIn: handleBargeIn,
@@ -1523,6 +1579,10 @@ export const App: React.FC = () => {
     (patch: Partial<UserSettings>) => {
       setSettings((prev) => {
         const next = { ...prev, ...patch };
+        if (patch.ttsVoiceId !== undefined && patch.customVoiceId === undefined && !patch.ttsModel) {
+          next.customVoiceId = inferTargetModelFromCustomVoiceId(patch.ttsVoiceId) ? patch.ttsVoiceId : "";
+        }
+        if (!next.ttsVoiceId.trim()) next.ttsVoiceId = normalizeTtsVoiceForModel("", next.ttsModel);
         if (typeof patch.clickThrough === 'boolean') {
           runtimeBridge.setManualClickThrough(patch.clickThrough);
         }
@@ -1803,11 +1863,11 @@ export const App: React.FC = () => {
               const profileCfg =
                 QWEN_VOICE_PROFILES[effectiveSettings.qwenVoiceProfile || 'train_30_plan'];
               voiceEngine.resetQwenCircuit();
-              const sample = `嘿嘿，通讯频道连接成功啦！${effectiveSettings.userTitle}，我是你的战术搭子骇爪小麦，今天也要把把出大红哦～`;
+              const sample = "哟，又穿五套去普坝给人精准扶贫呢？";
               const res = await voiceEngine.speak({
                 text: sample,
-                emotion: 'happy',
-                voiceStyle: '轻快甜美',
+                emotion: "smug",
+                voiceStyle: "嘴角带笑，轻轻调侃",
                 cacheable: false,
                 settings: effectiveSettings,
               });

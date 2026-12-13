@@ -6,6 +6,8 @@
   "private": true,
   "license": "CC-BY-NC-SA-4.0",
   "scripts": {
+    "corpus:learn": "node scripts/autoLearnDeltaCorpus.mjs",
+    "corpus:apply": "node scripts/autoLearnDeltaCorpus.mjs --apply",
     "dev": "vite --host 127.0.0.1 --port 5173",
     "build:web": "tsc --noEmit && vite build",
     "build:electron": "tsc -p tsconfig.electron.json",

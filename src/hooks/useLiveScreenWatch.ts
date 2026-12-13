@@ -67,7 +67,8 @@ export function useLiveScreenWatch({
   const lastLowHpReflexAtRef = useRef(0);
   const consecutiveCombatProbesRef = useRef(0);
   const redLootStreakRef = useRef(0);
-  const prevEdgeMotionRef = useRef(0);
+  const recentActiveAtRef = useRef(0);
+  const quietDarkStreakRef = useRef(0);
   const lastSettlementCaptureAtRef = useRef(0);
 
   const isGameInForeground = Boolean(
@@ -238,19 +239,15 @@ export function useLiveScreenWatch({
       lastAutoSpokeAtRef.current = 0;
       consecutiveCombatProbesRef.current = 0;
       redLootStreakRef.current = 0;
-      prevEdgeMotionRef.current = 0;
+      recentActiveAtRef.current = 0;
+      quietDarkStreakRef.current = 0;
       lastWatchLumaRef.current = null;
       lastEdgeLumaRef.current = null;
       showToast('实时伴看已关闭');
       return;
     }
 
-    if (!hasAnyLlmKey) {
-      showToast('开启实时伴看前，请先在「设置」中配置 Hy4 flash 或千问 API Key');
-      setDrawerOpen(true);
-      setDrawerTab('settings');
-      return;
-    }
+    if (!hasAnyLlmKey) showToast("本地伴看：仅启用画面提示，不发送云端截图");
 
     if (!inElectron) {
       showToast('网页预览请用「看当前画面」或 Ctrl+V；自动轮询伴看请在 Windows 客户端使用');
@@ -263,7 +260,8 @@ export function useLiveScreenWatch({
     lastAutoSpokeAtRef.current = 0;
     consecutiveCombatProbesRef.current = 0;
     redLootStreakRef.current = 0;
-    prevEdgeMotionRef.current = 0;
+    recentActiveAtRef.current = 0;
+    quietDarkStreakRef.current = 0;
     liveWatchEnabledRef.current = true;
     setLiveWatchEnabled(true);
     const guardNote =
@@ -298,10 +296,10 @@ export function useLiveScreenWatch({
     if (!liveWatchEnabled) return;
     const intervalMs = Math.max(6, Math.min(60, settings.liveWatchIntervalSec || 12)) * 1000;
     const timer = window.setInterval(() => {
-      void captureScreenReactRef.current('auto');
+      if (hasAnyLlmKey) void captureScreenReactRef.current('auto');
     }, intervalMs);
     return () => window.clearInterval(timer);
-  }, [liveWatchEnabled, settings.liveWatchIntervalSec]);
+  }, [liveWatchEnabled, settings.liveWatchIntervalSec, hasAnyLlmKey]);
 
   // Adaptive zero-flicker edge ROI probe: 1.2s while searching inventory, 2.5s active game, 3s paused off-game
   useEffect(() => {
@@ -364,8 +362,9 @@ export function useLiveScreenWatch({
           nextDelayMs = 1200;
         }
 
-        const prevMotion = prevEdgeMotionRef.current;
-        prevEdgeMotionRef.current = sig.motionScore;
+        if (sig.motionScore >= 20 || sig.event === "high_action_combat") recentActiveAtRef.current = now;
+        quietDarkStreakRef.current = sig.motionScore <= 8 && sig.darkUiRatio >= 0.45 && !sig.isInventoryOpen
+          ? quietDarkStreakRef.current + 1 : 0;
 
         if (sig.event === 'high_action_combat' && settings.enableCombatQuietMode !== false) {
           consecutiveCombatProbesRef.current += 1;
@@ -398,16 +397,17 @@ export function useLiveScreenWatch({
           sig.event === 'red_loot_flash' &&
           (redLootStreakRef.current >= 2 || sig.confidence >= 0.78);
 
-        if (redLootConfirmed && now - lastRedReflexAtRef.current >= 35000) {
+        if (redLootConfirmed && now - lastRedReflexAtRef.current >= 35000 &&
+            (!hasAnyLlmKey || (!isSendingRef.current && !isCapturingRef.current))) {
           redLootStreakRef.current = 0;
           lastRedReflexAtRef.current = now;
-          if (!settings.ttsMuted) {
+          if (!hasAnyLlmKey && !settings.ttsMuted) {
             voiceEngine.playRedLootChime(settings.ttsVolume);
           }
           onFastReflexRef.current?.('red_loot_flash');
 
           // Follow up asynchronously with cropped inventory ROI detail
-          if (hasAnyLlmKey && !isSendingRef.current && !isCapturingRef.current) {
+          if (hasAnyLlmKey) {
             isCapturingRef.current = true;
             try {
               const cap = await runtimeBridge.captureActiveScreen({
@@ -417,7 +417,7 @@ export function useLiveScreenWatch({
               if (!cancelled && cap.ok && cap.dataUrl) {
                 lastWatchLumaRef.current = cap.lumaSamples ?? null;
                 const redResult = await handleSendMessage(
-                  '（本地已秒级触发出大红提醒）这是局内摸红瞬间：看清背包/安全箱里具体是什么红品和大概价值，用10~22字局内口语顺口补一句（只报大数约数、不提负重公斤和小数耐久、别重复喊“出大红了”）。',
+                  "【背包复核】仅当背包或安全箱格内明确出现大红时返回 battle_outcome=red_loot，用10~22字说出可辨认的红品名和大致价值，不猜测。医疗包、红色界面、仓库或无法确认时必须 silent=true、need_tts=false，省略 battle_outcome。",
                   cap.dataUrl,
                   { visionMode: 'live_watch', forceVoice: true },
                 );
@@ -440,11 +440,8 @@ export function useLiveScreenWatch({
           }
           onFastReflexRef.current?.('low_hp_danger');
         } else {
-          const settledOnDarkScreen =
-            prevMotion >= 26 &&
-            sig.motionScore <= 8 &&
-            sig.darkUiRatio >= 0.45 &&
-            !sig.isInventoryOpen;
+          const settledOnDarkScreen = recentActiveAtRef.current > 0 &&
+            now - recentActiveAtRef.current <= 15000 && quietDarkStreakRef.current >= 2;
           if (
             settledOnDarkScreen &&
             hasAnyLlmKey &&

@@ -1,6 +1,6 @@
 # 骇爪 SFT 语料质检报告
 
-生成时间：2026-12-11T04:00:50.042Z
+生成时间：2026-12-13T11:23:25.404Z
 
 解析器：project：src/services/orchestrator.parseStructuredReply
 

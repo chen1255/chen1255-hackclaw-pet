@@ -26,7 +26,7 @@ export type PetInteractionAnim =
   | 'tea_heal'
   | 'wooden_fish'
   | 'dagger_trick'
-  | 'harmonica' | 'heal_medkit' | 'gun_shake'
+  | 'harmonica' | 'heal_medkit' | 'gun_shake' | 'hug_red_loot' | 'rat_crouch' | "swipe_card" | "overweight_waddle" | "drop_bag_sprint"
   | 'jiahao_shake'
   | 'bush_peek'
   | 'safebox_stuff'
@@ -1035,6 +1035,8 @@ export const HackclawAvatar: React.FC<HackclawAvatarProps> = ({
         interaction === 'croc_ride' ||
         interaction === 'wooden_fish' ||
         interaction === 'dagger_trick' ||
+        interaction === "hug_red_loot" || interaction === "rat_crouch" ||
+        interaction === "swipe_card" || interaction === "overweight_waddle" || interaction === "drop_bag_sprint" ||
         interaction === 'gun_shake' ||
         interaction === 'jiahao_shake' ||
         interaction === 'bush_peek' ||

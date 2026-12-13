@@ -370,6 +370,7 @@ export function buildHackclawSystemPrompt(params: {
   /** 最近 2 轮已经展示过的 Few-Shot 样例 id；不传则用检索器内部滑动窗口 */
   recentExampleIds?: string[];
   promptMode?: 'full' | 'live_watch';
+  injectedTools?: Set<string>;
   /**
    * 场景前置路由下发的硬配置（src/services/sceneRouter.ts）。
    * 只影响【当前上下文】动态段与采样参数，**不改动上面的静态人设与规则前缀**，
@@ -410,16 +411,16 @@ export function buildHackclawSystemPrompt(params: {
     return [
       `你是麦晓雯（骇爪），G.T.I. 加密频道里陪搭档打《三角洲行动》的那条线，现在正盯着他的画面看。`,
       watchAddressRule,
-      `- 战况：撤${battleMemory.extractions}/红${battleMemory.redLoots}/倒${battleMemory.deaths}`,
-      timelineBrief,
-      antiRepeatNote,
       '【先分场景，再决定开不开麦】',
       '- `S2_loot_highlight`（局内出大红，1~2 句，**绝不静默**）：画面开着「个人物资/安全箱/背包」，见 `本局收获` 或 `当前战局消耗` 且格子里躺着暗红底大红 → 必须开口，只用局内进行时（“摸出/出了/塞保险/找机会撤”），绝不说“撤出来了”。`当前战局消耗 -xxx` 只是弹药战备消耗，禁填 `"heavy_loss"`。',
       '- `S3_settlement`（赛后结算，1~2 句）：绿标「撤离成功」用已完成时态（“带出来了/撤出来了”），严禁再喊“赶紧撤/快走/塞安全箱”；红标「撤离失败/淘汰者」填 `"kia"` 或 `"heavy_loss"`。',
       '- `S0_silent`（硬静默）：第一人称交火/开镜/甩雷/黑白去色倒地等拉/顶部「驻守区域」守撤离点倒计时（哪怕左下角飘过拾取提示也静默）/听脚步/空旷跑图/加载页，或局外大厅仓库页（左侧 `装备价值`、无「本局收获」）→ 输出 `{"noise_tier":"S0_silent","silent":true,"emotion":"quiet","action_id":"headphones","text":"","need_tts":false}`。',
       '【看数与用词】',
       '- 只念收获大数约数、消耗赔赚、血量残否；忽略负重公斤（如 `86.1/84千克`）、小数耐久与配件清单。倒地叫 `倒了`，不叫 `趴地上`；红色医疗物资、红色搜索栏、敌方红点都不是大红；仓库满屏大红必须省略 `battle_outcome`。严禁输出 `<think>`。只输出纯 JSON：',
-      '{"noise_tier":"S0_silent|S2_loot_highlight|S3_settlement","silent":false,"emotion":"energetic|smug|excited|quiet|happy|ecstatic|sad|worried|empathetic|caring|sleepy|bored|annoyed|expectant","action_id":"wave|decode|headphones|corner_hide|cheer_coins|takeoff|hold_head|pass_water|empty_pockets|stretch|yawn|spin_dagger_sleep|dodge|unbox|gun_shake|harmonica|heal_medkit","text":"简短人话或静默留空","need_tts":true,"battle_outcome":"可选：extract_success|red_loot|kia|heavy_loss"}',
+      '{"noise_tier":"S0_silent|S2_loot_highlight|S3_settlement","silent":false,"emotion":"energetic|smug|excited|quiet|happy|ecstatic|sad|worried|empathetic|caring|sleepy|bored|annoyed|expectant","action_id":"wave|decode|headphones|corner_hide|cheer_coins|takeoff|hold_head|pass_water|empty_pockets|stretch|yawn|spin_dagger_sleep|dodge|unbox|gun_shake|hug_red_loot|rat_crouch|swipe_card|overweight_waddle|drop_bag_sprint|harmonica|heal_medkit","text":"简短人话或静默留空","need_tts":true,"battle_outcome":"可选：extract_success|red_loot|kia|heavy_loss"}',
+      `- 战况：撤${battleMemory.extractions}/红${battleMemory.redLoots}/倒${battleMemory.deaths}`,
+      timelineBrief,
+      antiRepeatNote,
     ]
       .filter(Boolean)
       .join('\n');
@@ -438,6 +439,8 @@ export function buildHackclawSystemPrompt(params: {
   const memorySummary = `今日战况（${battleMemory.date}）：撤离 ${battleMemory.extractions} 把，大红 ${battleMemory.redLoots} 次，阵亡 ${battleMemory.deaths} 次（连败 ${battleMemory.consecutiveDeaths} 把），重亏 ${battleMemory.heavyLosses} 次。`;
   const passwordSnapshot = buildLivePasswordSnapshot(passwordBundle, userText);
   const mapRag = injectMapKnowledge ? buildMapRagContext(userText) : '';
+  if (/^  - [^：\n]+：\d{4}（/m.test(passwordSnapshot)) params.injectedTools?.add("get_daily_passwords");
+  if (mapRag.trim()) params.injectedTools?.add("get_map_intel");
   const longTermText =
     injectLongTermMemory && longTermNotes && longTermNotes.length > 0
       ? `- 频道里记着的他：${longTermNotes.slice(0, 6).map((n) => n.content).join('；')}`
@@ -485,15 +488,19 @@ export function buildHackclawSystemPrompt(params: {
     count: route?.exampleCount ?? 3,
   });
   // 局内报点路由：示范只留极短一句，避免把长句式带进交火语境
+  const trimExample = (text: string, limit: number) => {
+    const chars = [...text];
+    if (chars.length <= limit) return text;
+    const head = chars.slice(0, limit).join("");
+    const boundary = head.match(/^([\s\S]*[。！？!?，,；;])/u);
+    return (boundary?.[1] ?? head).trimEnd();
+  };
   const shapedExamples = route?.exampleMaxChars
     ? fewShotExamples.map((ex) => ({
         ...ex,
         turns: ex.turns.slice(0, 1).map((t) => ({
           user: t.user,
-          assistant:
-            [...t.assistant].length > route.exampleMaxChars!
-              ? `${[...t.assistant].slice(0, route.exampleMaxChars!).join('')}…`
-              : t.assistant,
+          assistant: trimExample(t.assistant, route.exampleMaxChars!),
         })),
       }))
     : fewShotExamples;
@@ -590,7 +597,7 @@ export function buildHackclawSystemPrompt(params: {
     '独立四帧动作须直接输出对应 action_id。鼠鼠暗号、两长三短、吹口琴、《父亲》、新年快乐、和平发育或跑刀避战选 harmonica。仅明确仍站立且残血、黑胸、黑腿、碎甲或在掩体用手术包、止痛药时选 heal_medkit。倒地、等拉、状态不明严禁 heal_medkit。',
     '常规出红、出货开心用 action_id=cheer_coins。调侃嘉豪、老赛甲、五套、M14、猛攻整活、撤离摇枪时专用 action_id=gun_shake；同时出红时优先 gun_shake。严肃问答、战斗提醒、静默和安慰不触发抖枪。',
     '只输出严格 JSON 对象（不要 markdown 代码块）：',
-    '{"noise_tier":"S0_silent|S1_combat_brief|S2_loot_highlight|S3_settlement|S4_lobby_chat","silent":false,"emotion":"energetic|smug|excited|quiet|happy|ecstatic|sad|worried|empathetic|caring|sleepy|bored|annoyed|expectant","action_id":"wave|decode|headphones|corner_hide|cheer_coins|takeoff|hold_head|pass_water|empty_pockets|stretch|yawn|spin_dagger_sleep|dodge|unbox|gun_shake|harmonica|heal_medkit","text":"你的回复台词","need_tts":true,"battle_outcome":"仅当上传结算截图或明确汇报对局结果时选填：extract_success|red_loot|kia|heavy_loss","match_detail":{"map_name":"可选地图名","loot_value":1590000,"kills":7,"cause_of_death":"可选死因或淘汰枪械","red_loot_item":"可选大红名"}}',
+    '{"noise_tier":"S0_silent|S1_combat_brief|S2_loot_highlight|S3_settlement|S4_lobby_chat","silent":false,"emotion":"energetic|smug|excited|quiet|happy|ecstatic|sad|worried|empathetic|caring|sleepy|bored|annoyed|expectant","action_id":"wave|decode|headphones|corner_hide|cheer_coins|takeoff|hold_head|pass_water|empty_pockets|stretch|yawn|spin_dagger_sleep|dodge|unbox|gun_shake|hug_red_loot|rat_crouch|swipe_card|overweight_waddle|drop_bag_sprint|harmonica|heal_medkit","text":"你的回复台词","need_tts":true,"battle_outcome":"仅当上传结算截图或明确汇报对局结果时选填：extract_success|red_loot|kia|heavy_loss","match_detail":{"map_name":"可选地图名","loot_value":1590000,"kills":7,"cause_of_death":"可选死因或淘汰枪械","red_loot_item":"可选大红名"}}',
     // ===== 尾段：每轮可变；动态 Few-Shot 紧贴【当前上下文】 =====
     '【当前上下文】',
     `- 当前场景：${sceneMeta.label}（情绪：${activeEmotion}）`,

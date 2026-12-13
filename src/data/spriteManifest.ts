@@ -105,6 +105,11 @@ export const OUTFIT_SCENE_SPRITES: Record<OutfitId, Record<ActionId, SceneSprite
     // Timed actions use these posters for preload and their own clips for playback.
     harmonica: sprite('anim/harmonica_1.webp', 'rgba(52, 211, 153, 0.36)', { scale: 1.06 }),
     heal_medkit: sprite('anim/heal_medkit_1.webp', 'rgba(52, 211, 153, 0.36)', { scale: 1.06 }),
+    swipe_card: sprite('anim/swipe_card_0.webp', 'rgba(56, 189, 248, 0.42)', { scale: 1.06 }),
+    overweight_waddle: sprite('anim/overweight_waddle_0.webp', 'rgba(56, 189, 248, 0.42)', { scale: 1.06 }),
+    drop_bag_sprint: sprite('anim/drop_bag_sprint_0.webp', 'rgba(56, 189, 248, 0.42)', { scale: 1.06 }),
+    rat_crouch: sprite('anim/rat_crouch_0.webp', 'rgba(56, 189, 248, 0.42)', { scale: 1.06 }),
+    hug_red_loot: sprite('anim/hug_red_loot_0.webp', 'rgba(56, 189, 248, 0.42)', { scale: 1.06 }),
     gun_shake: sprite('anim/gun_shake_0.webp', 'rgba(56, 189, 248, 0.42)', { scale: 1.06 }),
     unbox: sprite('anim/unbox_0.webp', 'rgba(52, 211, 153, 0.56)', {
       scale: 1.06,

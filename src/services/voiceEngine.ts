@@ -14,6 +14,33 @@ import { runtimeBridge } from './bridge';
 
 type LipSyncCallback = (amplitude: number, isSpeaking: boolean) => void;
 
+import { E_VOICE } from "@shared/qwenProfile";
+
+export function ePhrases(text: string) {
+  const result: string[] = [];
+  for (const part of text.split(/(?<=[。？！；!?])|(?<=[，,])(?=快|赶紧|别急|慢慢|手别抖|不着急)/u)) {
+    if (!part) continue;
+    const last = result.length - 1;
+    if (last >= 0 && (result[last].replace(/[。？！；!?，,]/g, "").trim().length < 2 || result.length >= 4 || !/[a-zA-Z0-9一-龥]/.test(part))) result[last] += part;
+    else result.push(part);
+  }
+  return result;
+}
+
+export function pace(s: UserSettings, text: string, mood?: EmotionId, tier?: CompanionNoiseTier) {
+  if (s.ttsVoiceId !== E_VOICE) return s;
+  const target = /手别抖|不着急|别急|没事|慢慢|别难过/.test(text) ? .94 :
+    /快撤|快跑|快塞|赶紧|小心|快点/.test(text) || tier === "S1_combat_brief" ? 1.15 :
+    /困了|晚安|睡觉/.test(text) || mood === "sleepy" ? .89 :
+    /撒娇|好嘛|好不好嘛|拜托啦/.test(text) ? .96 :
+    /^(empathetic|sad|quiet|worried)$/.test(mood ?? "") ? .95 :
+    /[？?]$/.test(text) ? 1 :
+    /^(excited|ecstatic)$/.test(mood ?? "") || /[！!]$/.test(text) ? 1.11 :
+    mood === "smug" ? 1.07 : 1.02;
+  const rate = target * (s.ttsSpeechRate ?? 1.05) / 1.05;
+  return { ...s, ttsSpeechRate: Number(Math.min(1.18, Math.max(.85, rate)).toFixed(2)) };
+}
+
 function pcm16Base64ToFloat32(base64: string): Float32Array {
   const binary = atob(base64);
   const sampleCount = Math.floor(binary.length / 2);
@@ -33,6 +60,9 @@ function pcm16Base64ToFloat32(base64: string): Float32Array {
  */
 export function sanitizeTextForNaturalTts(text: string): string {
   return text
+    .replace(/[（(]\s*([一-龥]{1,6})\s*[）)]/gu, (whole, note: string) =>
+      /^(?:轻轻|微微|小声|低声|偷偷|无奈地?|忍不住)?(?:笑|轻笑|偷笑|苦笑|冷笑|坏笑|大笑|微笑|叹气|叹息|撇嘴|小声|低声|摇头|点头|摊手|耸肩|眨眼|捂脸|咳嗽|清嗓|哽咽|撒娇|害羞|无奈|停顿|沉默|深呼吸|翻白眼|嘟嘴|委屈|兴奋|惊讶|生气|开心|得意|调侃)(?:着|了一下|一声)?$/.test(note) ? "" : whole,
+    )
     .replace(/\*\*|__|`/g, '')
     .replace(/[【】「」『』\[\]]/g, ' ')
     .replace(/[—–]{2,}|--+/g, '，')
@@ -607,7 +637,52 @@ class VoiceEngine {
     return this.lastFirstChunkMs;
   }
 
+  private cancelCue?: () => void;
+
+  async playActionCue(action: string, settings: UserSettings, fullscreen = false) {
+    if (!settings.ttsEnabled || settings.ttsMuted || this.quickMuted || settings.actionSfxEnabled === false ||
+        settings.ttsVolume <= 0 || (fullscreen && settings.muteInGame)) return;
+    const notes = action === 'harmonica' ? [[0, 523, .22], [.2, 659, .30]] :
+      action === 'gun_shake' ? [[0, 1750, .07], [.14, 720, .08], [.31, 1140, .1]] :
+      action === 'heal_medkit' ? [[0, 880, .14], [.24, 1175, .2]] : [];
+    if (!notes.length) return;
+    const ctx = this.getOrResumeAudioCtx();
+    if (!ctx) return;
+    this.stopSpeaking();
+    const generation = this.speakGeneration;
+    const bus = ctx.createGain();
+    bus.gain.value = settings.ttsVolume * .055;
+    bus.connect(ctx.destination);
+    try {
+      const start = ctx.currentTime;
+      for (const [offset, hz, duration] of notes) {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        const t = start + offset;
+        osc.type = action === 'harmonica' ? 'triangle' : 'sine';
+        osc.frequency.setValueAtTime(hz, t);
+        if (action === 'gun_shake') osc.frequency.exponentialRampToValueAtTime(160, t + duration);
+        gain.gain.setValueAtTime(0, t);
+        gain.gain.linearRampToValueAtTime(1, t + .006);
+        gain.gain.exponentialRampToValueAtTime(.001, t + duration);
+        osc.connect(gain).connect(bus);
+        osc.start(t);
+        osc.stop(t + duration);
+      }
+      await new Promise<void>(resolve => {
+        const timer = setTimeout(resolve, 500);
+        this.cancelCue = () => { clearTimeout(timer); bus.disconnect(); resolve(); };
+      });
+    } finally {
+      bus.disconnect();
+      if (generation === this.speakGeneration) this.cancelCue = undefined;
+    }
+    return generation === this.speakGeneration;
+  }
+
   stopSpeaking() {
+    this.cancelCue?.();
+    this.cancelCue = undefined;
     this.speakGeneration += 1;
     this.activePlaybackDepth = 0;
     if (this.rafId !== null) {
@@ -657,7 +732,7 @@ class VoiceEngine {
     suppressEmotionTags = false,
     noiseTier?: CompanionNoiseTier,
   ): string {
-    return `${settings.ttsModel}|${settings.ttsVoiceId}|${settings.ttsEnableEmotionInstruction ? 'ins' : 'std'}|${settings.ttsStylePreset ?? 'lively'}|r${settings.ttsSpeechRate ?? 1}|p${settings.ttsPitch ?? 1}|${emotion || 'neutral'}${suppressEmotionTags ? '|notag' : ''}|${noiseTier ?? 'any'}|${text}`;
+    return `${settings.ttsModel}|${settings.ttsVoiceId}|${settings.ttsEnableEmotionInstruction ? 'ins' : 'std'}|${settings.ttsStylePreset ?? 'lively'}|r${settings.ttsSpeechRate ?? 1.05}|p${settings.ttsPitch ?? 1}|${emotion || 'neutral'}${suppressEmotionTags ? '|notag' : ''}|${noiseTier ?? 'any'}|${text}`;
   }
 
   private async fetchOrCacheChunk(
@@ -709,7 +784,7 @@ class VoiceEngine {
         ttsModel: settings.ttsModel,
         ttsVoiceId: settings.ttsVoiceId,
         ttsEnableEmotionInstruction: settings.ttsEnableEmotionInstruction,
-        ttsSpeechRate: settings.ttsSpeechRate ?? 1.0,
+        ttsSpeechRate: settings.ttsSpeechRate ?? 1.05,
         ttsPitch: settings.ttsPitch ?? 1.0,
         ttsStylePreset: settings.ttsStylePreset ?? 'lively',
       },
@@ -832,7 +907,7 @@ class VoiceEngine {
       ttsModel: settings.ttsModel,
       ttsVoiceId: settings.ttsVoiceId,
       ttsEnableEmotionInstruction: settings.ttsEnableEmotionInstruction,
-      ttsSpeechRate: settings.ttsSpeechRate ?? 1.0,
+      ttsSpeechRate: settings.ttsSpeechRate ?? 1.05,
       ttsPitch: settings.ttsPitch ?? 1.0,
       ttsStylePreset: settings.ttsStylePreset ?? 'lively',
     };
@@ -1055,6 +1130,8 @@ class VoiceEngine {
       }
     };
 
+    const dynamic = settings.ttsVoiceId === E_VOICE;
+    let previousGap = .04;
     const runPerSentenceWsStream = (
       clean: string,
       currentIdx: number,
@@ -1064,6 +1141,9 @@ class VoiceEngine {
     ) => {
       if (!pcmSession || cancelled || failedStream || sessionGen !== this.speakGeneration) return;
       const activePcmSession = pcmSession;
+      const segmentGap = previousGap;
+      if (dynamic) previousGap = /[？?。]$/.test(clean) ? .15 : /[！!]$/.test(clean) ? .09 : .055;
+      const segmentSettings = pace(settings, clean, overrideEmotion ?? emotion, overrideNoiseTier ?? activeNoiseTier);
       const bufferedPcm: Array<{ samples: Float32Array; sampleRate: number }> = [];
       let turnToPlay = currentIdx === 0;
       let firstSentenceGapApplied = currentIdx === 0;
@@ -1085,7 +1165,7 @@ class VoiceEngine {
             voiceStyle: overrideVoiceStyle ?? voiceStyle,
             noiseTier: overrideNoiseTier ?? activeNoiseTier,
             suppressEmotionTags: currentIdx > 0,
-            settings: this.buildTtsSettingsPayload(settings),
+            settings: this.buildTtsSettingsPayload(segmentSettings),
           },
           (ev: StreamTtsEvent) => {
             if (cancelled || failedStream || sessionGen !== this.speakGeneration) return;
@@ -1094,7 +1174,7 @@ class VoiceEngine {
               if (samples.length === 0) return;
               gotAnyPcm = true;
               if (turnToPlay) {
-                const gap = firstSentenceGapApplied ? 0 : 0.04;
+                const gap = firstSentenceGapApplied ? 0 : segmentGap;
                 firstSentenceGapApplied = true;
                 activePcmSession.schedulePcm(samples, ev.sampleRate || 24000, gap);
               } else {
@@ -1124,7 +1204,7 @@ class VoiceEngine {
         turnToPlay = true;
         if (bufferedPcm.length > 0) {
           for (const item of bufferedPcm.splice(0, bufferedPcm.length)) {
-            const gap = firstSentenceGapApplied ? 0 : 0.04;
+            const gap = firstSentenceGapApplied ? 0 : segmentGap;
             firstSentenceGapApplied = true;
             activePcmSession.schedulePcm(item.samples, item.sampleRate, gap);
           }
@@ -1139,7 +1219,7 @@ class VoiceEngine {
       });
     };
 
-    const pushChunk = (
+    const pushSegment = (
       chunkText: string,
       overrideEmotion?: EmotionId,
       overrideVoiceStyle?: string,
@@ -1147,7 +1227,7 @@ class VoiceEngine {
     ) => {
       if (overrideNoiseTier) activeNoiseTier = overrideNoiseTier;
       // 一键闭麦：按下后不再合成任何新句子
-      if (muted() || !canStreamQwen() || cancelled || failedStream || chunkCount >= 6) return;
+      if (muted() || !canStreamQwen() || cancelled || failedStream || (!dynamic && chunkCount >= 6)) return;
       const clean = formatSpokenDeltaTextForTts(chunkText, overrideEmotion ?? emotion ?? 'energetic');
       if (!clean) return;
 
@@ -1167,7 +1247,7 @@ class VoiceEngine {
 
       if (useWsPcm() && pcmSession) {
         const activePcmSession = pcmSession;
-        if (wantsDuplexWs()) {
+        if (!dynamic && wantsDuplexWs()) {
           if (!duplexPromise) {
             duplexPromise = runtimeBridge.openQwenTtsDuplexSession(
               {
@@ -1261,6 +1341,10 @@ class VoiceEngine {
       });
     };
 
+    const pushChunk = (text: string, mood?: EmotionId, style?: string, tier?: CompanionNoiseTier) => {
+      for (const part of dynamic ? ePhrases(text) : [text]) pushSegment(part, mood, style, tier);
+    };
+
     const cancel = () => {
       cancelled = true;
       releaseDepth();
@@ -1292,6 +1376,10 @@ class VoiceEngine {
           return { mode: 'muted' };
         }
 
+        if (dynamic && !started && !failedStream && canStreamQwen()) {
+          pushChunk(finalFullText, finalEmotion, finalVoiceStyle, finalNoiseTier);
+          consumedLength = finalFullText.length;
+        }
         if (!started || failedStream) {
           releaseDepth();
           if (duplexPromise) {
@@ -1398,10 +1486,14 @@ class VoiceEngine {
     const cleanWhole = formatSpokenDeltaTextForTts(text, emotion ?? 'energetic');
     if (!cleanWhole) return { mode: 'visual_only' };
 
+    const dynamic = settings.ttsVoiceId === E_VOICE;
+    const segments = dynamic ? ePhrases(cleanWhole) : [cleanWhole];
+    const cacheWhole = cacheable && segments.length === 1;
+    const firstSettings = pace(settings, segments[0] ?? cleanWhole, emotion, noiseTier);
     // For cacheable preset single-lines, check whole-line cache first for 0ms playback
-    if (cacheable) {
+    if (cacheWhole) {
       const wholeHit = await runtimeBridge.audioCacheGet(
-        this.makeCacheKey(cleanWhole, emotion, settings, false, noiseTier),
+        this.makeCacheKey(cleanWhole, emotion, firstSettings, false, noiseTier),
       );
       if (wholeHit) {
         this.activePlaybackDepth += 1;
@@ -1414,7 +1506,7 @@ class VoiceEngine {
       }
     }
 
-    const chunks = cacheable ? [cleanWhole] : splitIntoSpeakChunks(cleanWhole);
+    const chunks = dynamic ? segments : cacheable ? [cleanWhole] : splitIntoSpeakChunks(cleanWhole);
     if (chunks.length === 0) return { mode: 'visual_only' };
 
     // Kick off first chunk immediately; prefetch & pre-decode next chunk 1-ahead once first succeeds
@@ -1422,8 +1514,8 @@ class VoiceEngine {
       chunks[0],
       emotion,
       voiceStyle,
-      cacheable,
-      settings,
+      cacheWhole,
+      firstSettings,
       false,
       noiseTier,
     );
@@ -1448,7 +1540,7 @@ class VoiceEngine {
                   emotion,
                   voiceStyle,
                   false,
-                  settings,
+                  pace(settings, chunks[i + 1], emotion, noiseTier),
                   true,
                   noiseTier,
                 ).then(
@@ -1493,7 +1585,7 @@ class VoiceEngine {
         cleanWhole,
         emotion,
         settings.ttsVolume,
-        settings.ttsSpeechRate ?? 1.0,
+        settings.ttsSpeechRate ?? 1.05,
         settings.ttsPitch ?? 1.0,
         settings.ttsStylePreset ?? 'lively',
       );
@@ -1611,7 +1703,7 @@ class VoiceEngine {
     text: string,
     emotion: EmotionId | undefined,
     volume: number,
-    speechRate = 1.0,
+    speechRate = 1.05,
     speechPitch = 1.0,
     stylePreset: 'natural' | 'lively' | 'cool' | 'sweet' = 'natural',
   ) {
@@ -1633,7 +1725,7 @@ class VoiceEngine {
       } catch {
         // ignore voice enumeration errors
       }
-      const rateMul = Math.max(0.8, Math.min(1.2, speechRate || 1.0));
+      const rateMul = Math.max(0.8, Math.min(1.18, speechRate || 1.05));
       const presetRateBias =
         stylePreset === 'lively' ? 1.03 : stylePreset === 'cool' ? 0.96 : 1.0;
       const presetPitchBias =
@@ -1653,7 +1745,7 @@ class VoiceEngine {
         emoPitch = 1.01;
       }
 
-      utter.rate = Math.max(0.8, Math.min(1.2, emoRate * rateMul * presetRateBias));
+      utter.rate = Math.max(0.8, Math.min(1.18, emoRate * rateMul * presetRateBias));
       utter.pitch = Math.max(0.8, Math.min(1.2, emoPitch * basePitch));
 
       utter.onstart = () => this.runVisualLipSyncPulse(text.length, false);

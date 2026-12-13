@@ -286,6 +286,8 @@ export function decorateTextWithQwenAudioTags(
   return tag ? `${tag}${text}` : text;
 }
 
+import { E_VOICE } from "./qwenProfile";
+
 function resolveQwenTtsProsodyAndInstruction(params: {
   model?: string;
   voice?: string;
@@ -302,7 +304,7 @@ function resolveQwenTtsProsodyAndInstruction(params: {
   const tierProsody = params.noiseTier ? NOISE_TIER_PROSODY[params.noiseTier] : null;
   const userRateMul =
     typeof params.speechRateMultiplier === 'number' && Number.isFinite(params.speechRateMultiplier)
-      ? Math.max(0.8, Math.min(1.2, params.speechRateMultiplier))
+      ? Math.max(0.8, Math.min(1.18, params.speechRateMultiplier))
       : 1;
   const userPitchMul =
     typeof params.pitchMultiplier === 'number' && Number.isFinite(params.pitchMultiplier)
@@ -328,7 +330,7 @@ function resolveQwenTtsProsodyAndInstruction(params: {
     Math.max(
       0.75,
       // 上限收紧到 1.18：再快就会糊字，交火报点靠「压低 + 短句」而不是一味赶
-      Math.min(1.18, prosody.rate * userRateMul * calmFlowBoost * (tierProsody?.rate ?? 1)),
+      Math.min(1.18, params.voice === E_VOICE ? userRateMul : prosody.rate * userRateMul * calmFlowBoost * (tierProsody?.rate ?? 1)),
     ).toFixed(2),
   );
   const finalPitch = Number(

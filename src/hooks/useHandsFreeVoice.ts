@@ -33,6 +33,7 @@ interface UseHandsFreeVoiceParams {
   settings: UserSettings;
   envKeyStatus: EnvKeyStatus;
   combatQuietActive?: boolean;
+  isSending: boolean;
   isSendingRef: MutableRefObject<boolean>;
   handleSendMessage: (
     userText: string,
@@ -54,6 +55,7 @@ export function useHandsFreeVoice({
   settings,
   envKeyStatus,
   combatQuietActive = false,
+  isSending,
   isSendingRef,
   handleSendMessage,
   onBargeIn,
@@ -71,7 +73,11 @@ export function useHandsFreeVoice({
   const legacyNodeRef = useRef<ScriptProcessorNode | null>(null);
   const muteGainRef = useRef<GainNode | null>(null);
   const enabledRef = useRef(false);
-  const transcribingRef = useRef(false);
+  const pendingTranscriptRef = useRef<{ text: string; at: number; buffered: boolean } | null>(null);
+  const sessionRef = useRef(0);
+  const sendingVoiceRef = useRef(false);
+  const latestSpeechRef = useRef(0);
+  const expiryRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const toggleHandsFreeVoiceRef = useRef<() => void>(() => {});
   const autoAppliedRef = useRef(false);
   const lastTelemetryEmitRef = useRef(0);
@@ -88,8 +94,44 @@ export function useHandsFreeVoice({
     resolveActiveQwenApiKey(settings) || hasActiveQwenEnvKey(settings.qwenVoiceProfile, envKeyStatus),
   );
 
+  const flushTranscript = useCallback(async function flush() {
+    const item = pendingTranscriptRef.current;
+    if (!item || !enabledRef.current || isSendingRef.current || sendingVoiceRef.current) return;
+    const session = sessionRef.current;
+    sendingVoiceRef.current = true;
+    try {
+      const cur = settingsRef.current;
+      const vision = inElectron && (shouldAttachScreenForUtterance(item.text) || cur.handsFreeAlwaysAttachScreen);
+      const cap = vision ? await runtimeBridge.captureActiveScreen({ displayId: cur.liveWatchDisplayId ?? undefined }).catch(() => null) : null;
+      if (session !== sessionRef.current || !enabledRef.current || pendingTranscriptRef.current !== item) return;
+      if (isSendingRef.current) { item.buffered = true; return; }
+      pendingTranscriptRef.current = null;
+      if (item.buffered && Date.now() - item.at >= 6000) return;
+      if (cap?.ok && cap.dataUrl) {
+        await handleSendRef.current(item.text, cap.dataUrl, { visionMode: "live_screen", forceVoice: true });
+      } else {
+        await handleSendRef.current(item.text, undefined, { forceVoice: true });
+      }
+    } catch {
+      if (pendingTranscriptRef.current === item) pendingTranscriptRef.current = null;
+    } finally {
+      if (session === sessionRef.current) {
+        sendingVoiceRef.current = false;
+        if (pendingTranscriptRef.current && !isSendingRef.current) void flush();
+      }
+    }
+  }, [inElectron, isSendingRef]);
+
+  useEffect(() => {
+    if (!isSending) void flushTranscript();
+  }, [isSending, flushTranscript]);
+
   const stopMonitor = useCallback(async () => {
     enabledRef.current = false;
+    sessionRef.current++;
+    pendingTranscriptRef.current = null;
+    sendingVoiceRef.current = false;
+    if (expiryRef.current !== null) clearTimeout(expiryRef.current);
     setHandsFreeEnabled(false);
     setHandsFreeStatus('off');
     voiceEngine.emitVadTelemetry(null);
@@ -146,15 +188,14 @@ export function useHandsFreeVoice({
           onBargeInRef.current?.();
           setHandsFreeStatus('hearing');
         } else if (ev.type === 'speech_start') {
-          if (!transcribingRef.current) {
+          if (enabledRef.current) {
             setHandsFreeStatus('hearing');
           }
         } else if (ev.type === 'speech_end') {
-          if (isSendingRef.current || transcribingRef.current) {
-            setHandsFreeStatus(enabledRef.current ? 'listening' : 'off');
-            continue;
-          }
-          transcribingRef.current = true;
+          const session = sessionRef.current;
+          const seq = ++latestSpeechRef.current;
+          const at = Date.now();
+          const buffered = isSendingRef.current || sendingVoiceRef.current;
           setHandsFreeStatus('transcribing');
           void (async () => {
             try {
@@ -165,6 +206,7 @@ export function useHandsFreeVoice({
                 curSettings,
               );
               const transcript = res.text?.trim() || '';
+              if (session !== sessionRef.current || !enabledRef.current || seq !== latestSpeechRef.current) return;
               if (res.ok && transcript) {
                 const customWake = parseCustomWakeWords(curSettings.customWakeWords);
                 if (
@@ -173,33 +215,28 @@ export function useHandsFreeVoice({
                 ) {
                   return;
                 }
-                const wantsVision =
-                  inElectron &&
-                  (shouldAttachScreenForUtterance(transcript) ||
-                    Boolean(curSettings.handsFreeAlwaysAttachScreen));
-                if (wantsVision) {
-                  const cap = await runtimeBridge.captureActiveScreen({
-                    displayId: curSettings.liveWatchDisplayId ?? undefined,
-                  });
-                  if (cap.ok && cap.dataUrl) {
-                    await handleSendRef.current(transcript, cap.dataUrl, {
-                      visionMode: 'live_screen',
-                      forceVoice: true,
-                    });
-                    return;
-                  }
-                }
-                await handleSendRef.current(transcript, undefined, { forceVoice: true });
+                const item = { text: transcript, at, buffered: buffered || isSendingRef.current || sendingVoiceRef.current };
+                const remaining = 6000 - (Date.now() - at);
+                if (item.buffered && remaining <= 0) return;
+                pendingTranscriptRef.current = item;
+                if (expiryRef.current !== null) clearTimeout(expiryRef.current);
+                expiryRef.current = setTimeout(() => {
+                  if (pendingTranscriptRef.current === item) pendingTranscriptRef.current = null;
+                }, Math.max(0, remaining));
+                void flushTranscript();
               }
+            } catch {
+              // A failed transcription must not block the next utterance.
             } finally {
-              transcribingRef.current = false;
-              setHandsFreeStatus(enabledRef.current ? 'listening' : 'off');
+              if (session === sessionRef.current && seq === latestSpeechRef.current) {
+                setHandsFreeStatus(enabledRef.current ? "listening" : "off");
+              }
             }
           })();
         }
       }
     },
-    [inElectron, isSendingRef],
+    [flushTranscript, isSendingRef],
   );
 
   const startMonitor = useCallback(async (): Promise<boolean> => {

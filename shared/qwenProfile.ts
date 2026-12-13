@@ -70,6 +70,9 @@ export const QWEN_VOICE_PROFILES: Record<QwenVoiceProfileId, QwenVoiceProfileCon
   },
 };
 
+export const E_VOICE = "qwen-audio-3.1-tts-plus-vd-maie-2bc1d236da124eeeb825edc3a7b7c688";
+export const E_MODEL = "qwen-audio-3.1-tts-plus";
+
 export function isTokenPlanApiKey(apiKey?: string | null): boolean {
   return Boolean(apiKey?.trim().startsWith('sk-sp-'));
 }
@@ -152,6 +155,10 @@ export function normalizeTtsVoiceForModel(voice: string, model: string): string 
   const cleanVoice = voice.trim();
   const cleanModel = model.trim().toLowerCase();
 
+  const bound = inferTargetModelFromCustomVoiceId(cleanVoice);
+  if (bound && bound !== cleanModel && cleanModel.startsWith("qwen-audio-3.1-")) {
+    return normalizeTtsVoiceForModel("", cleanModel);
+  }
   if (cleanVoice && cleanModel && cleanVoice.toLowerCase().startsWith(`${cleanModel}-`)) {
     return cleanVoice;
   }

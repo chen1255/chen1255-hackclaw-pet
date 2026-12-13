@@ -30,7 +30,7 @@ type Emotion =
   | 'worried' | 'empathetic' | 'caring' | 'sleepy' | 'bored' | 'annoyed' | 'expectant';
 type Action =
   | 'wave' | 'decode' | 'headphones' | 'corner_hide' | 'cheer_coins' | 'takeoff' | 'hold_head'
-  | 'pass_water' | 'empty_pockets' | 'stretch' | 'yawn' | 'spin_dagger_sleep' | 'dodge' | 'unbox' | 'harmonica' | 'heal_medkit' | 'gun_shake';
+  | 'pass_water' | 'empty_pockets' | 'stretch' | 'yawn' | 'spin_dagger_sleep' | 'dodge' | 'unbox' | 'harmonica' | 'heal_medkit' | 'gun_shake' | 'hug_red_loot' | 'rat_crouch' | "swipe_card" | "overweight_waddle" | "drop_bag_sprint";
 type Scene =
   | 'greeting' | 'password_update' | 'game_start' | 'in_game' | 'extract_success' | 'red_loot'
   | 'kia' | 'loss_streak' | 'heavy_loss' | 'long_play' | 'late_night' | 'idle_sleep' | 'poked' | 'season_event';

@@ -87,17 +87,18 @@ const VALID_ACTIONS = new Set<ActionId>([
   'spin_dagger_sleep',
   'dodge',
   'unbox',
-  'harmonica', 'heal_medkit', 'gun_shake',
+  'harmonica', 'heal_medkit', 'gun_shake', 'hug_red_loot', 'rat_crouch', "swipe_card", "overweight_waddle", "drop_bag_sprint",
 ]);
 
-const EMOTION_ACTION_POOLS: Record<EmotionId, ActionId[]> = {
-  ecstatic: ['takeoff', 'cheer_coins', 'unbox'],
-  excited: ['cheer_coins', 'wave', 'unbox', 'decode'],
-  happy: ['wave', 'cheer_coins', 'unbox'],
-  smug: ['decode', 'wave', 'cheer_coins'],
-  expectant: ['decode', 'corner_hide', 'wave', 'unbox'],
-  energetic: ['wave', 'decode', 'cheer_coins'],
-  worried: ['hold_head', 'dodge', 'corner_hide', 'pass_water'],
+type ReplyAction = ActionId | "jiahao_shake";
+const EMOTION_ACTION_POOLS: Record<EmotionId, ReplyAction[]> = {
+  ecstatic: ['takeoff', 'cheer_coins', 'unbox', "gun_shake", "jiahao_shake", 'hug_red_loot'],
+  excited: ['cheer_coins', 'wave', 'unbox', 'decode', "gun_shake", "jiahao_shake", 'hug_red_loot', "drop_bag_sprint"],
+  happy: ['wave', 'cheer_coins', 'unbox', 'rat_crouch', "overweight_waddle"],
+  smug: ['decode', 'wave', 'cheer_coins', "gun_shake", "jiahao_shake", 'rat_crouch', "overweight_waddle"],
+  expectant: ['decode', 'corner_hide', 'wave', 'unbox', "swipe_card"],
+  energetic: ['wave', 'decode', 'cheer_coins', "gun_shake", "jiahao_shake", 'rat_crouch', "swipe_card", "overweight_waddle", "drop_bag_sprint"],
+  worried: ['hold_head', 'dodge', 'corner_hide', 'pass_water', "drop_bag_sprint"],
   sad: ['pass_water', 'hold_head', 'empty_pockets'],
   empathetic: ['pass_water', 'empty_pockets', 'wave'],
   caring: ['pass_water', 'wave', 'stretch'],
@@ -128,8 +129,8 @@ export function diversifyActionId(
 
   const pool = EMOTION_ACTION_POOLS[emotion] ?? ['wave', 'decode', 'dodge'];
   const lastAction = recentActions[recentActions.length - 1];
-  const candidate = pool.find((a) => a !== actionId && a !== lastAction);
-  return candidate ?? pool[0];
+  const candidate = pool.find((a): a is ActionId => a !== "jiahao_shake" && a !== actionId && a !== lastAction);
+  return candidate ?? actionId;
 }
 
 const HY4_TOOLS = [
@@ -1324,12 +1325,15 @@ export const HISTORY_MAX_CHARS = 6000;
 /** 单条历史消息上限：一条超长战报不该吃掉整个窗口 */
 const HISTORY_SINGLE_MSG_MAX_CHARS = 700;
 
+type HistoryTurn = { role: "user" | "assistant"; content: string } &
+  Pick<ChatMessage, "emotion" | "actionId" | "interactionId" | "noiseTier">;
+
 export function sanitizeHistoryForLlm(
   recentMessages: ChatMessage[],
   maxTurns = HISTORY_MAX_TURNS,
   maxChars = HISTORY_MAX_CHARS,
-): Array<{ role: 'user' | 'assistant'; content: string }> {
-  const normalized: Array<{ role: 'user' | 'assistant'; content: string }> = [];
+): HistoryTurn[] {
+  const normalized: HistoryTurn[] = [];
   for (const m of recentMessages.slice(-maxTurns)) {
     const raw = m.text?.trim();
     if (!raw) continue;
@@ -1346,6 +1350,15 @@ export function sanitizeHistoryForLlm(
       last.content = `${last.content}\n${content}`;
     } else {
       normalized.push({ role, content });
+    }
+    if (role === "assistant") {
+      const turn = normalized[normalized.length - 1];
+      turn.emotion = m.emotion ?? turn.emotion;
+      turn.noiseTier = m.noiseTier ?? turn.noiseTier;
+      if (m.actionId || m.interactionId) {
+        turn.actionId = m.actionId;
+        turn.interactionId = m.interactionId;
+      }
     }
   }
   // 丢弃未完成的最后一轮（只有用户提问、没有回复）
@@ -1389,7 +1402,7 @@ export function detectFirstSentence(partialText: string): { sentence: string; ne
     if (
       (isStrongExclaim && len >= 5) ||
       (isTerminal && len >= 8) ||
-      (isCommaPause && len >= 28) ||
+      (isCommaPause && len >= 16) ||
       (isTilde && len >= 12 && len < partialText.length)
     ) {
       const candidate = partialText.slice(0, len).trim();
@@ -1500,6 +1513,19 @@ export async function runStreamingRound(
   return result;
 }
 
+function preferredActionForTurn(userText: string, reply: AssistantStructuredReply): ReplyAction | undefined {
+  for (const line of [userText, reply.text]) {
+    if (/开卡|刷卡|房卡|总裁室|变电站|滴卡/.test(line)) return "swipe_card";
+    if (/超重|舔包|满编包|装不下|背不动|肥肥/.test(line)) return "overweight_waddle";
+    if (/丢包撤|拉闸|飞升|快撤|跑路|撤离/.test(line)) return "drop_bag_sprint";
+  }
+  const text = userText + " " + reply.text;
+  if (/非洲之心|海洋之泪|塞保险|塞安全箱/.test(text)) return "hug_red_loot";
+  if (/鼠鼠|暗号|蹲起|停火|别打自己人/.test(text)) return "rat_crouch";
+  if (/嘉豪|摇摇乐|红皮|墨镜/.test(text)) return "jiahao_shake";
+  if (/抖枪|歪头|架枪|猛攻/.test(text)) return "gun_shake";
+}
+
 export async function sendHackclawMessage(params: {
   userText: string;
   imageDataUrl?: string;
@@ -1522,7 +1548,17 @@ export async function sendHackclawMessage(params: {
   ) => void;
   /** 最终发现 need_tts:false 时回调：立即打断已抢播的首句 */
   onTtsDisabled?: () => void;
-}): Promise<AssistantStructuredReply> {
+}): Promise<Omit<AssistantStructuredReply, "action_id"> & { action_id: ReplyAction }> {
+  const reply = await resolveTurn(params);
+  if (reply.silent || reply.noise_tier === "S0_silent" || reply.action_id === "dodge" && reply.scene_id === "poked") return reply;
+  const shake = preferredActionForTurn(params.userText, reply);
+  if (!shake) return reply;
+  return shake === "jiahao_shake"
+    ? { ...reply, action_id: shake, interactionId: shake }
+    : { ...reply, action_id: shake };
+}
+
+async function resolveTurn(params: Parameters<typeof sendHackclawMessage>[0]): Promise<AssistantStructuredReply> {
   const {
     userText,
     imageDataUrl,
@@ -1563,7 +1599,9 @@ export async function sendHackclawMessage(params: {
     .map((m) => m.text.trim());
 
   // Step 2: Build system prompt (including live verified password, map RAG, streamer quotes, memory & match timeline)
+  const injectedTools = new Set<string>();
   const systemPrompt = buildHackclawSystemPrompt({
+    injectedTools,
     settings: ctx.settings,
     activeScene: ctx.activeScene,
     activeEmotion: ctx.activeEmotion,
@@ -1585,10 +1623,10 @@ export async function sendHackclawMessage(params: {
       ? {
           role: 'assistant' as const,
           content: JSON.stringify({
-            noise_tier: 'S4_lobby_chat',
+            noise_tier: h.noiseTier,
             silent: false,
-            emotion: 'energetic',
-            action_id: 'wave',
+            emotion: h.emotion ?? "energetic",
+            action_id: h.interactionId ?? h.actionId ?? "wave",
             text: h.content,
             need_tts: true,
           }),
@@ -1756,7 +1794,8 @@ export async function sendHackclawMessage(params: {
 
   try {
     // Round 1 (streaming SSE with non-streaming fallback & intent-gated Function Calling unless image analysis)
-    const activeTools = imageDataUrl ? [] : selectToolsForTurn(userText, ctx.recentMessages);
+    const activeTools = imageDataUrl ? [] : selectToolsForTurn(userText, ctx.recentMessages)
+      .filter(tool => !injectedTools.has(tool.function.name));
     const firstResp = await callRoundWithSyncFallback({
       messages,
       settings: llmSettings,

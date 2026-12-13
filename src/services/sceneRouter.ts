@@ -140,7 +140,7 @@ export const ROUTE_BASE_CONFIGS: Record<RouteCategory, BaseConfig> = {
 /* ------------------------------------------------------------------ */
 
 const COMBAT_TEXT_RE =
-  /倒了|倒地|等拉|救我|残血|一丝|大残|老六|脚步声|架枪|交火|开枪|压枪|补枪|封烟|闪了|被闪|黑白|去色|守撤离|守点|读秒|拉闸|蹲点|阴了|贴脸|近点|楼里有人|前面有人|背后有人/;
+  /倒了|倒地|等拉|救我|残血|一丝|大残|老六|脚步声|架枪|交火|开枪|压枪|补枪|封烟|闪了|被闪|黑白|去色|守撤离|守点|读秒|拉闸|蹲点|阴了|贴脸|近点|楼里有人|前面有人|背后有人|救一下|拉我|有人|脚步|打药|没甲了|碎甲|黑胸|丢雷|补人|架住|撤不撤|开卡|刷卡|保险箱|舔包|超重|扒甲|赛伊德|雷斯|德穆兰|劝架|飞升|丢包撤|鼠鼠暗号/;
 
 const INTEL_TEXT_RE =
   /密码|密码门|门在哪|物价|多少钱|价格|行情|值多少|改枪|配装|枪码|配件|几套|战备|门槛|撤离点|怎么撤|丢包撤|拉闸撤|飞升|钥匙房|房卡|开卡|攻略|打法|路线|怎么走|哪肥|去哪搜|点位|怎么改|怎么配|带什么|推荐|哪个好|买哪个/;
@@ -183,13 +183,13 @@ const WEIGHTS: Record<RouteCategory, Partial<Record<string, number>>> = {
   settlement_emotion: {
     scene: 3,
     settlementVision: 4,
-    settlementText: 2,
-    fragile: 1,
+    settlementText: 3,
+    fragile: 2,
   },
   intel_query: {
     scene: 3,
-    // 情报意图权重最高：复合句「又白给了，顺便问下 M4 怎么改」必须先答准确结论
-    intelText: 7,
+    // 明确情报意图必须覆盖结算场景与破防信号：先答准确结论，再处理情绪
+    intelText: 9,
   },
   lobby_chat: {
     scene: 3,
@@ -228,7 +228,7 @@ function scoreRoute(input: RouteInput): {
     settlementText: SETTLEMENT_TEXT_RE.test(text),
     fragile: isFragileByText || isFragileByMemory,
     intelText: INTEL_TEXT_RE.test(text),
-    idleText: !COMBAT_TEXT_RE.test(text) && !INTEL_TEXT_RE.test(text),
+    idleText: !COMBAT_TEXT_RE.test(text) && !INTEL_TEXT_RE.test(text) && !SETTLEMENT_TEXT_RE.test(text),
   };
 
   const scores = {} as Record<RouteCategory, number>;

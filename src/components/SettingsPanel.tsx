@@ -777,8 +777,10 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             style={{ padding: '4px 9px', fontSize: 11.5 }}
             onClick={() => onTestVoice()}
           >
-            试听音色
+            试听一句麦晓雯
           </button>
+          <label className="field-label"><input type="checkbox" checked={settings.actionSfxEnabled !== false}
+            onChange={e => onUpdateSettings({ actionSfxEnabled: e.target.checked })} /> 动作前置音效</label>
         </div>
 
         <div className="field-grid">
@@ -895,7 +897,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 value={settings.ttsModel}
                 onChange={(e) => {
                   const nextModel = e.target.value;
-                  const normalizedVoice = normalizeTtsVoiceForModel(settings.ttsVoiceId, nextModel);
+                  const normalizedVoice = normalizeTtsVoiceForModel(
+                    nextModel.startsWith("qwen-audio-3.1-") ? (inferTargetModelFromCustomVoiceId(settings.customVoiceId) === nextModel ? settings.customVoiceId! : "") : settings.ttsVoiceId, nextModel);
                   const patch: Partial<UserSettings> = {
                     ttsModel: nextModel,
                     ttsVoiceId: normalizedVoice,
@@ -910,8 +913,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 }}
               >
                 <option value="qwen-audio-3.0-tts-plus">qwen-audio-3.0-tts-plus（3.0 套餐训练推荐）</option>
-                <option value="qwen-audio-3.1-tts-flash">qwen-audio-3.1-tts-flash（3.1 极速实测推荐）</option>
-                <option value="qwen-audio-3.1-tts-plus">qwen-audio-3.1-tts-plus（WS 高质）</option>
+                <option value="qwen-audio-3.1-tts-flash">qwen-audio-3.1-tts-flash（低延迟）</option>
+                <option value="qwen-audio-3.1-tts-plus">qwen-audio-3.1-tts-plus（高音质）</option>
                 <option value="cosyvoice-v3.5-plus">cosyvoice-v3.5-plus（声音复刻 / 角色音色旗舰推荐）</option>
                 <option value="cosyvoice-v3.5-flash">cosyvoice-v3.5-flash（声音复刻 / 低延迟极速）</option>
                 <option value="cosyvoice-v3-plus">cosyvoice-v3-plus（WS 复刻兼容）</option>
@@ -983,7 +986,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
 
           <div className="field-inline">
             <div className="field-row">
-              <label className="field-label">音色 ID（自动按 3.0 / 3.1 分开记忆）</label>
+              <label className="field-label">自定义音色 ID（留空使用系统音色）</label>
               <input
                 className="input mono"
                 value={settings.ttsVoiceId}
@@ -991,6 +994,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                   const val = e.target.value;
                   const inferredModel = inferTargetModelFromCustomVoiceId(val);
                   const patch: Partial<UserSettings> = {
+                    customVoiceId: val,
                     ttsVoiceId: val,
                     ...(activeProfile === 'train_30_plan'
                       ? { ttsVoiceId30: val }
@@ -1317,14 +1321,14 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
           <div className="field-row">
             <label className="field-label">
               <span>语音语速微调（默认 1.00x 自然语速）</span>
-              <span className="mono">{(settings.ttsSpeechRate ?? 1.0).toFixed(2)}x</span>
+              <span className="mono">{(settings.ttsSpeechRate ?? 1.05).toFixed(2)}x</span>
             </label>
             <input
               type="range"
               min={0.85}
-              max={1.15}
-              step={0.05}
-              value={settings.ttsSpeechRate ?? 1.0}
+              max={1.18}
+              step={0.01}
+              value={settings.ttsSpeechRate ?? 1.05}
               onChange={(e) => onUpdateSettings({ ttsSpeechRate: Number(e.target.value) })}
             />
           </div>
