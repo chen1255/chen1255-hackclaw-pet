@@ -3,6 +3,7 @@ import {
   Bell,
   Coffee,
   CornerUpRight,
+  ChevronDown,
   Crown,
   Dices,
   Eye,
@@ -127,6 +128,7 @@ export const PetShell: React.FC<PetShellProps> = ({
   );
   const [dockVisible, setDockVisible] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [interactionMenuOpen, setInteractionMenuOpen] = useState(false);
 
   // Frame-by-frame interactive animation, jelly squish, drop feed, & night sleepy state
   const [interaction, setInteraction] = useState<PetInteractionAnim>('none');
@@ -724,6 +726,31 @@ export const PetShell: React.FC<PetShellProps> = ({
           className={`pet-context-menu ${pos.x < 120 ? 'align-left' : ''}`}
           onPointerDown={(e) => e.stopPropagation()}
         >
+          <button type="button" className="pet-ctx-item" onClick={() => { setMenuOpen(false); onOpenDrawer('chat'); }}>
+            <MessageSquare size={13} /><span>打开面板</span>
+          </button>
+          {onToggleHandsFreeVoice && (
+            <button type="button" className="pet-ctx-item" onClick={() => { setMenuOpen(false); onToggleHandsFreeVoice(); }}>
+              <Mic size={13} /><span>{handsFreeStatus !== 'off' ? '关闭连麦' : '免按键连麦'}</span>
+            </button>
+          )}
+          {onCaptureScreenReact && (
+            <button type="button" className="pet-ctx-item" disabled={isCapturingScreen} onClick={() => { setMenuOpen(false); onCaptureScreenReact(); }}>
+              <Eye size={13} /><span>看当前画面</span>
+            </button>
+          )}
+          {onToggleClickThrough && (
+            <button type="button" className="pet-ctx-item" onClick={() => { setMenuOpen(false); onToggleClickThrough(); }}>
+              <Ghost size={13} /><span>透明防误触</span>
+            </button>
+          )}
+          <button type="button" className="pet-ctx-item" onClick={() => { setMenuOpen(false); const anchor = getTopRightAnchor(); setPos(anchor); onPositionChange?.({ x: anchor.x, y: anchor.y, snappedEdge: null }); }}>
+            <CornerUpRight size={13} /><span>复位位置</span>
+          </button>
+          <button type="button" className="pet-ctx-item interaction-menu-trigger" aria-expanded={interactionMenuOpen} onClick={() => setInteractionMenuOpen((open) => !open)}>
+            <Sparkles size={13} /><span>互动动作</span><ChevronDown size={12} className={interactionMenuOpen ? 'rotated' : ''} />
+          </button>
+          {interactionMenuOpen && <div className="pet-interaction-submenu">
           <button
             type="button"
             className="pet-ctx-item"
@@ -910,70 +937,7 @@ export const PetShell: React.FC<PetShellProps> = ({
             <Coffee size={12} color="#fcd34d" />
             <span>递茶回血</span>
           </button>
-          {onCaptureScreenReact && (
-            <button
-              type="button"
-              className="pet-ctx-item"
-              disabled={isCapturingScreen}
-              onClick={() => {
-                setMenuOpen(false);
-                onCaptureScreenReact();
-              }}
-            >
-              <Eye size={12} color="#5eead4" />
-              <span>看当前画面</span>
-            </button>
-          )}
-          {onToggleHandsFreeVoice && (
-            <button
-              type="button"
-              className="pet-ctx-item"
-              onClick={() => {
-                setMenuOpen(false);
-                onToggleHandsFreeVoice();
-              }}
-            >
-              <Mic size={12} color={handsFreeStatus && handsFreeStatus !== 'off' ? '#fb7185' : '#38bdf8'} />
-              <span>{handsFreeStatus && handsFreeStatus !== 'off' ? '关闭连麦' : '免按键连麦'}</span>
-            </button>
-          )}
-          {onToggleClickThrough && (
-            <button
-              type="button"
-              className="pet-ctx-item"
-              onClick={() => {
-                setMenuOpen(false);
-                onToggleClickThrough();
-              }}
-            >
-              <Ghost size={12} color="#94a3b8" />
-              <span>透明防误触</span>
-            </button>
-          )}
-          <button
-            type="button"
-            className="pet-ctx-item"
-            onClick={() => {
-              setMenuOpen(false);
-              const anchor = getTopRightAnchor();
-              setPos(anchor);
-              onPositionChange?.({ x: anchor.x, y: anchor.y, snappedEdge: null });
-            }}
-          >
-            <CornerUpRight size={12} color="#cbd5e1" />
-            <span>复位右上</span>
-          </button>
-          <button
-            type="button"
-            className="pet-ctx-item"
-            onClick={() => {
-              setMenuOpen(false);
-              onOpenDrawer('chat');
-            }}
-          >
-            <MessageSquare size={12} color="#38bdf8" />
-            <span>打开终端</span>
-          </button>
+          </div>}
         </div>
       )}
 

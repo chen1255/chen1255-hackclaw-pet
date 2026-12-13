@@ -1,5 +1,5 @@
 import React from 'react';
-import { BookOpen, KeyRound, MessageSquare, Settings, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import { QWEN_VOICE_PROFILES, buildQwenProfileSwitchPatch, hasActiveQwenEnvKey } from '@shared/qwenProfile';
 import type {
   BattleHistoryDay,
@@ -107,16 +107,8 @@ export const CompanionDrawer: React.FC<CompanionDrawerProps> = (props) => {
     >
       <div className="drawer-header">
         <div className="drawer-brand">
-          <div className="drawer-brand-mark">麦</div>
-          <div>
-            <div className="drawer-brand-title">
-              <span>骇爪小麦 · 战术终端</span>
-              <span className="status-badge manual">非盈利粉丝二创</span>
-            </div>
-            <div className="drawer-brand-sub">
-              Hy4 flash 驱动 · 千问专属音色 · ACE 安全无注入
-            </div>
-          </div>
+          <span className="drawer-brand-title">麦晓雯</span>
+          <span className="drawer-online-status"><span className="drawer-online-dot" />在线</span>
         </div>
         <button
           type="button"
@@ -138,8 +130,7 @@ export const CompanionDrawer: React.FC<CompanionDrawerProps> = (props) => {
           className={`drawer-tab ${activeTab === 'chat' ? 'active' : ''}`}
           onClick={() => onChangeTab('chat')}
         >
-          <MessageSquare size={14} />
-          <span>对话战报</span>
+          <span>对话</span>
         </button>
         <button
           type="button"
@@ -148,8 +139,7 @@ export const CompanionDrawer: React.FC<CompanionDrawerProps> = (props) => {
           className={`drawer-tab ${activeTab === 'intel' ? 'active' : ''}`}
           onClick={() => onChangeTab('intel')}
         >
-          <KeyRound size={14} />
-          <span>实时情报</span>
+          <span>情报</span>
         </button>
         <button
           type="button"
@@ -158,8 +148,7 @@ export const CompanionDrawer: React.FC<CompanionDrawerProps> = (props) => {
           className={`drawer-tab ${activeTab === 'slang' ? 'active' : ''}`}
           onClick={() => onChangeTab('slang')}
         >
-          <BookOpen size={14} />
-          <span>黑话名梗</span>
+          <span>梗库</span>
         </button>
         <button
           type="button"
@@ -168,8 +157,7 @@ export const CompanionDrawer: React.FC<CompanionDrawerProps> = (props) => {
           className={`drawer-tab ${activeTab === 'settings' ? 'active' : ''}`}
           onClick={() => onChangeTab('settings')}
         >
-          <Settings size={14} />
-          <span>设置合规</span>
+          <span>设置</span>
         </button>
       </nav>
 

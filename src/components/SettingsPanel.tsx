@@ -540,6 +540,9 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
 
   return (
     <div className="panel-scroll">
+      <details className="settings-group" open>
+        <summary>常用设置</summary>
+        <div className="settings-group-content">
       {/* Persona & Interaction */}
       <div className="section-card">
         <div className="section-header">
@@ -668,6 +671,12 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         </div>
       </div>
 
+
+        </div>
+      </details>
+      <details className="settings-group">
+        <summary>语音与模型</summary>
+        <div className="settings-group-content">
       {/* Tencent Cloud TokenHub Hy4 flash */}
       <div className="section-card">
         <div className="section-header">
@@ -1410,6 +1419,12 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         </div>
       </div>
 
+
+        </div>
+      </details>
+      <details className="settings-group">
+        <summary>伴看与高级</summary>
+        <div className="settings-group-content">
       {/* Minimalist Anti-Misclick, 2D Interactive Animations & Live Watch */}
       <div className="section-card">
         <div className="section-header">
@@ -1819,6 +1834,12 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         </div>
       </div>
 
+
+        </div>
+      </details>
+      <details className="settings-group">
+        <summary>关于与说明</summary>
+        <div className="settings-group-content">
       {/* Compliance & Local Privacy Wipe */}
       <div className="compliance-box">
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 5 }}>
@@ -1843,6 +1864,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
           清除本地隐私数据
         </button>
       </div>
+        </div>
+      </details>
     </div>
   );
 };

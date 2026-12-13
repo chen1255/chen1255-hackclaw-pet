@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Camera,
   Eye,
+  Plus,
   Gem,
   Mic,
   Radio,
@@ -82,6 +83,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
   const [stagedImage, setStagedImage] = useState<{ dataUrl: string; name: string } | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
+  const [composerMenuOpen, setComposerMenuOpen] = useState(false);
 
   const listEndRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -190,147 +192,12 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
 
   return (
     <div className="chat-panel" onPaste={handlePaste}>
-      {/* F-41 One-click Manual Battle Report Bar */}
+      {/* Compact status strip and battle report counters */}
       <div className="battle-report-bar">
-        <button
-          type="button"
-          className="battle-btn extract"
-          onClick={() => onBattleReport('extract_success')}
-        >
-          <ShieldCheck size={15} color="var(--accent-emerald)" />
-          <span>撤离成功</span>
-          <span className="sub">今日 {battleMemory.extractions} 把</span>
-        </button>
-
-        <button
-          type="button"
-          className="battle-btn red"
-          onClick={() => onBattleReport('red_loot')}
-        >
-          <Gem size={15} color="var(--accent-red)" />
-          <span>出大红！</span>
-          <span className="sub">今日 {battleMemory.redLoots} 次</span>
-        </button>
-
-        <button
-          type="button"
-          className="battle-btn kia"
-          onClick={() => onBattleReport('kia')}
-        >
-          <Skull size={15} color="var(--text-secondary)" />
-          <span>阵亡了</span>
-          <span className="sub">
-            {battleMemory.consecutiveDeaths >= 2
-              ? `连倒 ${battleMemory.consecutiveDeaths} 把`
-              : `今日 ${battleMemory.deaths} 次`}
-          </span>
-        </button>
-
-        <button
-          type="button"
-          className="battle-btn loss"
-          onClick={() => onBattleReport('heavy_loss')}
-        >
-          <TrendingDown size={15} color="var(--accent-amber)" />
-          <span>亏麻了</span>
-          <span className="sub">鼠鼠抱团</span>
-        </button>
+        {onToggleHandsFreeVoice && <button type="button" className={`status-toggle ${handsFreeEnabled ? 'active' : ''}`} onClick={onToggleHandsFreeVoice}><Mic size={12} />{handsFreeEnabled ? '连麦中' : '连麦'}</button>}
+        {onToggleLiveWatch && <button type="button" className={`status-toggle ${liveWatchEnabled ? 'active' : ''}`} onClick={onToggleLiveWatch}><Radio size={12} />{liveWatchEnabled ? (combatQuietActive ? '交火静默' : '伴看中') : '伴看'}</button>}
+        <span className="battle-summary">撤 {battleMemory.extractions} · 红 {battleMemory.redLoots} · 倒 {battleMemory.deaths}</span>
       </div>
-
-      {/* Live Screen Reaction & Video Companion Watch Bar */}
-      {(onCaptureScreenReact || onToggleLiveWatch || onToggleHandsFreeVoice) && (
-        <div
-          style={{
-            display: 'flex',
-            gap: 6,
-            padding: '0 12px 6px',
-          }}
-        >
-          {onCaptureScreenReact && (
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={isSending || isCapturingScreen}
-              onClick={onCaptureScreenReact}
-              style={{ flex: 1, fontSize: 11.5, padding: '6px 9px' }}
-              title="一键截取当前视频/游戏画面让小麦立刻语音点评（全局快捷键 Alt+Shift+S）"
-            >
-              <Eye size={13} />
-              {isCapturingScreen ? '正在瞄一眼画面…' : '看当前画面 (Alt+Shift+S)'}
-            </button>
-          )}
-          {onToggleLiveWatch && (
-            <button
-              type="button"
-              className={`btn ${liveWatchEnabled ? 'btn-primary' : 'btn-ghost'}`}
-              onClick={onToggleLiveWatch}
-              style={{
-                fontSize: 11.5,
-                padding: '6px 9px',
-                borderColor: combatQuietActive
-                  ? '#f59e0b'
-                  : liveWatchEnabled
-                    ? '#34d399'
-                    : undefined,
-                background: combatQuietActive
-                  ? 'rgba(245, 158, 11, 0.22)'
-                  : liveWatchEnabled
-                    ? 'rgba(52, 211, 153, 0.2)'
-                    : undefined,
-                color: combatQuietActive
-                  ? '#fcd34d'
-                  : liveWatchEnabled
-                    ? '#6ee7b7'
-                    : undefined,
-              }}
-              title="开启后每 12 秒自动看画面变化并实时语音点评，交火期自动静默护听脚步（Alt+Shift+W）"
-            >
-              <Radio size={13} />
-              {liveWatchEnabled ? (combatQuietActive ? '● 交火静默' : '● 伴看中') : '实时伴看'}
-            </button>
-          )}
-          {onToggleHandsFreeVoice && (
-            <button
-              type="button"
-              className={`btn ${handsFreeEnabled ? 'btn-primary' : 'btn-ghost'}`}
-              onClick={onToggleHandsFreeVoice}
-              style={{
-                fontSize: 11.5,
-                padding: '6px 9px',
-                borderColor:
-                  handsFreeStatus === 'hearing' || handsFreeStatus === 'transcribing'
-                    ? '#fb7185'
-                    : handsFreeEnabled
-                      ? '#38bdf8'
-                      : undefined,
-                background:
-                  handsFreeStatus === 'hearing' || handsFreeStatus === 'transcribing'
-                    ? 'rgba(251, 113, 133, 0.22)'
-                    : handsFreeEnabled
-                      ? 'rgba(56, 189, 248, 0.2)'
-                      : undefined,
-                color:
-                  handsFreeStatus === 'hearing' || handsFreeStatus === 'transcribing'
-                    ? '#fda4af'
-                    : handsFreeEnabled
-                      ? '#7dd3fc'
-                      : undefined,
-              }}
-              title="开启后免按键自动人声检测并打断播报对话，自动过滤机械键盘敲击声（Alt+Shift+L）"
-            >
-              <Mic size={13} />
-              {handsFreeStatus === 'hearing'
-                ? '● 听你说…'
-                : handsFreeStatus === 'transcribing'
-                  ? '● 识别中'
-                  : handsFreeEnabled
-                    ? '● 连麦中'
-                    : '免按键连麦'}
-            </button>
-          )}
-        </div>
-      )}
-
       {/* Chat Transcript */}
       <div className="chat-messages">
         {messages.map((msg) => (
@@ -384,8 +251,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
       </div>
 
       {/* Quick Prompts */}
-      <div className="quick-prompts">
-        {QUICK_PROMPTS.map((q) => (
+      {messages.length <= 2 && <div className="quick-prompts">
+        {QUICK_PROMPTS.slice(0, 4).map((q) => (
           <button
             key={q}
             type="button"
@@ -395,7 +262,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
             {q}
           </button>
         ))}
-      </div>
+      </div>}
 
       {/* Composer + Drag-and-drop / Ctrl+V Screenshot Zone (F-43) + Push-to-Talk (F-12) */}
       <form
@@ -440,14 +307,21 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
             }}
           />
 
-          <button
-            type="button"
-            className="ptt-btn"
-            title="上传/拖入截图，或直接按 Ctrl+V 粘贴剪贴板截图"
-            onClick={() => fileInputRef.current?.click()}
-          >
-            <Camera size={16} />
-          </button>
+          <div className="composer-menu-wrap">
+            <button type="button" className="ptt-btn" title="更多操作" aria-expanded={composerMenuOpen} onClick={() => setComposerMenuOpen((open) => !open)}>
+              <Plus size={16} />
+            </button>
+            {composerMenuOpen && <div className="composer-menu">
+              <button type="button" onClick={() => { setComposerMenuOpen(false); fileInputRef.current?.click(); }}><Camera size={13} />上传图片</button>
+              {onBattleReport && <div className="composer-menu-reports">
+                <button type="button" onClick={() => { setComposerMenuOpen(false); onBattleReport('extract_success'); }}>撤离成功</button>
+                <button type="button" onClick={() => { setComposerMenuOpen(false); onBattleReport('red_loot'); }}>出大红</button>
+                <button type="button" onClick={() => { setComposerMenuOpen(false); onBattleReport('kia'); }}>阵亡</button>
+                <button type="button" onClick={() => { setComposerMenuOpen(false); onBattleReport('heavy_loss'); }}>亏麻了</button>
+              </div>}
+              {onCaptureScreenReact && <button type="button" disabled={isCapturingScreen} onClick={() => { setComposerMenuOpen(false); onCaptureScreenReact(); }}><Eye size={13} />看当前画面</button>}
+            </div>}
+          </div>
 
           <button
             type="button"
