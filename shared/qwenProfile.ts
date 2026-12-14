@@ -1,4 +1,4 @@
-import type { EnvKeyStatus, QwenVoiceProfileId, UserSettings } from './types';
+import type { EnvKeyStatus, QwenVoiceProfileId, TtsProvider, UserSettings } from './types';
 
 export interface VoicePresetOption {
   id: string;
@@ -144,16 +144,36 @@ export function inferTargetModelFromCustomVoiceId(voiceId?: string | null): stri
   return null;
 }
 
-export function normalizeTtsModelForKey(model: string, apiKey?: string | null): string {
+export function isMinimaxTtsModel(model?: string | null): boolean {
+  const clean = (model || '').trim().toLowerCase();
+  return clean.startsWith('speech-') || clean.startsWith('minimax-');
+}
+
+export function normalizeTtsModelForKey(
+  model: string,
+  apiKey?: string | null,
+  ttsProvider?: TtsProvider,
+): string {
+  if (ttsProvider === 'minimax' || isMinimaxTtsModel(model)) {
+    return model.trim() || 'speech-2.8-hd';
+  }
   if (isTokenPlanApiKey(apiKey)) {
     return 'qwen-audio-3.0-tts-plus';
   }
   return model.trim() || 'qwen-audio-3.1-tts-flash';
 }
 
-export function normalizeTtsVoiceForModel(voice: string, model: string): string {
+export function normalizeTtsVoiceForModel(
+  voice: string,
+  model: string,
+  ttsProvider?: TtsProvider,
+): string {
   const cleanVoice = voice.trim();
   const cleanModel = model.trim().toLowerCase();
+
+  if (ttsProvider === 'minimax' || isMinimaxTtsModel(cleanModel)) {
+    return cleanVoice || 'female-shaonv';
+  }
 
   const bound = inferTargetModelFromCustomVoiceId(cleanVoice);
   if (bound && bound !== cleanModel && cleanModel.startsWith("qwen-audio-3.1-")) {

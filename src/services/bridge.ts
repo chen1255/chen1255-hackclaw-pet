@@ -37,7 +37,12 @@ interface ElectronBridgeApi {
     onEvent: (ev: StreamChatEvent) => void,
   ) => Promise<void>;
   synthesizeQwenTts: (payload: TtsRequestPayload) => Promise<any>;
+  synthesizeMinimaxTts?: (payload: TtsRequestPayload) => Promise<any>;
   synthesizeQwenTtsStream?: (
+    payload: TtsRequestPayload,
+    onEvent: (ev: StreamTtsEvent) => void,
+  ) => Promise<void>;
+  synthesizeMinimaxTtsStream?: (
     payload: TtsRequestPayload,
     onEvent: (ev: StreamTtsEvent) => void,
   ) => Promise<void>;
@@ -80,6 +85,64 @@ function getElectronBridge(): ElectronBridgeApi | null {
 }
 
 export const isElectronEnv = (): boolean => Boolean(getElectronBridge());
+
+async function postSseTtsStream(
+  url: string,
+  payload: TtsRequestPayload,
+  onEvent: (ev: StreamTtsEvent) => void,
+): Promise<void> {
+  const resp = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+
+  if (!resp.ok || !resp.body) {
+    onEvent({ type: 'done', ok: false, error: `HTTP ${resp.status} 流式语音不可用` });
+    return;
+  }
+
+  const reader = resp.body.getReader();
+  const decoder = new TextDecoder('utf-8');
+  let buffer = '';
+  let gotDone = false;
+
+  const processBlock = (block: string) => {
+    for (const line of block.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith('data:')) continue;
+      const jsonStr = trimmed.slice(5).trim();
+      if (!jsonStr) continue;
+      try {
+        const ev = JSON.parse(jsonStr) as StreamTtsEvent;
+        if (ev.type === 'done') gotDone = true;
+        onEvent(ev);
+      } catch {
+        // ignore partial frame
+      }
+    }
+  };
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const parts = buffer.split(/\r?\n\r?\n/);
+    buffer = parts.pop() ?? '';
+    for (const block of parts) {
+      processBlock(block);
+    }
+  }
+
+  buffer += decoder.decode();
+  if (buffer.trim()) {
+    processBlock(buffer);
+  }
+
+  if (!gotDone) {
+    onEvent({ type: 'done', ok: false, error: '流式语音连接提前结束' });
+  }
+}
 
 export const runtimeBridge = {
   async setIgnoreMouse(ignore: boolean): Promise<void> {
@@ -233,6 +296,7 @@ export const runtimeBridge = {
           hasEnvDashscopeKey: false,
           hasEnvTokenPlanKey: false,
           hasEnvPaygKey: false,
+          hasEnvMinimaxKey: false,
         };
       }
       return resp.json();
@@ -242,6 +306,7 @@ export const runtimeBridge = {
         hasEnvDashscopeKey: false,
         hasEnvTokenPlanKey: false,
         hasEnvPaygKey: false,
+        hasEnvMinimaxKey: false,
       };
     }
   },
@@ -363,12 +428,18 @@ export const runtimeBridge = {
   }> {
     const eb = getElectronBridge();
     if (eb) {
-      return eb.synthesizeQwenTts(payload);
+      return eb.synthesizeQwenTts({
+        ...payload,
+        settings: { ...payload.settings, ttsProvider: payload.settings.ttsProvider ?? 'qwen' },
+      });
     }
     const resp = await fetch('/api/tts', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
+      body: JSON.stringify({
+        ...payload,
+        settings: { ...payload.settings, ttsProvider: payload.settings.ttsProvider ?? 'qwen' },
+      }),
     });
     const text = await resp.text();
     try {
@@ -386,62 +457,87 @@ export const runtimeBridge = {
     onEvent: (ev: StreamTtsEvent) => void,
   ): Promise<void> {
     const eb = getElectronBridge();
+    const scopedPayload: TtsRequestPayload = {
+      ...payload,
+      settings: { ...payload.settings, ttsProvider: payload.settings.ttsProvider ?? 'qwen' },
+    };
     if (eb?.synthesizeQwenTtsStream) {
-      await eb.synthesizeQwenTtsStream(payload, onEvent);
+      await eb.synthesizeQwenTtsStream(scopedPayload, onEvent);
       return;
     }
+    await postSseTtsStream('/api/tts-stream', scopedPayload, onEvent);
+  },
 
-    const resp = await fetch('/api/tts-stream', {
+  async synthesizeMinimaxTts(payload: TtsRequestPayload): Promise<{
+    ok: boolean;
+    audioDataUrl?: string;
+    mimeType?: string;
+    error?: string;
+  }> {
+    const eb = getElectronBridge();
+    const scopedPayload: TtsRequestPayload = {
+      ...payload,
+      settings: { ...payload.settings, ttsProvider: 'minimax' },
+    };
+    if (eb?.synthesizeMinimaxTts) {
+      return eb.synthesizeMinimaxTts(scopedPayload);
+    }
+    const resp = await fetch('/api/minimax-tts', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
+      body: JSON.stringify(scopedPayload),
     });
+    const text = await resp.text();
+    try {
+      return JSON.parse(text);
+    } catch {
+      return {
+        ok: false,
+        error: `HTTP ${resp.status} 非 JSON 响应: ${text.slice(0, 80)}`,
+      };
+    }
+  },
 
-    if (!resp.ok || !resp.body) {
-      onEvent({ type: 'done', ok: false, error: `HTTP ${resp.status} 流式语音不可用` });
+  async synthesizeMinimaxTtsStream(
+    payload: TtsRequestPayload,
+    onEvent: (ev: StreamTtsEvent) => void,
+  ): Promise<void> {
+    const eb = getElectronBridge();
+    const scopedPayload: TtsRequestPayload = {
+      ...payload,
+      settings: { ...payload.settings, ttsProvider: 'minimax' },
+    };
+    if (eb?.synthesizeMinimaxTtsStream) {
+      await eb.synthesizeMinimaxTtsStream(scopedPayload, onEvent);
       return;
     }
+    await postSseTtsStream('/api/minimax-tts-stream', scopedPayload, onEvent);
+  },
 
-    const reader = resp.body.getReader();
-    const decoder = new TextDecoder('utf-8');
-    let buffer = '';
-    let gotDone = false;
-
-    const processBlock = (block: string) => {
-      for (const line of block.split(/\r?\n/)) {
-        const trimmed = line.trim();
-        if (!trimmed.startsWith('data:')) continue;
-        const jsonStr = trimmed.slice(5).trim();
-        if (!jsonStr) continue;
-        try {
-          const ev = JSON.parse(jsonStr) as StreamTtsEvent;
-          if (ev.type === 'done') gotDone = true;
-          onEvent(ev);
-        } catch {
-          // ignore partial frame
-        }
-      }
-    };
-
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const parts = buffer.split(/\r?\n\r?\n/);
-      buffer = parts.pop() ?? '';
-      for (const block of parts) {
-        processBlock(block);
-      }
+  async synthesizeTts(payload: TtsRequestPayload): Promise<{
+    ok: boolean;
+    audioDataUrl?: string;
+    mimeType?: string;
+    reusedSocket?: boolean;
+    error?: string;
+  }> {
+    const provider = payload.settings.ttsProvider ?? 'minimax';
+    if (provider === 'minimax') {
+      return this.synthesizeMinimaxTts(payload);
     }
+    return this.synthesizeQwenTts(payload);
+  },
 
-    buffer += decoder.decode();
-    if (buffer.trim()) {
-      processBlock(buffer);
+  async synthesizeTtsStream(
+    payload: TtsRequestPayload,
+    onEvent: (ev: StreamTtsEvent) => void,
+  ): Promise<void> {
+    const provider = payload.settings.ttsProvider ?? 'minimax';
+    if (provider === 'minimax') {
+      await this.synthesizeMinimaxTtsStream(payload, onEvent);
+      return;
     }
-
-    if (!gotDone) {
-      onEvent({ type: 'done', ok: false, error: '流式语音连接提前结束' });
-    }
+    await this.synthesizeQwenTtsStream(payload, onEvent);
   },
 
   async openQwenTtsDuplexSession(

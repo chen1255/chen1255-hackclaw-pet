@@ -64,6 +64,7 @@ const hackclawBridge = {
     });
   },
   synthesizeQwenTts: (payload: TtsRequestPayload) => ipcRenderer.invoke('ai:tts', payload),
+  synthesizeMinimaxTts: (payload: TtsRequestPayload) => ipcRenderer.invoke('ai:minimax-tts', payload),
   synthesizeQwenTtsStream: (
     payload: TtsRequestPayload,
     onEvent: (ev: StreamTtsEvent) => void,
@@ -80,6 +81,28 @@ const hackclawBridge = {
       };
       ipcRenderer.on('ai:tts-stream-event', listener);
       ipcRenderer.invoke('ai:tts-stream', streamId, payload).catch((err) => {
+        ipcRenderer.removeListener('ai:tts-stream-event', listener);
+        onEvent({ type: 'done', ok: false, error: String(err) });
+        resolve();
+      });
+    });
+  },
+  synthesizeMinimaxTtsStream: (
+    payload: TtsRequestPayload,
+    onEvent: (ev: StreamTtsEvent) => void,
+  ): Promise<void> => {
+    const streamId = `mm-tts-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    return new Promise((resolve) => {
+      const listener = (_e: Electron.IpcRendererEvent, id: string, chunk: StreamTtsEvent) => {
+        if (id !== streamId) return;
+        onEvent(chunk);
+        if (chunk.type === 'done') {
+          ipcRenderer.removeListener('ai:tts-stream-event', listener);
+          resolve();
+        }
+      };
+      ipcRenderer.on('ai:tts-stream-event', listener);
+      ipcRenderer.invoke('ai:minimax-tts-stream', streamId, payload).catch((err) => {
         ipcRenderer.removeListener('ai:tts-stream-event', listener);
         onEvent({ type: 'done', ok: false, error: String(err) });
         resolve();

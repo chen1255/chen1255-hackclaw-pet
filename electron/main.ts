@@ -7,10 +7,12 @@ import { isTokenPlanApiKey } from '../shared/qwenProfile';
 import {
   callHy4FlashChat,
   callHy4FlashChatStream,
+  callMinimaxTts,
+  callMinimaxTtsStream,
   callQwenAsr,
-  callQwenAudioWsTtsStream,
-  callQwenTts,
   callQwenVoiceCustomization,
+  callTts,
+  callTtsStream,
   createQwenAudioWsDuplexSession,
 } from '../shared/aiClient';
 import { checkDeltaForceProcess, disposeProcessMonitor } from './processMonitor';
@@ -376,6 +378,7 @@ function registerIpcHandlers() {
       hasEnvDashscopeKey: hasEnvTokenPlanKey || hasEnvPaygKey,
       hasEnvTokenPlanKey,
       hasEnvPaygKey,
+      hasEnvMinimaxKey: Boolean(process.env.MINIMAX_API_KEY?.trim()),
     };
   });
 
@@ -393,11 +396,24 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('ai:tts', async (_event, payload: TtsRequestPayload) => {
-    return callQwenTts(payload);
+    return callTts(payload);
   });
 
   ipcMain.handle('ai:tts-stream', async (event, streamId: string, payload: TtsRequestPayload) => {
-    await callQwenAudioWsTtsStream(payload, (chunk) => {
+    await callTtsStream(payload, (chunk) => {
+      if (!event.sender.isDestroyed()) {
+        event.sender.send('ai:tts-stream-event', streamId, chunk);
+      }
+    });
+    return true;
+  });
+
+  ipcMain.handle('ai:minimax-tts', async (_event, payload: TtsRequestPayload) => {
+    return callMinimaxTts(payload);
+  });
+
+  ipcMain.handle('ai:minimax-tts-stream', async (event, streamId: string, payload: TtsRequestPayload) => {
+    await callMinimaxTtsStream(payload, (chunk) => {
       if (!event.sender.isDestroyed()) {
         event.sender.send('ai:tts-stream-event', streamId, chunk);
       }

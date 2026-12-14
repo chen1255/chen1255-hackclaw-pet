@@ -2555,3 +2555,519 @@ export async function callQwenVoiceCustomization(
     clearTimeout(timeout);
   }
 }
+
+// ============================================================================
+// MiniMax Speech 2.8 (`t2a_v2`) TTS Client & Protocol Helpers
+// ============================================================================
+
+export const DEFAULT_MINIMAX_BASE_URL = 'https://api.minimaxi.com';
+export const DEFAULT_MINIMAX_MODEL = 'speech-2.8-hd';
+export const DEFAULT_MINIMAX_TURBO_MODEL = 'speech-2.8-turbo';
+export const DEFAULT_MINIMAX_VOICE_ID = 'female-shaonv';
+
+export const MINIMAX_SPEECH_28_SUPPORTED_EMOTIONS = [
+  'happy',
+  'sad',
+  'angry',
+  'fearful',
+  'disgusted',
+  'surprised',
+  'calm',
+] as const;
+
+export type MinimaxSpeech28Emotion = (typeof MINIMAX_SPEECH_28_SUPPORTED_EMOTIONS)[number];
+
+export const MINIMAX_DELTA_PRONUNCIATION_DICT: readonly string[] = [
+  '长弓/(chang2)(gong1)',
+  '长弓溪谷/(chang2)(gong1)(xi1)(gu3)',
+  '特勤处/(te4)(qin2)(chu4)',
+  '藏匿物/(cang2)(ni4)(wu4)',
+  '重伤/(zhong4)(shang1)',
+  '载具/(zai4)(ju4)',
+  '弹匣/(dan4)(xia2)',
+  '卡战备/(ka3)(zhan4)(bei4)',
+  '露娜/(lu4)(na4)',
+  '骇爪/(hai4)(zhao3)',
+  '干员/(gan4)(yuan2)',
+  '刷卡/(shua1)(ka3)',
+  '跑刀/(pao3)(dao1)',
+];
+
+export function resolveMinimaxBaseUrl(baseUrl?: string | null): string {
+  const cleaned = (baseUrl || '')
+    .trim()
+    .replace(/\/+$/, '')
+    .replace(/\/v1(?:\/t2a_v2)?$/i, '');
+  return cleaned || DEFAULT_MINIMAX_BASE_URL;
+}
+
+export function resolveMinimaxApiKeyWithEnv(settings?: { minimaxApiKey?: string }): string {
+  return settings?.minimaxApiKey?.trim() || process.env.MINIMAX_API_KEY?.trim() || '';
+}
+
+export function resolveMinimaxTtsModel(
+  configuredModel?: string | null,
+  noiseTier?: CompanionNoiseTier,
+): string {
+  const model = (configuredModel || DEFAULT_MINIMAX_MODEL).trim() || DEFAULT_MINIMAX_MODEL;
+  if (model === DEFAULT_MINIMAX_MODEL && noiseTier === 'S1_combat_brief') {
+    return DEFAULT_MINIMAX_TURBO_MODEL;
+  }
+  return model;
+}
+
+export function mapEmotionToMinimax(
+  emotion?: EmotionId,
+  enableEmotion = true,
+): MinimaxSpeech28Emotion | undefined {
+  if (!enableEmotion || !emotion) return undefined;
+  switch (emotion) {
+    case 'ecstatic':
+      return 'surprised';
+    case 'excited':
+    case 'happy':
+      return 'happy';
+    case 'sad':
+    case 'empathetic':
+      return 'sad';
+    case 'annoyed':
+      return 'angry';
+    case 'worried':
+      return 'fearful';
+    case 'quiet':
+    case 'sleepy':
+      return 'calm';
+    case 'smug':
+    case 'energetic':
+    case 'caring':
+    case 'bored':
+    case 'expectant':
+    default:
+      return undefined;
+  }
+}
+
+export function resolveMinimaxPitchSemitones(
+  emotion?: EmotionId,
+  pitchMultiplier?: number,
+): number {
+  let emotionBase = 0;
+  if (emotion === 'ecstatic') {
+    emotionBase = 1;
+  } else if (emotion === 'sad' || emotion === 'sleepy' || emotion === 'quiet') {
+    emotionBase = -1;
+  }
+  const safeMul =
+    typeof pitchMultiplier === 'number' && Number.isFinite(pitchMultiplier)
+      ? Math.max(0.5, Math.min(2, pitchMultiplier))
+      : 1;
+  const userSemitones = 12 * Math.log2(safeMul);
+  const rounded = Math.round(emotionBase + userSemitones);
+  const clamped = Math.max(-2, Math.min(2, rounded));
+  return clamped === 0 ? 0 : clamped;
+}
+
+export function resolveMinimaxSpeed(
+  emotion?: EmotionId,
+  speechRateMultiplier?: number,
+  noiseTier?: CompanionNoiseTier,
+): number {
+  let base = 1.0;
+  if (noiseTier === 'S1_combat_brief') {
+    base = 1.05;
+  } else if (emotion === 'ecstatic' || emotion === 'excited') {
+    base = 1.03;
+  } else if (emotion === 'annoyed') {
+    base = 1.02;
+  } else if (emotion === 'sad' || emotion === 'empathetic' || emotion === 'quiet') {
+    base = 0.96;
+  } else if (emotion === 'sleepy' || emotion === 'bored') {
+    base = 0.95;
+  }
+
+  const userRate =
+    typeof speechRateMultiplier === 'number' && Number.isFinite(speechRateMultiplier)
+      ? Math.max(0.5, Math.min(2, speechRateMultiplier))
+      : 1.0;
+  const adjusted = base + (userRate - 1.0) * 0.4;
+  const clamped = Math.max(0.94, Math.min(1.06, adjusted));
+  return Number(clamped.toFixed(2));
+}
+
+const MINIMAX_STRONG_INTERJECTION_TAGS: Partial<Record<EmotionId, string>> = {
+  ecstatic: '(gasps)',
+  sad: '(sighs)',
+  empathetic: '(sighs)',
+  smug: '(chuckle)',
+  happy: '(chuckle)',
+  annoyed: '(snorts)',
+};
+
+const QWEN_STRAY_AUDIO_TAG_RE =
+  /\[(?:gasp|excited|giggles|mischievously|whispers|sighing|empathetic|snorts|tired|bored|amazed|laughing)[a-z\s]*\]/gi;
+
+/**
+ * Prepares spoken text for MiniMax Speech 2.8 right before synthesis without mutating UI text:
+ * - Never injects Qwen `[tag]` strings (and strips any accidental ones).
+ * - Converts mid-sentence hesitation ellipses `…` into `<#0.35#>` pause tags.
+ * - Sparingly adds a single Speech 2.8 native parenthetical interjection tag only on strong emotions.
+ */
+export function formatTextForMinimaxSpeech(
+  text: string,
+  emotion?: EmotionId,
+  enableEmotionTags = true,
+): string {
+  let out = text.replace(QWEN_STRAY_AUDIO_TAG_RE, '').trim();
+  if (!out) return '';
+
+  // Convert mid-sentence hesitation ellipses between speakable characters into <#0.35#>
+  out = out.replace(
+    /([\u4e00-\u9fa5A-Za-z0-9])\s*(?:…+|\.{3,})[，,\s]*(?=(?:[\u4e00-\u9fa5A-Za-z0-9]|<#))/g,
+    '$1<#0.35#>',
+  );
+  // Collapse adjacent pause markers and ensure no dangling start/end <#...#>
+  out = out
+    .replace(/(<#\d+(?:\.\d+)?#>)(?:\s*<#\d+(?:\.\d+)?#>)+/g, '$1')
+    .replace(/^(?:<#\d+(?:\.\d+)?#>\s*)+|(?:\s*<#\d+(?:\.\d+)?#>)+$/g, '');
+
+  const tag = emotion ? MINIMAX_STRONG_INTERJECTION_TAGS[emotion] : undefined;
+  const hasExistingParenTag = /\([a-z][a-z-]{1,20}\)/i.test(out);
+  const speakableCharCount = (
+    out.replace(/<#\d+(?:\.\d+)?#>/g, '').match(/[\u4e00-\u9fa5A-Za-z0-9]/g) || []
+  ).length;
+
+  if (
+    enableEmotionTags &&
+    tag &&
+    !hasExistingParenTag &&
+    speakableCharCount >= 2 &&
+    !out.startsWith('<#')
+  ) {
+    out = `${tag}${out}`;
+  }
+
+  return out;
+}
+
+export interface MinimaxT2aRequestBody {
+  model: string;
+  text: string;
+  stream: boolean;
+  stream_options: {
+    exclude_aggregated_audio: boolean;
+  };
+  output_format: 'hex';
+  voice_setting: {
+    voice_id: string;
+    speed: number;
+    vol: number;
+    pitch: number;
+    emotion?: MinimaxSpeech28Emotion;
+  };
+  audio_setting: {
+    format: 'pcm';
+    sample_rate: 24000;
+    channel: 1;
+  };
+  pronunciation_dict: {
+    tone: string[];
+  };
+  text_normalization_mode: 'basic';
+  language_boost: 'Chinese';
+}
+
+export function buildMinimaxT2aRequestBody(payload: TtsRequestPayload): MinimaxT2aRequestBody {
+  const model = resolveMinimaxTtsModel(payload.settings.minimaxModel, payload.noiseTier);
+  const voiceId =
+    (payload.settings.minimaxVoiceId || DEFAULT_MINIMAX_VOICE_ID).trim() || DEFAULT_MINIMAX_VOICE_ID;
+  const enableEmotion = payload.settings.ttsEnableEmotionInstruction !== false;
+  const enableInterjectionTag =
+    enableEmotion && !payload.suppressEmotionTags && payload.noiseTier !== 'S1_combat_brief';
+
+  const rawText = payload.text.trim().slice(0, 2000);
+  const formattedText = formatTextForMinimaxSpeech(rawText, payload.emotion, enableInterjectionTag);
+  const mappedEmotion = mapEmotionToMinimax(payload.emotion, enableEmotion);
+  const pitch = resolveMinimaxPitchSemitones(payload.emotion, payload.settings.ttsPitch);
+  const speed = resolveMinimaxSpeed(
+    payload.emotion,
+    payload.settings.ttsSpeechRate,
+    payload.noiseTier,
+  );
+
+  const voice_setting: MinimaxT2aRequestBody['voice_setting'] = {
+    voice_id: voiceId,
+    speed,
+    vol: 1,
+    pitch,
+  };
+  if (mappedEmotion) {
+    voice_setting.emotion = mappedEmotion;
+  }
+
+  return {
+    model,
+    text: formattedText,
+    stream: true,
+    stream_options: {
+      exclude_aggregated_audio: true,
+    },
+    output_format: 'hex',
+    voice_setting,
+    audio_setting: {
+      format: 'pcm',
+      sample_rate: 24000,
+      channel: 1,
+    },
+    pronunciation_dict: {
+      tone: [...MINIMAX_DELTA_PRONUNCIATION_DICT],
+    },
+    text_normalization_mode: 'basic',
+    language_boost: 'Chinese',
+  };
+}
+
+export function wrapPcm16AsWavBuffer(pcm: Buffer, sampleRate = 24000, channels = 1): Buffer {
+  const byteRate = sampleRate * channels * 2;
+  const blockAlign = channels * 2;
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0, 'ascii');
+  header.writeUInt32LE(36 + pcm.length, 4);
+  header.write('WAVE', 8, 'ascii');
+  header.write('fmt ', 12, 'ascii');
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20); // PCM linear
+  header.writeUInt16LE(channels, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(byteRate, 28);
+  header.writeUInt16LE(blockAlign, 32);
+  header.writeUInt16LE(16, 34); // bits per sample
+  header.write('data', 36, 'ascii');
+  header.writeUInt32LE(pcm.length, 40);
+  return Buffer.concat([header, pcm]);
+}
+
+export async function callMinimaxTtsStream(
+  payload: TtsRequestPayload,
+  onEvent: (ev: StreamTtsEvent) => void,
+): Promise<void> {
+  const apiKey = resolveMinimaxApiKeyWithEnv(payload.settings);
+  if (!apiKey) {
+    onEvent({ type: 'done', ok: false, error: 'NO_API_KEY' });
+    return;
+  }
+
+  const reqBody = buildMinimaxT2aRequestBody(payload);
+  if (!reqBody.text) {
+    onEvent({ type: 'done', ok: false, error: 'MiniMax TTS 输入文本为空' });
+    return;
+  }
+
+  const endpoint = `${resolveMinimaxBaseUrl(payload.settings.minimaxBaseUrl)}/v1/t2a_v2`;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 25000);
+
+  let gotAudio = false;
+  let streamError: string | undefined;
+  let hexCarry = '';
+  let byteCarry: Buffer | null = null;
+
+  const emitHexAudio = (hexStr: string) => {
+    const cleanHex = hexStr.replace(/\s+/g, '');
+    if (!cleanHex) return;
+    const combinedHex = hexCarry + cleanHex;
+    const evenHexLen = combinedHex.length - (combinedHex.length % 2);
+    hexCarry = combinedHex.slice(evenHexLen);
+    if (evenHexLen <= 0) return;
+    const decoded = Buffer.from(combinedHex.slice(0, evenHexLen), 'hex');
+    if (decoded.length === 0) return;
+
+    const merged = byteCarry && byteCarry.length > 0 ? Buffer.concat([byteCarry, decoded]) : decoded;
+    byteCarry = null;
+    const usableLen = merged.length - (merged.length % 2);
+    if (usableLen < merged.length) {
+      byteCarry = merged.subarray(usableLen);
+    }
+    if (usableLen > 0) {
+      gotAudio = true;
+      onEvent({
+        type: 'chunk',
+        pcmBase64: merged.subarray(0, usableLen).toString('base64'),
+        sampleRate: 24000,
+      });
+    }
+  };
+
+  const processFrame = (frame: Record<string, any> | null) => {
+    if (!frame || typeof frame !== 'object') return;
+    const baseResp = frame.base_resp;
+    if (
+      baseResp &&
+      typeof baseResp.status_code === 'number' &&
+      baseResp.status_code !== 0
+    ) {
+      const msg = baseResp.status_msg || frame.message || '未知错误';
+      streamError = `MiniMax TTS 失败: [${baseResp.status_code}] ${msg}`;
+      return;
+    }
+
+    const data = frame.data;
+    if (!data || typeof data !== 'object') return;
+    // 防复读保护：若已收到前置增量分片且尾包带 status===2 聚合音频，跳过重复数据
+    if (data.status === 2 && gotAudio) return;
+    if (typeof data.audio === 'string' && data.audio.trim().length > 0) {
+      emitHexAudio(data.audio);
+    }
+  };
+
+  try {
+    const resp = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify(reqBody),
+      signal: controller.signal,
+    });
+
+    if (!resp.ok) {
+      const errData = (await resp.json().catch(() => null)) as Record<string, any> | null;
+      const code = errData?.base_resp?.status_code
+        ? `[${errData.base_resp.status_code}] `
+        : errData?.code
+          ? `[${errData.code}] `
+          : '';
+      const errMsg =
+        errData?.base_resp?.status_msg ||
+        errData?.error?.message ||
+        errData?.message ||
+        `HTTP ${resp.status}`;
+      onEvent({ type: 'done', ok: false, error: `MiniMax TTS 失败: ${code}${errMsg}` });
+      return;
+    }
+
+    const contentType = (resp.headers.get('content-type') || '').toLowerCase();
+    if (contentType.includes('application/json') && !contentType.includes('event-stream')) {
+      const jsonFrame = (await resp.json().catch(() => null)) as Record<string, any> | null;
+      processFrame(jsonFrame);
+      onEvent({
+        type: 'done',
+        ok: gotAudio && !streamError,
+        error: gotAudio ? undefined : streamError || 'MiniMax TTS 未返回音频数据',
+      });
+      return;
+    }
+
+    if (!resp.body) {
+      onEvent({ type: 'done', ok: false, error: 'MiniMax SSE 响应体为空' });
+      return;
+    }
+
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+
+    const processLine = (rawLine: string) => {
+      const line = rawLine.trim();
+      if (!line.startsWith('data:')) return;
+      const jsonStr = line.slice(5).trim();
+      if (!jsonStr || jsonStr === '[DONE]') return;
+      try {
+        const frame = JSON.parse(jsonStr) as Record<string, any>;
+        processFrame(frame);
+      } catch {
+        // Ignore partial SSE keepalive or incomplete frames
+      }
+    };
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split(/\r?\n/);
+      buffer = lines.pop() ?? '';
+      for (const line of lines) {
+        processLine(line);
+      }
+    }
+
+    buffer += decoder.decode();
+    if (buffer.trim()) {
+      for (const line of buffer.split(/\r?\n/)) {
+        processLine(line);
+      }
+    }
+
+    onEvent({
+      type: 'done',
+      ok: gotAudio,
+      error: gotAudio ? undefined : streamError || 'MiniMax 流式 TTS 未收到音频帧',
+    });
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    onEvent({ type: 'done', ok: false, error: `MiniMax TTS 请求异常: ${reason}` });
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+export async function callMinimaxTts(payload: TtsRequestPayload): Promise<{
+  ok: boolean;
+  audioDataUrl?: string;
+  mimeType?: string;
+  error?: string;
+}> {
+  const pcmChunks: Buffer[] = [];
+  let doneOk = false;
+  let doneError: string | undefined;
+
+  await callMinimaxTtsStream(payload, (ev) => {
+    if (ev.type === 'chunk') {
+      pcmChunks.push(Buffer.from(ev.pcmBase64, 'base64'));
+    } else if (ev.type === 'done') {
+      doneOk = ev.ok;
+      doneError = ev.error;
+    }
+  });
+
+  if (!doneOk || pcmChunks.length === 0) {
+    return {
+      ok: false,
+      error: doneError || 'MiniMax TTS 未返回音频数据',
+    };
+  }
+
+  const pcmBuf = Buffer.concat(pcmChunks);
+  const wavBuf = wrapPcm16AsWavBuffer(pcmBuf, 24000, 1);
+  return {
+    ok: true,
+    mimeType: 'audio/wav',
+    audioDataUrl: `data:audio/wav;base64,${wavBuf.toString('base64')}`,
+  };
+}
+
+export async function callTts(payload: TtsRequestPayload): Promise<{
+  ok: boolean;
+  audioDataUrl?: string;
+  mimeType?: string;
+  reusedSocket?: boolean;
+  error?: string;
+}> {
+  const provider = payload.settings.ttsProvider ?? 'minimax';
+  if (provider === 'minimax') {
+    return callMinimaxTts(payload);
+  }
+  return callQwenTts(payload);
+}
+
+export async function callTtsStream(
+  payload: TtsRequestPayload,
+  onEvent: (ev: StreamTtsEvent) => void,
+): Promise<void> {
+  const provider = payload.settings.ttsProvider ?? 'minimax';
+  if (provider === 'minimax') {
+    return callMinimaxTtsStream(payload, onEvent);
+  }
+  return callQwenAudioWsTtsStream(payload, onEvent);
+}
+

@@ -32,6 +32,11 @@ export const DEFAULT_SETTINGS: UserSettings = {
   dailyMessageLimit: 120,
 
   ...E_DEFAULTS,
+  ttsProvider: 'minimax',
+  minimaxApiKey: '',
+  minimaxBaseUrl: 'https://api.minimaxi.com',
+  minimaxModel: 'speech-2.8-hd',
+  minimaxVoiceId: 'female-shaonv',
   dashscopeApiKey: '',
   dashscopeTokenPlanApiKey: '',
   dashscopeRegion: 'beijing',

@@ -58,6 +58,10 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   onClearAudioCache,
   onClearAllLocalData,
 }) => {
+  const activeProvider = settings.ttsProvider || 'minimax';
+  const hasMinimaxKey = Boolean(
+    settings.minimaxApiKey?.trim() || envKeyStatus?.hasEnvMinimaxKey,
+  );
   const activeProfile: QwenVoiceProfileId = settings.qwenVoiceProfile || 'train_30_plan';
   const activeProfileCfg = QWEN_VOICE_PROFILES[activeProfile];
   const has30PlanKey = Boolean(
@@ -770,13 +774,14 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         </div>
       </div>
 
-      {/* Alibaba Cloud DashScope Qwen TTS & ASR */}
+      {/* Voice TTS Provider: MiniMax Speech 2.8 (Default) & Qwen TTS/ASR (Fallback) */}
       <div className="section-card">
         <div className="section-header">
           <div className="section-title">
             <Volume2 size={14} color="var(--accent-teal)" />
-            <span>千问语音（3.0 套餐训练 / 3.1 极速实测 · 双套一键切换）</span>
-            {activeProfileEnvReady && (
+            <span>语音合成（默认 MiniMax Speech 2.8 · 千问可切换备选）</span>
+            {((activeProvider === 'minimax' && envKeyStatus?.hasEnvMinimaxKey) ||
+              (activeProvider === 'qwen' && activeProfileEnvReady)) && (
               <span className="status-badge verified">环境变量已就绪</span>
             )}
           </div>
@@ -793,6 +798,103 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         </div>
 
         <div className="field-grid">
+          <div className="field-row">
+            <label className="field-label">TTS 语音引擎（默认 MiniMax Speech 2.8-HD，支持一键切回千问）</label>
+            <div className="voice-profile-grid">
+              <button
+                type="button"
+                className={`voice-profile-card ${activeProvider === 'minimax' ? 'active' : ''}`}
+                onClick={() => onUpdateSettings({ ttsProvider: 'minimax' })}
+              >
+                <div className="voice-profile-card-head">
+                  <span className="voice-profile-title">
+                    🎙️ MiniMax Speech 2.8 {activeProvider === 'minimax' ? '✓' : ''}
+                  </span>
+                  <span className="voice-profile-badge">
+                    {hasMinimaxKey ? '已配 Key · 默认' : '待填 Key · 默认'}
+                  </span>
+                </div>
+                <span className="voice-profile-meta">
+                  speech-2.8-hd · 交火自动 turbo · 原生情绪与停顿演出
+                </span>
+              </button>
+
+              <button
+                type="button"
+                className={`voice-profile-card ${activeProvider === 'qwen' ? 'active' : ''}`}
+                onClick={() => onUpdateSettings({ ttsProvider: 'qwen' })}
+              >
+                <div className="voice-profile-card-head">
+                  <span className="voice-profile-title">
+                    🎵 千问语音（备选） {activeProvider === 'qwen' ? '✓' : ''}
+                  </span>
+                  <span className="voice-profile-badge">
+                    {has30PlanKey || has31PaygKey ? '已配 Key' : '待填 Key'}
+                  </span>
+                </div>
+                <span className="voice-profile-meta">
+                  3.0 套餐 / 3.1 极速 / CosyVoice 专属音色（保留 Qwen ASR）
+                </span>
+              </button>
+            </div>
+          </div>
+
+          {activeProvider === 'minimax' ? (
+            <>
+              <div className="field-row">
+                <label className="field-label">
+                  <span>MiniMax API Key</span>
+                  <span className="status-badge verified">默认主引擎</span>
+                </label>
+                <input
+                  type="password"
+                  className="input mono"
+                  value={settings.minimaxApiKey ?? ''}
+                  onChange={(e) => onUpdateSettings({ minimaxApiKey: e.target.value })}
+                  placeholder="填写 MiniMax API Key（仅存本机 DPAPI 加密，也可写进 .env.local 的 MINIMAX_API_KEY）"
+                />
+              </div>
+
+              <div className="field-row">
+                <label className="field-label">MiniMax Base URL（国内默认 https://api.minimaxi.com）</label>
+                <input
+                  className="input mono"
+                  value={settings.minimaxBaseUrl ?? 'https://api.minimaxi.com'}
+                  onChange={(e) => onUpdateSettings({ minimaxBaseUrl: e.target.value })}
+                  placeholder="https://api.minimaxi.com"
+                />
+              </div>
+
+              <div className="field-inline">
+                <div className="field-row">
+                  <label className="field-label">MiniMax 模型（HD 交火快报自动切 turbo）</label>
+                  <select
+                    className="select"
+                    value={settings.minimaxModel || 'speech-2.8-hd'}
+                    onChange={(e) => onUpdateSettings({ minimaxModel: e.target.value })}
+                  >
+                    <option value="speech-2.8-hd">speech-2.8-hd（默认高保真 · 交火切 turbo）</option>
+                    <option value="speech-2.8-turbo">speech-2.8-turbo（全场景极速）</option>
+                    {settings.minimaxModel &&
+                      settings.minimaxModel !== 'speech-2.8-hd' &&
+                      settings.minimaxModel !== 'speech-2.8-turbo' && (
+                        <option value={settings.minimaxModel}>{settings.minimaxModel}</option>
+                      )}
+                  </select>
+                </div>
+                <div className="field-row">
+                  <label className="field-label">MiniMax 音色 ID（支持自由修改/克隆音色）</label>
+                  <input
+                    className="input mono"
+                    value={settings.minimaxVoiceId ?? 'female-shaonv'}
+                    onChange={(e) => onUpdateSettings({ minimaxVoiceId: e.target.value })}
+                    placeholder="female-shaonv"
+                  />
+                </div>
+              </div>
+            </>
+          ) : (
+            <>
           <div className="field-row">
             <label className="field-label">当前启用模式（训练用 3.0 套餐不花钱外账，最终实测一键切 3.1）</label>
             <div className="voice-profile-grid">
@@ -1300,9 +1402,11 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               </div>
             )}
           </div>
+            </>
+          )}
 
           <label className="toggle-row">
-            <span>随场景启用情绪指令与千问 3.0/3.1 拟声表达（[giggles] 轻笑 / 惊喜 / 悄悄话 / 傲娇哼声）</span>
+            <span>随场景启用情绪控制与拟声标签（MiniMax 2.8 原生标签 / 千问情绪指令）</span>
             <input
               type="checkbox"
               checked={settings.ttsEnableEmotionInstruction}
@@ -1385,7 +1489,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
           </label>
 
           <label className="toggle-row">
-            <span>千问未配置或额度耗尽时自动切至本地免费语音（Windows 晓晓/系统女声）</span>
+            <span>云端语音未配置或额度耗尽时自动切至本地免费语音（Windows 晓晓/系统女声）</span>
             <input
               type="checkbox"
               checked={settings.useBrowserSpeechFallback}

@@ -87,6 +87,7 @@ export const App: React.FC = () => {
     hasEnvDashscopeKey: false,
     hasEnvTokenPlanKey: false,
     hasEnvPaygKey: false,
+    hasEnvMinimaxKey: false,
   });
   const [hydrated, setHydrated] = useState(false);
 
@@ -347,6 +348,16 @@ export const App: React.FC = () => {
       if (mergedSettings.customVoiceId && inferTargetModelFromCustomVoiceId(mergedSettings.customVoiceId) === mergedSettings.ttsModel) {
         mergedSettings.ttsVoiceId = mergedSettings.customVoiceId;
       }
+      mergedSettings.ttsProvider = savedSettings.ttsProvider === 'qwen' ? 'qwen' : 'minimax';
+      if (!mergedSettings.minimaxBaseUrl?.trim()) {
+        mergedSettings.minimaxBaseUrl = DEFAULT_SETTINGS.minimaxBaseUrl;
+      }
+      if (!mergedSettings.minimaxModel?.trim()) {
+        mergedSettings.minimaxModel = DEFAULT_SETTINGS.minimaxModel;
+      }
+      if (!mergedSettings.minimaxVoiceId?.trim()) {
+        mergedSettings.minimaxVoiceId = DEFAULT_SETTINGS.minimaxVoiceId;
+      }
       setSettings(mergedSettings);
 
       hydrateBattleMemory(savedMemory, savedHistory, today);
@@ -577,10 +588,12 @@ export const App: React.FC = () => {
         isGameFullscreen: forceVoice ? false : gameStatus.isForegroundFullscreen,
       });
       if (res.trippedCircuit) {
+        const ttsLabel =
+          (settings.ttsProvider ?? 'minimax') === 'minimax' ? 'MiniMax 语音' : '千问语音';
         showToast(
           res.mode === 'browser_tts'
-            ? '千问语音额度已用完或受限，已自动熔断停止调用，并切至免费本地语音'
-            : `千问语音已自动熔断（停止继续请求）：${res.error || '请检查额度/Key'}`,
+            ? `${ttsLabel}额度已用完或受限，已自动熔断停止调用，并切至免费本地语音`
+            : `${ttsLabel}已自动熔断（停止继续请求）：${res.error || '请检查额度/Key'}`,
         );
       }
     },
@@ -1073,6 +1086,7 @@ export const App: React.FC = () => {
         settings: nextSettingsForTurn,
         isGameFullscreen: options?.forceVoice ? false : gameStatus.isForegroundFullscreen,
         hasEnvDashscopeKey: hasEnvQwenForTurn,
+        hasEnvMinimaxKey: Boolean(envKeyStatus.hasEnvMinimaxKey),
       });
       let streamConsumedLen = 0;
       let streamedEmotion: EmotionId | undefined;
@@ -1593,6 +1607,11 @@ export const App: React.FC = () => {
           voiceEngine.stopSpeaking();
         }
         if (
+          patch.ttsProvider !== undefined ||
+          patch.minimaxApiKey !== undefined ||
+          patch.minimaxBaseUrl !== undefined ||
+          patch.minimaxModel !== undefined ||
+          patch.minimaxVoiceId !== undefined ||
           patch.qwenVoiceProfile !== undefined ||
           patch.dashscopeApiKey !== undefined ||
           patch.dashscopeTokenPlanApiKey !== undefined ||
@@ -1860,6 +1879,7 @@ export const App: React.FC = () => {
             onUpdateSettings={handleUpdateSettings}
             onTestVoice={async (override) => {
               const effectiveSettings = override ? { ...settings, ...override } : settings;
+              const isMinimax = (effectiveSettings.ttsProvider ?? 'minimax') === 'minimax';
               const profileCfg =
                 QWEN_VOICE_PROFILES[effectiveSettings.qwenVoiceProfile || 'train_30_plan'];
               voiceEngine.resetQwenCircuit();
@@ -1872,7 +1892,11 @@ export const App: React.FC = () => {
                 settings: effectiveSettings,
               });
               if (res.error) {
-                showToast(`试听提示（${profileCfg.shortLabel}）：${res.error}`);
+                showToast(`试听提示（${isMinimax ? 'MiniMax' : profileCfg.shortLabel}）：${res.error}`);
+              } else if (res.mode === 'minimax_live' || res.mode === 'minimax_cached') {
+                showToast(
+                  `MiniMax 语音 (${effectiveSettings.minimaxModel || 'speech-2.8-hd'} · ${effectiveSettings.minimaxVoiceId || 'female-shaonv'}) 试听播放中`,
+                );
               } else if (res.mode === 'qwen_live' || res.mode === 'qwen_cached') {
                 showToast(
                   `[${profileCfg.shortLabel}] 千问真音色 (${effectiveSettings.ttsModel} · ${effectiveSettings.ttsVoiceId}) 试听播放中`,
@@ -1881,6 +1905,10 @@ export const App: React.FC = () => {
                 showToast('已使用本地免费语音（Windows/浏览器女声）播报');
               } else if (res.mode === 'muted') {
                 showToast('当前处于静音状态，请先取消静音');
+              } else if (isMinimax) {
+                showToast(
+                  '未填写「MiniMax API Key」（或 .env.local 的 MINIMAX_API_KEY），已触发口型演示（填 Key 或开启本地语音可出声）',
+                );
               } else {
                 const keyBoxLabel =
                   profileCfg.id === 'train_30_plan'
@@ -1906,9 +1934,13 @@ export const App: React.FC = () => {
                   });
                 });
                 if (res.failed > 0 && res.warmed === 0 && res.skipped === 0) {
+                  const keyHint =
+                    (settings.ttsProvider ?? 'minimax') === 'minimax'
+                      ? 'MiniMax API Key'
+                      : '千问 DashScope API Key';
                   const msg = res.lastError
                     ? `预热已中止：${res.lastError}`
-                    : '预热失败：请先配置千问 DashScope API Key 或检查网络';
+                    : `预热失败：请先配置${keyHint}或检查网络`;
                   setPrewarmState({ running: false, done: 0, total: 5, summary: msg });
                   showToast(msg);
                 } else {

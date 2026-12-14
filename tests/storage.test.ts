@@ -36,6 +36,7 @@ describe('LocalStorageManager Atomic Persistence & Audio Cache Eviction', () => 
       llmApiKey: 'sk-test-secret-123',
       dashscopeApiKey: 'ds-secret-456',
       dashscopeTokenPlanApiKey: 'sk-sp-test-secret-789',
+      minimaxApiKey: 'mm-secret-xyz',
     });
     expect(ok).toBe(true);
 
@@ -47,6 +48,7 @@ describe('LocalStorageManager Atomic Persistence & Audio Cache Eviction', () => 
     expect(rawOnDisk).not.toContain('sk-test-secret-123');
     expect(rawOnDisk).not.toContain('ds-secret-456');
     expect(rawOnDisk).not.toContain('sk-sp-test-secret-789');
+    expect(rawOnDisk).not.toContain('mm-secret-xyz');
     expect(rawOnDisk).toContain('enc_dpapi_v1:');
 
     const loaded = mgr.readJson<{
@@ -54,14 +56,22 @@ describe('LocalStorageManager Atomic Persistence & Audio Cache Eviction', () => 
       llmApiKey: string;
       dashscopeApiKey: string;
       dashscopeTokenPlanApiKey: string;
+      minimaxApiKey: string;
     }>(
       'settings',
-      { userTitle: '', llmApiKey: '', dashscopeApiKey: '', dashscopeTokenPlanApiKey: '' },
+      {
+        userTitle: '',
+        llmApiKey: '',
+        dashscopeApiKey: '',
+        dashscopeTokenPlanApiKey: '',
+        minimaxApiKey: '',
+      },
     );
     expect(loaded.userTitle).toBe('指挥官');
     expect(loaded.llmApiKey).toBe('sk-test-secret-123');
     expect(loaded.dashscopeApiKey).toBe('ds-secret-456');
     expect(loaded.dashscopeTokenPlanApiKey).toBe('sk-sp-test-secret-789');
+    expect(loaded.minimaxApiKey).toBe('mm-secret-xyz');
   });
 
   it('evicts oldest audio cache entries when file count or byte budget is exceeded', () => {

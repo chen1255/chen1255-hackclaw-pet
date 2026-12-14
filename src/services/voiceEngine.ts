@@ -56,7 +56,7 @@ function pcm16Base64ToFloat32(base64: string): Float32Array {
 
 /**
  * Clean markdown formatting, repeated exclamation marks, and stiff em-dashes/ellipses
- * into smooth conversational pauses so both Qwen TTS and Windows speech read naturally.
+ * into smooth conversational pauses so Qwen, MiniMax (`<#0.35#>` / `(gasps)`), and Windows speech read naturally.
  */
 export function sanitizeTextForNaturalTts(text: string): string {
   return text
@@ -122,7 +122,6 @@ export function smoothLowEmotionPausesForTts(text: string, emotion?: EmotionId):
   }
 
   let out = text
-    .replace(/…+(?=.)/g, '，')
     .replace(/[…～~]+$/g, '')
     .replace(
       /^(对了|行|行吧|行行行|来啦|早呀|上线了|上线啦|没事|别急|嗯|好吧|刚下班|今天|另外|其实|那)[，,]\s*/g,
@@ -279,6 +278,41 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
 registerProcessor('hackclaw-pcm-capture', PcmCaptureProcessor);
 `;
 
+export function buildTtsCacheKey(
+  text: string,
+  emotion: EmotionId | undefined,
+  settings: Pick<
+    UserSettings,
+    | 'ttsProvider'
+    | 'minimaxModel'
+    | 'minimaxVoiceId'
+    | 'ttsModel'
+    | 'ttsVoiceId'
+    | 'ttsEnableEmotionInstruction'
+    | 'ttsStylePreset'
+    | 'ttsSpeechRate'
+    | 'ttsPitch'
+  >,
+  suppressEmotionTags = false,
+  noiseTier?: CompanionNoiseTier,
+): string {
+  const provider = settings.ttsProvider ?? 'minimax';
+  const baseMinimaxModel = (settings.minimaxModel || 'speech-2.8-hd').trim() || 'speech-2.8-hd';
+  const resolvedModel =
+    provider === 'minimax'
+      ? baseMinimaxModel === 'speech-2.8-hd' && noiseTier === 'S1_combat_brief'
+        ? 'speech-2.8-turbo'
+        : baseMinimaxModel
+      : settings.ttsModel;
+  const resolvedVoice =
+    provider === 'minimax'
+      ? (settings.minimaxVoiceId || 'female-shaonv').trim() || 'female-shaonv'
+      : settings.ttsVoiceId;
+  const speed = settings.ttsSpeechRate ?? 1.05;
+  const pitch = settings.ttsPitch ?? 1;
+  return `${provider}|${resolvedModel}|${resolvedVoice}|${emotion || 'neutral'}|r${speed}|p${pitch}|${settings.ttsEnableEmotionInstruction ? 'ins' : 'std'}|${settings.ttsStylePreset ?? 'lively'}${suppressEmotionTags ? '|notag' : ''}|${noiseTier ?? 'any'}|${text}`;
+}
+
 class VoiceEngine {
   private audioCtx: AudioContext | null = null;
   private currentSource: AudioBufferSourceNode | null = null;
@@ -311,7 +345,11 @@ class VoiceEngine {
   private recSampleRate = 16000;
 
   private getQwenKeySig(settings: UserSettings): string {
-    return `${settings.qwenVoiceProfile ?? 'train_30_plan'}|${resolveActiveQwenApiKey(settings)}|${settings.ttsWsUrl.trim()}|${settings.ttsModel.trim()}|${settings.ttsVoiceId.trim()}`;
+    const provider = settings.ttsProvider ?? 'minimax';
+    if (provider === 'minimax') {
+      return `minimax|${settings.minimaxApiKey?.trim() || ''}|${(settings.minimaxBaseUrl || 'https://api.minimaxi.com').trim()}|${(settings.minimaxModel || 'speech-2.8-hd').trim()}|${(settings.minimaxVoiceId || 'female-shaonv').trim()}`;
+    }
+    return `qwen|${settings.qwenVoiceProfile ?? 'train_30_plan'}|${resolveActiveQwenApiKey(settings)}|${settings.ttsWsUrl.trim()}|${settings.ttsModel.trim()}|${settings.ttsVoiceId.trim()}`;
   }
 
   getQwenCircuitStatus(settings: UserSettings): { broken: boolean; reason: string | null } {
@@ -732,7 +770,7 @@ class VoiceEngine {
     suppressEmotionTags = false,
     noiseTier?: CompanionNoiseTier,
   ): string {
-    return `${settings.ttsModel}|${settings.ttsVoiceId}|${settings.ttsEnableEmotionInstruction ? 'ins' : 'std'}|${settings.ttsStylePreset ?? 'lively'}|r${settings.ttsSpeechRate ?? 1.05}|p${settings.ttsPitch ?? 1}|${emotion || 'neutral'}${suppressEmotionTags ? '|notag' : ''}|${noiseTier ?? 'any'}|${text}`;
+    return buildTtsCacheKey(text, emotion, settings, suppressEmotionTags, noiseTier);
   }
 
   private async fetchOrCacheChunk(
@@ -763,31 +801,18 @@ class VoiceEngine {
     if (this.qwenCircuitBrokenSig && this.qwenCircuitBrokenSig === sig) {
       return {
         ok: false,
-        error: this.qwenCircuitReason || '千问语音额度已熔断，已暂停调用',
+        error: this.qwenCircuitReason || '语音额度已熔断，已暂停调用',
         circuitOpen: true,
       };
     }
 
-    const res = await runtimeBridge.synthesizeQwenTts({
+    const res = await runtimeBridge.synthesizeTts({
       text: chunkText,
       emotion,
       voiceStyle,
       noiseTier,
       suppressEmotionTags,
-      settings: {
-        qwenVoiceProfile: settings.qwenVoiceProfile,
-        dashscopeApiKey: settings.dashscopeApiKey,
-        dashscopeTokenPlanApiKey: settings.dashscopeTokenPlanApiKey,
-        dashscopeRegion: settings.dashscopeRegion,
-        dashscopeCustomUrl: settings.dashscopeCustomUrl,
-        ttsWsUrl: settings.ttsWsUrl,
-        ttsModel: settings.ttsModel,
-        ttsVoiceId: settings.ttsVoiceId,
-        ttsEnableEmotionInstruction: settings.ttsEnableEmotionInstruction,
-        ttsSpeechRate: settings.ttsSpeechRate ?? 1.05,
-        ttsPitch: settings.ttsPitch ?? 1.0,
-        ttsStylePreset: settings.ttsStylePreset ?? 'lively',
-      },
+      settings: this.buildTtsSettingsPayload(settings),
     });
 
     if (res.ok && res.audioDataUrl) {
@@ -898,6 +923,11 @@ class VoiceEngine {
 
   private buildTtsSettingsPayload(settings: UserSettings) {
     return {
+      ttsProvider: settings.ttsProvider ?? 'minimax',
+      minimaxApiKey: settings.minimaxApiKey,
+      minimaxBaseUrl: settings.minimaxBaseUrl,
+      minimaxModel: settings.minimaxModel,
+      minimaxVoiceId: settings.minimaxVoiceId,
       qwenVoiceProfile: settings.qwenVoiceProfile,
       dashscopeApiKey: settings.dashscopeApiKey,
       dashscopeTokenPlanApiKey: settings.dashscopeTokenPlanApiKey,
@@ -1088,9 +1118,17 @@ class VoiceEngine {
     settings: UserSettings;
     isGameFullscreen?: boolean;
     hasEnvDashscopeKey?: boolean;
+    hasEnvMinimaxKey?: boolean;
     noiseTier?: CompanionNoiseTier;
   }) {
-    const { emotion, voiceStyle, settings, isGameFullscreen, hasEnvDashscopeKey } = params;
+    const {
+      emotion,
+      voiceStyle,
+      settings,
+      isGameFullscreen,
+      hasEnvDashscopeKey,
+      hasEnvMinimaxKey,
+    } = params;
     // 档位可能在首句之后才解析出来，所以用可变变量而不是常量快照
     let activeNoiseTier = params.noiseTier;
     // 闭麦可能在本轮播报中途被按下，所以必须每次读取而不是启动时快照
@@ -1099,12 +1137,16 @@ class VoiceEngine {
       !settings.ttsEnabled ||
       settings.ttsMuted ||
       (isGameFullscreen && settings.muteInGame);
+    const isMinimax = (settings.ttsProvider ?? 'minimax') === 'minimax';
     const activeQwenKey = resolveActiveQwenApiKey(settings);
     const hasQwenKey = Boolean(activeQwenKey || hasEnvDashscopeKey);
+    const hasMinimaxKey = Boolean(settings.minimaxApiKey?.trim() || hasEnvMinimaxKey);
+    const hasActiveTtsKey = isMinimax ? hasMinimaxKey : hasQwenKey;
     const circuit = this.getQwenCircuitStatus(settings);
-    const canStreamQwen = () => !muted() && hasQwenKey && !circuit.broken;
-    const useWsPcm = () => canStreamQwen() && shouldUseQwenWsTts(settings.ttsModel);
+    const canStreamTts = () => !muted() && hasActiveTtsKey && !circuit.broken;
+    const useWsPcm = () => canStreamTts() && (isMinimax || shouldUseQwenWsTts(settings.ttsModel));
     const wantsDuplexWs = () =>
+      !isMinimax &&
       useWsPcm() &&
       !isTokenPlanApiKey(activeQwenKey) &&
       settings.qwenVoiceProfile === 'prod_31_flash' &&
@@ -1130,7 +1172,7 @@ class VoiceEngine {
       }
     };
 
-    const dynamic = settings.ttsVoiceId === E_VOICE;
+    const dynamic = !isMinimax && settings.ttsVoiceId === E_VOICE;
     let previousGap = .04;
     const runPerSentenceWsStream = (
       clean: string,
@@ -1143,7 +1185,9 @@ class VoiceEngine {
       const activePcmSession = pcmSession;
       const segmentGap = previousGap;
       if (dynamic) previousGap = /[？?。]$/.test(clean) ? .15 : /[！!]$/.test(clean) ? .09 : .055;
-      const segmentSettings = pace(settings, clean, overrideEmotion ?? emotion, overrideNoiseTier ?? activeNoiseTier);
+      const segmentSettings = isMinimax
+        ? settings
+        : pace(settings, clean, overrideEmotion ?? emotion, overrideNoiseTier ?? activeNoiseTier);
       const bufferedPcm: Array<{ samples: Float32Array; sampleRate: number }> = [];
       let turnToPlay = currentIdx === 0;
       let firstSentenceGapApplied = currentIdx === 0;
@@ -1158,7 +1202,7 @@ class VoiceEngine {
       };
 
       void runtimeBridge
-        .synthesizeQwenTtsStream(
+        .synthesizeTtsStream(
           {
             text: clean,
             emotion: overrideEmotion ?? emotion,
@@ -1227,7 +1271,7 @@ class VoiceEngine {
     ) => {
       if (overrideNoiseTier) activeNoiseTier = overrideNoiseTier;
       // 一键闭麦：按下后不再合成任何新句子
-      if (muted() || !canStreamQwen() || cancelled || failedStream || (!dynamic && chunkCount >= 6)) return;
+      if (muted() || !canStreamTts() || cancelled || failedStream || (!dynamic && chunkCount >= 6)) return;
       const clean = formatSpokenDeltaTextForTts(chunkText, overrideEmotion ?? emotion ?? 'energetic');
       if (!clean) return;
 
@@ -1365,7 +1409,14 @@ class VoiceEngine {
       finalVoiceStyle?: string,
       finalNoiseTier?: CompanionNoiseTier,
     ): Promise<{
-      mode: 'qwen_cached' | 'qwen_live' | 'browser_tts' | 'visual_only' | 'muted';
+      mode:
+        | 'minimax_cached'
+        | 'minimax_live'
+        | 'qwen_cached'
+        | 'qwen_live'
+        | 'browser_tts'
+        | 'visual_only'
+        | 'muted';
       error?: string;
       trippedCircuit?: boolean;
       circuitOpen?: boolean;
@@ -1376,7 +1427,7 @@ class VoiceEngine {
           return { mode: 'muted' };
         }
 
-        if (dynamic && !started && !failedStream && canStreamQwen()) {
+        if (dynamic && !started && !failedStream && canStreamTts()) {
           pushChunk(finalFullText, finalEmotion, finalVoiceStyle, finalNoiseTier);
           consumedLength = finalFullText.length;
         }
@@ -1435,7 +1486,7 @@ class VoiceEngine {
         }
 
         return {
-          mode: 'qwen_live',
+          mode: isMinimax ? 'minimax_live' : 'qwen_live',
           trippedCircuit,
           error: circuitError,
         };
@@ -1448,7 +1499,7 @@ class VoiceEngine {
   }
 
   /**
-   * Play speech using Qwen TTS with:
+   * Play speech using configured TTS provider (MiniMax Speech 2.8 default or Qwen TTS fallback) with:
    * - Local preset audio cache (0ms playback for cached scenes)
    * - Automatic quota/auth circuit-breaker falling back to free local Windows/browser neural voice
    * - Sentence-chunked 1-ahead fetch + AudioBuffer pre-decode pipeline
@@ -1463,7 +1514,14 @@ class VoiceEngine {
     isGameFullscreen?: boolean;
     noiseTier?: CompanionNoiseTier;
   }): Promise<{
-    mode: 'qwen_cached' | 'qwen_live' | 'browser_tts' | 'visual_only' | 'muted';
+    mode:
+      | 'minimax_cached'
+      | 'minimax_live'
+      | 'qwen_cached'
+      | 'qwen_live'
+      | 'browser_tts'
+      | 'visual_only'
+      | 'muted';
     error?: string;
     trippedCircuit?: boolean;
     circuitOpen?: boolean;
@@ -1486,10 +1544,13 @@ class VoiceEngine {
     const cleanWhole = formatSpokenDeltaTextForTts(text, emotion ?? 'energetic');
     if (!cleanWhole) return { mode: 'visual_only' };
 
-    const dynamic = settings.ttsVoiceId === E_VOICE;
+    const isMinimax = (settings.ttsProvider ?? 'minimax') === 'minimax';
+    const dynamic = !isMinimax && settings.ttsVoiceId === E_VOICE;
     const segments = dynamic ? ePhrases(cleanWhole) : [cleanWhole];
     const cacheWhole = cacheable && segments.length === 1;
-    const firstSettings = pace(settings, segments[0] ?? cleanWhole, emotion, noiseTier);
+    const firstSettings = isMinimax
+      ? settings
+      : pace(settings, segments[0] ?? cleanWhole, emotion, noiseTier);
     // For cacheable preset single-lines, check whole-line cache first for 0ms playback
     if (cacheWhole) {
       const wholeHit = await runtimeBridge.audioCacheGet(
@@ -1499,7 +1560,7 @@ class VoiceEngine {
         this.activePlaybackDepth += 1;
         try {
           await this.playAudioDataUrlWithLipSync(wholeHit, settings.ttsVolume, myGen);
-          return { mode: 'qwen_cached' };
+          return { mode: isMinimax ? 'minimax_cached' : 'qwen_cached' };
         } finally {
           this.activePlaybackDepth = Math.max(0, this.activePlaybackDepth - 1);
         }
@@ -1540,7 +1601,7 @@ class VoiceEngine {
                   emotion,
                   voiceStyle,
                   false,
-                  pace(settings, chunks[i + 1], emotion, noiseTier),
+                  isMinimax ? settings : pace(settings, chunks[i + 1], emotion, noiseTier),
                   true,
                   noiseTier,
                 ).then(
@@ -1571,7 +1632,15 @@ class VoiceEngine {
           currentDecodedPromise = nextChunk.decoded ? Promise.resolve(nextChunk.decoded) : null;
         }
 
-        return { mode: firstRes.cached ? 'qwen_cached' : 'qwen_live' };
+        return {
+          mode: firstRes.cached
+            ? isMinimax
+              ? 'minimax_cached'
+              : 'qwen_cached'
+            : isMinimax
+              ? 'minimax_live'
+              : 'qwen_live',
+        };
       } finally {
         this.activePlaybackDepth = Math.max(0, this.activePlaybackDepth - 1);
       }

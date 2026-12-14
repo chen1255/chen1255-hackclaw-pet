@@ -56,6 +56,8 @@ export type ToxicLevel = 'gentle' | 'normal' | 'spicy';
 
 export type QwenVoiceProfileId = 'train_30_plan' | 'prod_31_flash';
 
+export type TtsProvider = 'minimax' | 'qwen';
+
 export type VerificationStatus = 'verified' | 'unverified' | 'manual' | 'unavailable';
 
 export interface MapPasswordEntry {
@@ -227,6 +229,7 @@ export interface EnvKeyStatus {
   hasEnvDashscopeKey: boolean;
   hasEnvTokenPlanKey?: boolean;
   hasEnvPaygKey?: boolean;
+  hasEnvMinimaxKey?: boolean;
 }
 
 export interface DisplayInfo {
@@ -287,7 +290,12 @@ export interface UserSettings {
   disableThinking: boolean;
   dailyMessageLimit: number;
 
-  // Qwen TTS & ASR (Alibaba Cloud DashScope / Qianwen Token Plan)
+  // TTS Provider & MiniMax Speech 2.8 (default) / Qwen TTS & ASR (fallback)
+  ttsProvider: TtsProvider;
+  minimaxApiKey: string;
+  minimaxBaseUrl: string;
+  minimaxModel: string;
+  minimaxVoiceId: string;
   qwenVoiceProfile: QwenVoiceProfileId;
   dashscopeApiKey: string;
   dashscopeTokenPlanApiKey: string;
@@ -494,6 +502,11 @@ export interface TtsRequestPayload {
   > & {
     qwenVoiceProfile?: QwenVoiceProfileId;
     dashscopeTokenPlanApiKey?: string;
+    ttsProvider?: TtsProvider;
+    minimaxApiKey?: string;
+    minimaxBaseUrl?: string;
+    minimaxModel?: string;
+    minimaxVoiceId?: string;
     ttsSpeechRate?: number;
     ttsPitch?: number;
     ttsStylePreset?: 'natural' | 'lively' | 'cool' | 'sweet';
