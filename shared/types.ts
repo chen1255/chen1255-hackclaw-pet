@@ -213,6 +213,7 @@ export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant' | 'system';
   text: string;
+  ttsText?: string;
   emotion?: EmotionId;
   actionId?: ActionId;
   noiseTier?: CompanionNoiseTier;

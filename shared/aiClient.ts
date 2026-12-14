@@ -24,7 +24,14 @@ import {
   sanitizeVoicePrefix,
 } from './qwenProfile';
 import { isNonRetryableTtsError, shouldUseQwenWsTts } from './ttsError';
-export { shouldUseQwenWsTts };
+import {
+  MINIMAX_INTERJECTION_TAG_NAMES,
+  MINIMAX_TAG_COOLDOWN_TURNS,
+  ParalinguisticTagCooldown,
+  hasMinimaxInterjectionTag,
+  stripSpeechPerformanceTagsForQwen,
+} from './speechTags';
+export { shouldUseQwenWsTts, MINIMAX_TAG_COOLDOWN_TURNS, ParalinguisticTagCooldown };
 
 export const DEFAULT_QWEN_AUDIO_WS_URL = 'wss://cn-beijing.maas.qianwenaiapi.com/api-ws/v1/inference';
 
@@ -922,7 +929,7 @@ export async function callQwenAudioWsTts(
   const wsUrl = (payload.settings.ttsWsUrl || defaultWsUrl).trim();
   const model = (payload.settings.ttsModel || 'qwen-audio-3.1-tts-flash').trim();
   const voice = normalizeTtsVoiceForModel(payload.settings.ttsVoiceId || 'anyuqing_v3.1', model);
-  const cleanText = payload.text.trim().slice(0, 600);
+  const cleanText = stripSpeechPerformanceTagsForQwen(payload.text).slice(0, 600);
   const taskId = crypto.randomUUID();
 
   let handle: Awaited<ReturnType<QwenWsTtsPool['acquire']>>;
@@ -1160,7 +1167,7 @@ export async function callQwenAudioHttpTts(
     payload.settings.ttsVoiceId || 'qwen-audio-3.0-tts-plus-longlanlingying',
     model,
   );
-  const cleanText = payload.text.trim().slice(0, 600);
+  const cleanText = stripSpeechPerformanceTagsForQwen(payload.text).slice(0, 600);
   const buildBody = (targetVoice: string, includeInstruction: boolean) =>
     buildQwenAudioHttpTtsBody({
       text: cleanText,
@@ -1311,7 +1318,7 @@ export async function callQwenAudioHttpSseTtsStream(
     payload.settings.ttsVoiceId || 'qwen-audio-3.0-tts-plus-longlanlingying',
     model,
   );
-  const cleanText = payload.text.trim().slice(0, 600);
+  const cleanText = stripSpeechPerformanceTagsForQwen(payload.text).slice(0, 600);
   const buildBody = (targetVoice: string, includeInstruction: boolean) =>
     buildQwenAudioHttpTtsBody({
       text: cleanText,
@@ -1570,7 +1577,7 @@ export async function callQwenAudioWsTtsStream(
   const wsUrl = (payload.settings.ttsWsUrl || defaultWsUrl).trim();
   const model = (payload.settings.ttsModel || 'qwen-audio-3.1-tts-flash').trim();
   const voice = normalizeTtsVoiceForModel(payload.settings.ttsVoiceId || 'anyuqing_v3.1', model);
-  const cleanText = payload.text.trim().slice(0, 600);
+  const cleanText = stripSpeechPerformanceTagsForQwen(payload.text).slice(0, 600);
   const taskId = crypto.randomUUID();
 
   let handle: Awaited<ReturnType<QwenWsTtsPool['acquire']>>;
@@ -2028,7 +2035,7 @@ export async function createQwenAudioWsDuplexSession(
   return {
     pushText(text: string) {
       if (settled || finishRequested) return;
-      const clean = text.trim();
+      const clean = stripSpeechPerformanceTagsForQwen(text);
       if (!clean) return;
       resetInactivityTimer();
       pendingTexts.push(clean);
@@ -2075,7 +2082,7 @@ export async function callQwenTts(payload: TtsRequestPayload): Promise<{
     apiKey,
   );
   const voice = normalizeTtsVoiceForModel(payload.settings.ttsVoiceId || 'Cherry', model);
-  const cleanText = payload.text.trim().slice(0, 580);
+  const cleanText = stripSpeechPerformanceTagsForQwen(payload.text).slice(0, 580);
 
   const inputObj: Record<string, unknown> = {
     text: cleanText,
@@ -2706,19 +2713,42 @@ const MINIMAX_STRONG_INTERJECTION_TAGS: Partial<Record<EmotionId, string>> = {
 const QWEN_STRAY_AUDIO_TAG_RE =
   /\[(?:gasp|excited|giggles|mischievously|whispers|sighing|empathetic|snorts|tired|bored|amazed|laughing)[a-z\s]*\]/gi;
 
+const MINIMAX_INLINE_TAG_GLOBAL_RE = new RegExp(
+  `\\(\\s*(?:${MINIMAX_INTERJECTION_TAG_NAMES.join('|')})\\s*\\)`,
+  'gi',
+);
+
+export const defaultMinimaxTagCooldown = new ParalinguisticTagCooldown(MINIMAX_TAG_COOLDOWN_TURNS);
+
+export function resetMinimaxTagCooldown(): void {
+  defaultMinimaxTagCooldown.reset();
+}
+
 /**
  * Prepares spoken text for MiniMax Speech 2.8 right before synthesis without mutating UI text:
  * - Never injects Qwen `[tag]` strings (and strips any accidental ones).
- * - Converts mid-sentence hesitation ellipses `…` into `<#0.35#>` pause tags.
- * - Sparingly adds a single Speech 2.8 native parenthetical interjection tag only on strong emotions.
+ * - Clamps LLM-authored `<#x#>` pauses to `[0.15, 1.0]` seconds and converts mid-sentence `…` to `<#0.35#>`.
+ * - Preserves at most 1 native parenthetical interjection tag, or injects one sparingly respecting cooldown.
  */
 export function formatTextForMinimaxSpeech(
   text: string,
   emotion?: EmotionId,
   enableEmotionTags = true,
+  cooldown?: ParalinguisticTagCooldown,
 ): string {
   let out = text.replace(QWEN_STRAY_AUDIO_TAG_RE, '').trim();
-  if (!out) return '';
+  if (!out) {
+    cooldown?.recordTurn(false);
+    return '';
+  }
+
+  // Clamp any LLM-written pause durations to [0.15, 1.0] seconds (max 2 decimals)
+  out = out.replace(/<#(\d+(?:\.\d+)?)#>/g, (_whole, secStr: string) => {
+    const sec = Number(secStr);
+    if (!Number.isFinite(sec)) return '<#0.35#>';
+    const clamped = Math.max(0.15, Math.min(1.0, sec));
+    return `<#${Number(clamped.toFixed(2))}#>`;
+  });
 
   // Convert mid-sentence hesitation ellipses between speakable characters into <#0.35#>
   out = out.replace(
@@ -2730,22 +2760,47 @@ export function formatTextForMinimaxSpeech(
     .replace(/(<#\d+(?:\.\d+)?#>)(?:\s*<#\d+(?:\.\d+)?#>)+/g, '$1')
     .replace(/^(?:<#\d+(?:\.\d+)?#>\s*)+|(?:\s*<#\d+(?:\.\d+)?#>)+$/g, '');
 
+  // Keep at most 1 MiniMax native interjection tag per utterance
+  let seenInterjection = false;
+  out = out
+    .replace(MINIMAX_INLINE_TAG_GLOBAL_RE, (whole) => {
+      if (!seenInterjection) {
+        seenInterjection = true;
+        return whole;
+      }
+      return '';
+    })
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+
   const tag = emotion ? MINIMAX_STRONG_INTERJECTION_TAGS[emotion] : undefined;
-  const hasExistingParenTag = /\([a-z][a-z-]{1,20}\)/i.test(out);
+  const hasExistingParenTag =
+    hasMinimaxInterjectionTag(out) || /\([a-z][a-z-]{1,20}\)/i.test(out);
   const speakableCharCount = (
     out.replace(/<#\d+(?:\.\d+)?#>/g, '').match(/[\u4e00-\u9fa5A-Za-z0-9]/g) || []
   ).length;
 
+  if (hasExistingParenTag) {
+    cooldown?.recordTurn(true);
+    return out;
+  }
+
   if (
     enableEmotionTags &&
     tag &&
-    !hasExistingParenTag &&
     speakableCharCount >= 2 &&
     !out.startsWith('<#')
   ) {
-    out = `${tag}${out}`;
+    if (!cooldown || cooldown.canInjectTag()) {
+      cooldown?.recordTurn(true);
+      out = `${tag}${out}`;
+      return out;
+    }
+    cooldown.recordTurn(false);
+    return out;
   }
 
+  cooldown?.recordTurn(false);
   return out;
 }
 
@@ -2776,7 +2831,10 @@ export interface MinimaxT2aRequestBody {
   language_boost: 'Chinese';
 }
 
-export function buildMinimaxT2aRequestBody(payload: TtsRequestPayload): MinimaxT2aRequestBody {
+export function buildMinimaxT2aRequestBody(
+  payload: TtsRequestPayload,
+  options?: { cooldown?: ParalinguisticTagCooldown },
+): MinimaxT2aRequestBody {
   const model = resolveMinimaxTtsModel(payload.settings.minimaxModel, payload.noiseTier);
   const voiceId =
     (payload.settings.minimaxVoiceId || DEFAULT_MINIMAX_VOICE_ID).trim() || DEFAULT_MINIMAX_VOICE_ID;
@@ -2785,7 +2843,12 @@ export function buildMinimaxT2aRequestBody(payload: TtsRequestPayload): MinimaxT
     enableEmotion && !payload.suppressEmotionTags && payload.noiseTier !== 'S1_combat_brief';
 
   const rawText = payload.text.trim().slice(0, 2000);
-  const formattedText = formatTextForMinimaxSpeech(rawText, payload.emotion, enableInterjectionTag);
+  const formattedText = formatTextForMinimaxSpeech(
+    rawText,
+    payload.emotion,
+    enableInterjectionTag,
+    options?.cooldown,
+  );
   const mappedEmotion = mapEmotionToMinimax(payload.emotion, enableEmotion);
   const pitch = resolveMinimaxPitchSemitones(payload.emotion, payload.settings.ttsPitch);
   const speed = resolveMinimaxSpeed(
@@ -2856,7 +2919,12 @@ export async function callMinimaxTtsStream(
     return;
   }
 
-  const reqBody = buildMinimaxT2aRequestBody(payload);
+  const reqBody = buildMinimaxT2aRequestBody(
+    payload,
+    payload.suppressEmotionTags === undefined
+      ? { cooldown: defaultMinimaxTagCooldown }
+      : undefined,
+  );
   if (!reqBody.text) {
     onEvent({ type: 'done', ok: false, error: 'MiniMax TTS 输入文本为空' });
     return;

@@ -7,6 +7,13 @@ import type {
   VadTelemetry,
 } from '@shared/types';
 import { isTokenPlanApiKey, resolveActiveQwenApiKey } from '@shared/qwenProfile';
+import {
+  MINIMAX_TAG_COOLDOWN_TURNS,
+  ParalinguisticTagCooldown,
+  hasMinimaxInterjectionTag,
+  stripSpeechPerformanceTagsForDisplay,
+  stripSpeechPerformanceTagsForQwen,
+} from '@shared/speechTags';
 import { isNonRetryableTtsError, shouldUseQwenWsTts } from '@shared/ttsError';
 import { DELTA_FORCE_ASR_HOTWORDS } from '../data/gameKnowledge';
 import { SCENE_MATRIX, pickSceneLine } from '../data/scenes';
@@ -246,14 +253,24 @@ export function extractNextStreamableSentence(
     const isCommaPause = /[，,]/.test(ch);
     const isTilde = /[～~]/.test(ch);
 
+    if (!isTerminal && !isStrongExclaim && !isCommaPause && !isTilde) {
+      continue;
+    }
+
+    const candidate = remaining.slice(0, len).trim();
+    if (/<#[\d.]*$/.test(candidate) || /\(\s*[a-z-]{0,14}$/i.test(candidate)) {
+      continue;
+    }
+    const visibleText = stripSpeechPerformanceTagsForDisplay(candidate);
+    const visibleLen = [...visibleText].length;
+
     if (
-      (isStrongExclaim && len >= 5) ||
-      (isTerminal && len >= 8) ||
-      (isCommaPause && len >= 28) ||
-      (isTilde && len >= 12 && len < remaining.length)
+      (isStrongExclaim && visibleLen >= 5) ||
+      (isTerminal && visibleLen >= 8) ||
+      (isCommaPause && visibleLen >= 28) ||
+      (isTilde && visibleLen >= 12 && len < remaining.length)
     ) {
-      const candidate = remaining.slice(0, len).trim();
-      if (sanitizeTextForNaturalTts(candidate).length >= 4) {
+      if (sanitizeTextForNaturalTts(visibleText).length >= 4) {
         return {
           sentence: candidate,
           nextConsumed: safeOffset + len,
@@ -334,6 +351,7 @@ class VoiceEngine {
   // Circuit-breaker for Qwen TTS quota/arrearage/auth errors so we never keep hammering DashScope
   private qwenCircuitBrokenSig: string | null = null;
   private qwenCircuitReason: string | null = null;
+  private minimaxTagCooldown = new ParalinguisticTagCooldown(MINIMAX_TAG_COOLDOWN_TURNS);
 
   // PTT Recording state (AudioWorkletNode with fallback)
   private mediaStream: MediaStream | null = null;
@@ -363,6 +381,45 @@ class VoiceEngine {
   resetQwenCircuit() {
     this.qwenCircuitBrokenSig = null;
     this.qwenCircuitReason = null;
+  }
+
+  resetMinimaxTagCooldown() {
+    this.minimaxTagCooldown.reset();
+  }
+
+  private resolveMinimaxTurnTagSuppression(
+    text: string,
+    emotion: EmotionId | undefined,
+    settings: UserSettings,
+    noiseTier?: CompanionNoiseTier,
+    cacheable = false,
+  ): boolean {
+    if (cacheable || (settings.ttsProvider ?? 'minimax') !== 'minimax') {
+      return false;
+    }
+    if (hasMinimaxInterjectionTag(text)) {
+      this.minimaxTagCooldown.recordTurn(true);
+      return false;
+    }
+    const autoTagEligible =
+      settings.ttsEnableEmotionInstruction !== false &&
+      noiseTier !== 'S1_combat_brief' &&
+      Boolean(
+        emotion &&
+          (emotion === 'ecstatic' ||
+            emotion === 'sad' ||
+            emotion === 'empathetic' ||
+            emotion === 'smug' ||
+            emotion === 'happy' ||
+            emotion === 'annoyed'),
+      );
+    if (autoTagEligible) {
+      const allowed = this.minimaxTagCooldown.canInjectTag();
+      this.minimaxTagCooldown.recordTurn(allowed);
+      return !allowed;
+    }
+    this.minimaxTagCooldown.recordTurn(false);
+    return true;
   }
 
   isCurrentlySpeaking(): boolean {
@@ -1174,6 +1231,28 @@ class VoiceEngine {
 
     const dynamic = !isMinimax && settings.ttsVoiceId === E_VOICE;
     let previousGap = .04;
+    let turnTagDecisionDone = false;
+    let turnFirstChunkSuppressTags = false;
+    const resolveSegmentTagSuppression = (
+      currentIdx: number,
+      segText: string,
+      segEmotion?: EmotionId,
+      segTier?: CompanionNoiseTier,
+    ): boolean => {
+      if (currentIdx > 0) return true;
+      if (!turnTagDecisionDone) {
+        turnTagDecisionDone = true;
+        turnFirstChunkSuppressTags = this.resolveMinimaxTurnTagSuppression(
+          segText,
+          segEmotion,
+          settings,
+          segTier,
+          false,
+        );
+      }
+      return turnFirstChunkSuppressTags;
+    };
+
     const runPerSentenceWsStream = (
       clean: string,
       currentIdx: number,
@@ -1201,14 +1280,23 @@ class VoiceEngine {
         while (waiters.length > 0) waiters.shift()?.();
       };
 
+      const targetEmotion = overrideEmotion ?? emotion;
+      const targetTier = overrideNoiseTier ?? activeNoiseTier;
+      const suppressEmotionTags = resolveSegmentTagSuppression(
+        currentIdx,
+        clean,
+        targetEmotion,
+        targetTier,
+      );
+
       void runtimeBridge
         .synthesizeTtsStream(
           {
-            text: clean,
-            emotion: overrideEmotion ?? emotion,
+            text: isMinimax ? clean : stripSpeechPerformanceTagsForQwen(clean),
+            emotion: targetEmotion,
             voiceStyle: overrideVoiceStyle ?? voiceStyle,
-            noiseTier: overrideNoiseTier ?? activeNoiseTier,
-            suppressEmotionTags: currentIdx > 0,
+            noiseTier: targetTier,
+            suppressEmotionTags,
             settings: this.buildTtsSettingsPayload(segmentSettings),
           },
           (ev: StreamTtsEvent) => {
@@ -1272,7 +1360,8 @@ class VoiceEngine {
       if (overrideNoiseTier) activeNoiseTier = overrideNoiseTier;
       // 一键闭麦：按下后不再合成任何新句子
       if (muted() || !canStreamTts() || cancelled || failedStream || (!dynamic && chunkCount >= 6)) return;
-      const clean = formatSpokenDeltaTextForTts(chunkText, overrideEmotion ?? emotion ?? 'energetic');
+      const rawClean = formatSpokenDeltaTextForTts(chunkText, overrideEmotion ?? emotion ?? 'energetic');
+      const clean = isMinimax ? rawClean : stripSpeechPerformanceTagsForQwen(rawClean);
       if (!clean) return;
 
       if (!started) {
@@ -1349,13 +1438,20 @@ class VoiceEngine {
       }
 
       // HTTP TTS / non-WS models: fetch + pre-decode audio buffer concurrently
+      const targetEmotion = overrideEmotion ?? emotion;
+      const suppressTags = resolveSegmentTagSuppression(
+        currentIdx,
+        clean,
+        targetEmotion,
+        activeNoiseTier,
+      );
       const fetchAndDecodePromise = this.fetchOrCacheChunk(
         clean,
-        overrideEmotion ?? emotion,
+        targetEmotion,
         overrideVoiceStyle ?? voiceStyle,
         false,
         settings,
-        currentIdx > 0,
+        suppressTags,
         activeNoiseTier,
       ).then(async (res) => {
         if (!res.ok || !res.audioDataUrl) return { res, decoded: null as AudioBuffer | null };
@@ -1541,10 +1637,11 @@ class VoiceEngine {
     this.stopSpeaking();
     const myGen = this.speakGeneration;
 
-    const cleanWhole = formatSpokenDeltaTextForTts(text, emotion ?? 'energetic');
+    const rawWhole = formatSpokenDeltaTextForTts(text, emotion ?? 'energetic');
+    const isMinimax = (settings.ttsProvider ?? 'minimax') === 'minimax';
+    const cleanWhole = isMinimax ? rawWhole : stripSpeechPerformanceTagsForQwen(rawWhole);
     if (!cleanWhole) return { mode: 'visual_only' };
 
-    const isMinimax = (settings.ttsProvider ?? 'minimax') === 'minimax';
     const dynamic = !isMinimax && settings.ttsVoiceId === E_VOICE;
     const segments = dynamic ? ePhrases(cleanWhole) : [cleanWhole];
     const cacheWhole = cacheable && segments.length === 1;
@@ -1570,6 +1667,10 @@ class VoiceEngine {
     const chunks = dynamic ? segments : cacheable ? [cleanWhole] : splitIntoSpeakChunks(cleanWhole);
     if (chunks.length === 0) return { mode: 'visual_only' };
 
+    const firstChunkSuppressTags = isMinimax
+      ? this.resolveMinimaxTurnTagSuppression(cleanWhole, emotion, settings, noiseTier, cacheWhole)
+      : false;
+
     // Kick off first chunk immediately; prefetch & pre-decode next chunk 1-ahead once first succeeds
     const firstRes = await this.fetchOrCacheChunk(
       chunks[0],
@@ -1577,7 +1678,7 @@ class VoiceEngine {
       voiceStyle,
       cacheWhole,
       firstSettings,
-      false,
+      firstChunkSuppressTags,
       noiseTier,
     );
     if (myGen !== this.speakGeneration) {
@@ -1776,8 +1877,9 @@ class VoiceEngine {
     speechPitch = 1.0,
     stylePreset: 'natural' | 'lively' | 'cool' | 'sweet' = 'natural',
   ) {
+    const cleanText = stripSpeechPerformanceTagsForQwen(text) || text;
     try {
-      const utter = new SpeechSynthesisUtterance(text);
+      const utter = new SpeechSynthesisUtterance(cleanText);
       utter.lang = 'zh-CN';
       utter.volume = Math.max(0, Math.min(1, volume));
       try {
@@ -1817,12 +1919,12 @@ class VoiceEngine {
       utter.rate = Math.max(0.8, Math.min(1.18, emoRate * rateMul * presetRateBias));
       utter.pitch = Math.max(0.8, Math.min(1.2, emoPitch * basePitch));
 
-      utter.onstart = () => this.runVisualLipSyncPulse(text.length, false);
+      utter.onstart = () => this.runVisualLipSyncPulse(cleanText.length, false);
       utter.onend = () => this.stopSpeaking();
       utter.onerror = () => this.stopSpeaking();
       window.speechSynthesis.speak(utter);
     } catch {
-      this.runVisualLipSyncPulse(text.length);
+      this.runVisualLipSyncPulse(cleanText.length);
     }
   }
 

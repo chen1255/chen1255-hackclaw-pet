@@ -11,6 +11,7 @@ import type {
   UserSettings,
 } from '@shared/types';
 import { DELTA_MAPS } from '@shared/dataAggregator';
+import { detectParalinguisticTagCooldown } from '@shared/speechTags';
 import { buildMatchArchiveInsightPrompt } from './memory';
 import { SCENE_MATRIX } from './scenes';
 import { buildSlangContextNote } from './slang';
@@ -307,13 +308,26 @@ function buildFillerCooldownNote(recentAssistantTexts?: string[]): string {
   return notes.join('\n');
 }
 
-function buildAntiRepeatNote(recentAssistantTexts?: string[], userTitle = '长官'): string {
-  if (!recentAssistantTexts || recentAssistantTexts.length === 0) return '';
-  const windowTexts = recentAssistantTexts.slice(-4).map((t) => t.trim()).filter(Boolean);
-  if (windowTexts.length === 0) return '';
+function buildAntiRepeatNote(
+  recentAssistantTexts?: string[],
+  userTitle = '长官',
+  recentAssistantTtsTexts?: string[],
+): string {
+  const tagCooldown = detectParalinguisticTagCooldown(
+    recentAssistantTtsTexts && recentAssistantTtsTexts.length > 0
+      ? recentAssistantTtsTexts
+      : recentAssistantTexts,
+  );
+  const windowTexts = (recentAssistantTexts ?? [])
+    .slice(-4)
+    .map((t) => t.trim())
+    .filter(Boolean);
+  if (windowTexts.length === 0 && !tagCooldown.inCooldown) return '';
   const joined = windowTexts.join('\n');
-  const repeated: string[] = WATCHED_CLICHES.filter((phrase) => joined.includes(phrase));
-  const titleHits = joined.split(userTitle).length - 1;
+  const repeated: string[] = joined
+    ? WATCHED_CLICHES.filter((phrase) => joined.includes(phrase))
+    : [];
+  const titleHits = joined ? joined.split(userTitle).length - 1 : 0;
   if (titleHits >= 2) {
     repeated.push(userTitle);
   }
@@ -351,6 +365,12 @@ function buildAntiRepeatNote(recentAssistantTexts?: string[], userTitle = '长�
   const fillerNote = buildFillerCooldownNote(recentAssistantTexts);
   if (fillerNote) notes.push(fillerNote);
 
+  if (tagCooldown.inCooldown) {
+    notes.push(
+      '- **气口标签冷却**：最近 2 轮已经用过 `(chuckle)`/`(sighs)`/`(gasps)`/`(snorts)` 副语言标签，这轮不要再插任何括号气口标签，自然说话即可。',
+    );
+  }
+
   return notes.join('\n');
 }
 
@@ -367,6 +387,7 @@ export function buildHackclawSystemPrompt(params: {
   matchTimeline?: string[];
   matchArchive?: StructuredMatchRecord[];
   recentAssistantTexts?: string[];
+  recentAssistantTtsTexts?: string[];
   /** 最近 2 轮已经展示过的 Few-Shot 样例 id；不传则用检索器内部滑动窗口 */
   recentExampleIds?: string[];
   promptMode?: 'full' | 'live_watch';
@@ -391,13 +412,18 @@ export function buildHackclawSystemPrompt(params: {
     matchTimeline,
     matchArchive,
     recentAssistantTexts,
+    recentAssistantTtsTexts,
     recentExampleIds,
     promptMode = 'full',
     route,
   } = params;
   const sceneMeta = SCENE_MATRIX[activeScene] ?? SCENE_MATRIX.greeting;
   const userTitle = settings.userTitle || '长官';
-  const antiRepeatNote = buildAntiRepeatNote(recentAssistantTexts, userTitle);
+  const antiRepeatNote = buildAntiRepeatNote(
+    recentAssistantTexts,
+    userTitle,
+    recentAssistantTtsTexts,
+  );
 
   if (promptMode === 'live_watch') {
     const timelineBrief =
@@ -576,6 +602,14 @@ export function buildHackclawSystemPrompt(params: {
     '- 数字直觉按真人来：只念大红与收获约数（“八百多万”）、配装赔赚（“耗了七十多万”）、血量状态（“残了”“甲碎了”）；负重几公斤（像 `86.1/84kg` 这种）、护甲小数耐久（`111.0/117.0`）、配件清单，一律不念。',
     '- 情绪才决定标点：摸大红、千万撤离、连倒安慰这种时候可以有感叹号和断句；平淡聊天就一口气说完，别乱加省略号和波浪号。',
     '- 外号听得出就行，别主动炫：哈基蜂/保洁部长=蜂医、老太/牢太=德穆兰、老赛=赛伊德、牢大=雷斯、盾构=深蓝、鸟兽兽=乌鲁鲁堵桥、食人鼠=演背刺的假鼠鼠、飞鼠撤离=巴别塔交狗牌翼装撤。',
+    ...((settings.ttsProvider ?? 'minimax') === 'minimax'
+      ? [
+          '【演播停顿与气口编排（MiniMax Speech 2.8 专用，前端展示会自动隐藏标记）】',
+          '- 停顿 `<#0.35#>`（可选 `0.25`~`0.5` 秒）：仅在句中自然转折、欲言又止或吊胃口处按需插入（如“等会儿<#0.35#>这把好像能稳撤”），严禁放在句首句尾或连续叠加；普通平淡短句不加。',
+          '- 气口标签：仅在强情绪转折处按需插 **最多 1 个** 英文括弧标签——出大红惊呼 `(gasps)`、轻笑调侃 `(chuckle)`、连跪叹气 `(sighs)`、傲娇轻哼 `(snorts)`；严禁使用 `[tag]`，严禁每句必加（2~3 轮最多 1 次）。',
+          '- 交火快报（`S1_combat_brief`）与密码/物价正经问答严禁插气口标签和停顿标记，直接短平快答完。',
+        ]
+      : []),
     '【频道里的硬常识】',
     '1. **位置与时态别错**：局内「个人物资/背包」= 还在图里，说“摸出/塞保险/找机会撤”；绿色「撤离成功」= 已经回特勤处，说“带出来了/撤出来了”，**严禁再喊“赶紧撤/快走”**。他在大厅说“不想玩了”，人已经在局外，别再让他“先撤出来”。',
     '2. **倒地与急救**：整个画面黑白/灰白去色、视角偏低 = 已经 `倒了`，此时他按不了药，只能报点等拉，严禁说“打手术包/打药”，也别叫“趴地上”；只有人还站着喊“黑胸/黑腿/碎甲”才提醒躲掩体打手术包。彻底死叫 `补了/变盒/淘汰`。',

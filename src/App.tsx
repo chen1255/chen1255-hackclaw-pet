@@ -33,6 +33,7 @@ import {
   normalizeTtsVoiceForModel,
   resolveActiveQwenApiKey,
 } from '@shared/qwenProfile';
+import { stripSpeechPerformanceTagsForDisplay } from '@shared/speechTags';
 import { SCENE_MATRIX, pickSceneLine } from './data/scenes';
 import { DEFAULT_SLANG_DICTIONARY } from './data/slang';
 import { DEFAULT_STREAMER_QUOTES, renderQuoteDelivery } from './data/streamerQuotes';
@@ -1152,7 +1153,7 @@ export const App: React.FC = () => {
             }
             if (meta?.noiseTier) streamedNoiseTier = meta.noiseTier;
             if (partial) {
-              setStreamingText(partial);
+              setStreamingText(stripSpeechPerformanceTagsForDisplay(partial, true));
               if (holdForCue() || quickMutedRef.current) return;
               while (true) {
                 const next = extractNextStreamableSentence(partial, streamConsumedLen);
@@ -1191,6 +1192,7 @@ export const App: React.FC = () => {
           ...Object.values(reply.match_detail ?? {}).filter(v => typeof v === "string")].join(" ");
         const positiveOutcome = reply.battle_outcome === "red_loot" || reply.battle_outcome === "extract_success";
 
+        const displayText = stripSpeechPerformanceTagsForDisplay(reply.text) || reply.text.trim();
         let archivedRecordForReflect: StructuredMatchRecord | null = null;
         if (reply.battle_outcome) {
           const outcome = reply.battle_outcome;
@@ -1209,14 +1211,14 @@ export const App: React.FC = () => {
           } else if (outcome === "red_loot") {
             nextAction = nextAction === "takeoff" ? "takeoff" : "cheer_coins";
           }
-          const detail = extractMatchDetailFallback(reply.text, reply.match_detail);
+          const detail = extractMatchDetailFallback(displayText, reply.match_detail);
           const recordTs = Date.now();
           const newRecord: StructuredMatchRecord = {
             id: makeId('raid'),
             date: today,
             outcome,
             ...detail,
-            summary: reply.text.replace(/\s+/g, ' ').trim().slice(0, 60),
+            summary: displayText.replace(/\s+/g, ' ').trim().slice(0, 60),
             timestamp: recordTs,
           };
           archivedRecordForReflect = newRecord;
@@ -1247,10 +1249,10 @@ export const App: React.FC = () => {
           reply.battle_outcome === 'heavy_loss'
         ) {
           matchTimelineRef.current = [];
-        } else if (imageDataUrl && reply.text.trim()) {
+        } else if (imageDataUrl && displayText.trim()) {
           const d = new Date();
           const hhmm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-          const compact = reply.text.replace(/\s+/g, ' ').trim().slice(0, 42);
+          const compact = displayText.replace(/\s+/g, ' ').trim().slice(0, 42);
           matchTimelineRef.current = [
             ...matchTimelineRef.current.slice(-4),
             { at: Date.now(), note: `${hhmm} ${compact}` },
@@ -1261,12 +1263,12 @@ export const App: React.FC = () => {
         setActiveEmotion(nextEmotion);
         const newClip = nextAction === "hug_red_loot" || nextAction === "rat_crouch" ||
           nextAction === "swipe_card" || nextAction === "overweight_waddle" || nextAction === "drop_bag_sprint" ? nextAction : null;
-        const special = newClip ?? (reply.battle_outcome || isAutoWatch || imageDataUrl ? null : pickCompanionClip(userText, reply.text, nextAction));
+        const special = newClip ?? (reply.battle_outcome || isAutoWatch || imageDataUrl ? null : pickCompanionClip(userText, displayText, nextAction));
         if (nextAction === 'harmonica' || nextAction === 'heal_medkit') nextAction = 'wave';
         const canCelebrate = nextScene !== "loss_streak" && (!reply.battle_outcome || positiveOutcome);
         const shake = !special && canCelebrate && (nextAction === "jiahao_shake" || nextAction === "gun_shake" ||
           (!reply.battle_outcome && reply.noise_tier !== "S1_combat_brief" &&
-           !["worried", "sad", "empathetic", "quiet"].includes(nextEmotion) && isGunShakeBanter(userText + " " + reply.text)));
+           !["worried", "sad", "empathetic", "quiet"].includes(nextEmotion) && isGunShakeBanter(userText + " " + displayText)));
         const jiahao = shake && nextAction === "jiahao_shake";
         const pose: ActionId = special ?? (nextAction === "jiahao_shake" || nextAction === "gun_shake"
           ? (shake ? "gun_shake" : "wave") : nextAction);
@@ -1296,7 +1298,8 @@ export const App: React.FC = () => {
         const botMsg: ChatMessage = {
           id: makeId('a'),
           role: 'assistant',
-          text: reply.text,
+          text: displayText,
+          ...(reply.text !== displayText ? { ttsText: reply.text } : {}),
           emotion: nextEmotion,
           actionId: pose,
           noiseTier: reply.noise_tier ?? streamedNoiseTier,
@@ -1378,10 +1381,14 @@ export const App: React.FC = () => {
             )
             .then((res) => {
               if (res.trippedCircuit) {
+                const ttsLabel =
+                  (nextSettingsForTurn.ttsProvider ?? 'minimax') === 'minimax'
+                    ? 'MiniMax 语音'
+                    : '千问语音';
                 showToast(
                   res.mode === 'browser_tts'
-                    ? '千问语音额度已用完或受限，已自动熔断停止调用，并切至免费本地语音'
-                    : `千问语音已自动熔断（停止继续请求）：${res.error || '请检查额度/Key'}`,
+                    ? `${ttsLabel}额度已用完或受限，已自动熔断停止调用，并切至免费本地语音`
+                    : `${ttsLabel}已自动熔断（停止继续请求）：${res.error || '请检查额度/Key'}`,
                 );
               }
             });
@@ -1838,7 +1845,7 @@ export const App: React.FC = () => {
             onToggleLiveWatch={handleToggleLiveWatch}
             onToggleHandsFreeVoice={handleToggleHandsFreeVoice}
             onReplayMessageVoice={(msg) =>
-              speakLine(msg.text, msg.emotion || 'energetic', undefined, false)
+              speakLine(msg.ttsText || msg.text, msg.emotion || 'energetic', undefined, false)
             }
             onRefreshPasswords={() => refreshPasswords('manual')}
             onSaveManualPassword={handleSaveManualPassword}

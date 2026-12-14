@@ -3,11 +3,13 @@ import type { CompanionNoiseTier, EmotionId } from '../shared/types';
 import {
   MINIMAX_DELTA_PRONUNCIATION_DICT,
   MINIMAX_SPEECH_28_SUPPORTED_EMOTIONS,
+  ParalinguisticTagCooldown,
   buildMinimaxT2aRequestBody,
   callMinimaxTts,
   callMinimaxTtsStream,
   formatTextForMinimaxSpeech,
   mapEmotionToMinimax,
+  resetMinimaxTagCooldown,
   resolveMinimaxPitchSemitones,
   resolveMinimaxSpeed,
   resolveMinimaxTtsModel,
@@ -17,10 +19,20 @@ import {
   normalizeTtsModelForKey,
   normalizeTtsVoiceForModel,
 } from '../shared/qwenProfile';
+import {
+  MINIMAX_TAG_COOLDOWN_TURNS,
+  detectParalinguisticTagCooldown,
+  stripSpeechPerformanceTagsForDisplay,
+  stripSpeechPerformanceTagsForQwen,
+} from '../shared/speechTags';
 import { isNonRetryableTtsError, isQuotaExhaustedTtsError } from '../shared/ttsError';
-import { DEFAULT_SETTINGS } from '../src/services/defaults';
+import { buildHackclawSystemPrompt } from '../src/data/persona';
+import { DEFAULT_SLANG_DICTIONARY } from '../src/data/slang';
+import { DEFAULT_SETTINGS, createEmptyDailyMemory } from '../src/services/defaults';
+import { detectFirstSentence } from '../src/services/orchestrator';
 import {
   buildTtsCacheKey,
+  extractNextStreamableSentence,
   formatSpokenDeltaTextForTts,
   sanitizeTextForNaturalTts,
   smoothLowEmotionPausesForTts,
@@ -353,5 +365,162 @@ describe('MiniMax speech-2.8-hd Default Integration & Protocol Compliance', () =
         delete process.env.MINIMAX_API_KEY;
       }
     }
+  });
+
+  it('enforces 3-turn cooldown across consecutive happy turns and counts LLM inline tags', () => {
+    expect(MINIMAX_TAG_COOLDOWN_TURNS).toBe(3);
+
+    const cooldown = new ParalinguisticTagCooldown(3);
+    const t1 = formatTextForMinimaxSpeech('这把稳了，直接去撤离点。', 'happy', true, cooldown);
+    expect(t1).toContain('(chuckle)');
+
+    const t2 = formatTextForMinimaxSpeech('前面箱子我先摸一下。', 'happy', true, cooldown);
+    expect(t2).not.toContain('(chuckle)');
+
+    const t3 = formatTextForMinimaxSpeech('包里装满了，走吧。', 'happy', true, cooldown);
+    expect(t3).not.toContain('(chuckle)');
+
+    const t4 = formatTextForMinimaxSpeech('哈哈，今天手感真不错！', 'happy', true, cooldown);
+    expect(t4).toContain('(chuckle)');
+
+    // LLM inline tag also starts the cooldown window without duplicating the tag
+    const inlineCooldown = new ParalinguisticTagCooldown(3);
+    const inlineT1 = formatTextForMinimaxSpeech('这波赚麻了(chuckle)！', 'happy', true, inlineCooldown);
+    expect(inlineT1.match(/\(chuckle\)/g)?.length ?? 0).toBe(1);
+    const inlineT2 = formatTextForMinimaxSpeech('下把继续冲！', 'happy', true, inlineCooldown);
+    expect(inlineT2).not.toContain('(chuckle)');
+  });
+
+  it('enforces server-side cooldown across consecutive callMinimaxTtsStream happy calls', async () => {
+    resetMinimaxTagCooldown();
+    const prevFetch = globalThis.fetch;
+    const prevKey = process.env.MINIMAX_API_KEY;
+    process.env.MINIMAX_API_KEY = 'test-minimax-key';
+
+    const sentTexts: string[] = [];
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (typeof init?.body === 'string') {
+        const parsed = JSON.parse(init.body) as { text?: string };
+        sentTexts.push(parsed.text ?? '');
+      }
+      const sseBody =
+        'data: {"data":{"audio":"00000000","status":1},"base_resp":{"status_code":0,"status_msg":"success"}}\n\n' +
+        'data: {"data":{"audio":"","status":2},"base_resp":{"status_code":0,"status_msg":"success"}}\n\n';
+      return new Response(sseBody, {
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream' },
+      });
+    }) as typeof fetch;
+
+    try {
+      const payloads = [
+        '刚开局手感不错呀。',
+        '再摸个保险箱试试。',
+        '这局稳得很，继续走。',
+      ];
+      for (const text of payloads) {
+        const events: string[] = [];
+        await callMinimaxTtsStream(
+          {
+            text,
+            emotion: 'happy',
+            suppressEmotionTags: undefined,
+            settings: {
+              ...DEFAULT_SETTINGS,
+              ttsProvider: 'minimax',
+              minimaxModel: 'speech-2.8-hd',
+              minimaxVoiceId: 'female-shaonv',
+            },
+          },
+          (ev) => events.push(ev.type),
+        );
+        expect(events).toContain('chunk');
+        expect(events).toContain('done');
+      }
+
+      expect(sentTexts).toHaveLength(3);
+      expect(sentTexts[0]).toContain('(chuckle)');
+      expect(sentTexts[1]).not.toContain('(chuckle)');
+      expect(sentTexts[2]).not.toContain('(chuckle)');
+    } finally {
+      globalThis.fetch = prevFetch;
+      if (prevKey !== undefined) {
+        process.env.MINIMAX_API_KEY = prevKey;
+      } else {
+        delete process.env.MINIMAX_API_KEY;
+      }
+      resetMinimaxTagCooldown();
+    }
+  });
+
+  it('strips performance tags for display/streaming and converts pauses for Qwen', () => {
+    expect(stripSpeechPerformanceTagsForDisplay('等会儿<#0.35#>我看看(chuckle)这包不错')).toBe(
+      '等会儿…我看看这包不错',
+    );
+    expect(stripSpeechPerformanceTagsForDisplay('等会儿<#0.', true)).toBe('等会儿');
+    expect(stripSpeechPerformanceTagsForDisplay('等会儿(chuc', true)).toBe('等会儿');
+
+    const qwenText = stripSpeechPerformanceTagsForQwen('等会儿<#0.35#>我看看(chuckle)这包不错');
+    expect(qwenText).toBe('等会儿，我看看这包不错');
+    expect(qwenText).not.toContain('(chuckle)');
+    expect(qwenText).not.toContain('<#0.35#>');
+  });
+
+  it('preserves valid LLM tags, clamps pause durations, and deduplicates multiple paren tags', () => {
+    const kept = formatTextForMinimaxSpeech('等会儿<#0.4#>让我看看(chuckle)好东西。', 'happy', true);
+    expect(kept).toContain('<#0.4#>');
+    expect(kept).toContain('(chuckle)');
+
+    const clamped = formatTextForMinimaxSpeech('快停<#9.5#>等等<#0.02#>好了。', 'quiet', true);
+    expect(clamped).toContain('<#1#>');
+    expect(clamped).toContain('<#0.15#>');
+    expect(clamped).not.toContain('<#9.5#>');
+    expect(clamped).not.toContain('<#0.02#>');
+
+    const deduped = formatTextForMinimaxSpeech('哎呀(chuckle)真行(sighs)算了。', 'smug', true);
+    const parenTags = deduped.match(/\([a-z-]+\)/gi) ?? [];
+    expect(parenTags).toHaveLength(1);
+    expect(parenTags[0]).toBe('(chuckle)');
+  });
+
+  it('includes MiniMax choreography rules only for minimax provider and injects cooldown note', () => {
+    expect(detectParalinguisticTagCooldown(['(chuckle)这把赚麻了'])).toEqual({
+      inCooldown: true,
+      recentHits: 1,
+    });
+
+    const minimaxPrompt = buildHackclawSystemPrompt({
+      settings: { ...DEFAULT_SETTINGS, ttsProvider: 'minimax' },
+      activeScene: 'in_game',
+      activeEmotion: 'happy',
+      battleMemory: createEmptyDailyMemory(),
+      userText: '这把去哪摸金',
+      slangDictionary: DEFAULT_SLANG_DICTIONARY,
+      recentAssistantTtsTexts: ['(chuckle)这把赚麻了'],
+    });
+    expect(minimaxPrompt).toContain('<#0.35#>');
+    expect(minimaxPrompt).toContain('气口标签冷却');
+
+    const qwenPrompt = buildHackclawSystemPrompt({
+      settings: { ...DEFAULT_SETTINGS, ttsProvider: 'qwen' },
+      activeScene: 'in_game',
+      activeEmotion: 'happy',
+      battleMemory: createEmptyDailyMemory(),
+      userText: '这把去哪摸金',
+      slangDictionary: DEFAULT_SLANG_DICTIONARY,
+    });
+    expect(qwenPrompt).not.toContain('<#0.35#>');
+  });
+
+  it('waits for visible sentence length rather than splitting prematurely on tags', () => {
+    expect(detectFirstSentence('(chuckle)嗨！')).toBeNull();
+    const first = detectFirstSentence('(chuckle)等会儿，我先帮你架着点位！再往前推。');
+    expect(first).not.toBeNull();
+    expect(first!.sentence).toContain('(chuckle)等会儿，我先帮你架着点位！');
+
+    expect(extractNextStreamableSentence('(chuckle)嗨！', 0)).toBeNull();
+    const next = extractNextStreamableSentence('(chuckle)等会儿，我先帮你架着点位！再往前推。', 0);
+    expect(next).not.toBeNull();
+    expect(next!.sentence).toContain('(chuckle)等会儿，我先帮你架着点位！');
   });
 });

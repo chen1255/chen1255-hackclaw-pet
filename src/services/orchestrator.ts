@@ -19,6 +19,7 @@ import type {
 } from '@shared/types';
 import { DELTA_MAPS } from '@shared/dataAggregator';
 import { resolveActiveQwenApiKey } from '@shared/qwenProfile';
+import { stripSpeechPerformanceTagsForDisplay } from '@shared/speechTags';
 import { buildHackclawSystemPrompt, filterInputSafety, filterOutputSafety } from '../data/persona';
 import { detectExplainIntent, detectSlangInText } from '../data/slang';
 import {
@@ -1399,14 +1400,21 @@ export function detectFirstSentence(partialText: string): { sentence: string; ne
     const isStrongExclaim = /[！？!?]/.test(ch);
     const isCommaPause = /[，,]/.test(ch);
     const isTilde = /[～~]/.test(ch);
+    if (!isTerminal && !isStrongExclaim && !isCommaPause && !isTilde) {
+      continue;
+    }
+    const candidate = partialText.slice(0, len).trim();
+    if (/<#[\d.]*$/.test(candidate) || /\(\s*[a-z-]{0,14}$/i.test(candidate)) {
+      continue;
+    }
+    const visibleLen = [...stripSpeechPerformanceTagsForDisplay(candidate)].length;
     if (
-      (isStrongExclaim && len >= 5) ||
-      (isTerminal && len >= 8) ||
-      (isCommaPause && len >= 16) ||
-      (isTilde && len >= 12 && len < partialText.length)
+      (isStrongExclaim && visibleLen >= 5) ||
+      (isTerminal && visibleLen >= 8) ||
+      (isCommaPause && visibleLen >= 16) ||
+      (isTilde && visibleLen >= 12 && len < partialText.length)
     ) {
-      const candidate = partialText.slice(0, len).trim();
-      if ([...candidate].length >= 4) {
+      if (visibleLen >= 4) {
         return { sentence: candidate, nextConsumed: len };
       }
     }
@@ -1597,6 +1605,10 @@ async function resolveTurn(params: Parameters<typeof sendHackclawMessage>[0]): P
     .filter((m) => m.role === 'assistant' && !m.isDemo && m.text.trim())
     .slice(-4)
     .map((m) => m.text.trim());
+  const recentAssistantTtsTexts = ctx.recentMessages
+    .filter((m) => m.role === 'assistant' && !m.isDemo && (m.ttsText || m.text).trim())
+    .slice(-4)
+    .map((m) => (m.ttsText || m.text).trim());
 
   // Step 2: Build system prompt (including live verified password, map RAG, streamer quotes, memory & match timeline)
   const injectedTools = new Set<string>();
@@ -1614,6 +1626,7 @@ async function resolveTurn(params: Parameters<typeof sendHackclawMessage>[0]): P
     matchTimeline: ctx.matchTimeline,
     matchArchive: ctx.matchArchive,
     recentAssistantTexts,
+    recentAssistantTtsTexts,
     promptMode: visionMode === 'live_watch' ? 'live_watch' : 'full',
     route,
   });

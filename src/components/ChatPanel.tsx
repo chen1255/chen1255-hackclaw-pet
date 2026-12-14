@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { resolveActiveQwenApiKey } from '@shared/qwenProfile';
+import { stripSpeechPerformanceTagsForDisplay } from '@shared/speechTags';
 import type {
   ChatMessage,
   DailyBattleMemory,
@@ -210,7 +211,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
                   className="chat-img-preview"
                 />
               )}
-              <div>{msg.text}</div>
+              <div>{stripSpeechPerformanceTagsForDisplay(msg.text)}</div>
             </div>
             <div className="chat-meta-line">
               <span>
@@ -243,7 +244,9 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
               className="chat-bubble"
               style={{ color: streamingText ? 'var(--text-primary)' : 'var(--text-secondary)' }}
             >
-              {streamingText || '破译器接入信号中……'}
+              {streamingText
+                ? stripSpeechPerformanceTagsForDisplay(streamingText, true)
+                : '破译器接入信号中……'}
             </div>
           </div>
         )}
