@@ -194,11 +194,11 @@ export function useLiveScreenWatch({
         const fullscreenTight = Boolean(gameStatus.isForegroundFullscreen);
         const promptText =
           mode === 'settlement'
-            ? '（检测到疑似对局结算画面）判断是已撤离成功还是撤离失败/淘汰，注意这是赛后已结束界面，只用已完成时态短评（绝不说“赶紧撤”）。'
+            ? '（检测到疑似对局结算画面）只有清晰看清绿标「撤离成功」或红标「撤离失败/淘汰者」时，才用已完成时态短评（绝不说“赶紧撤”）。若画面模糊、过暗、文字看不清、并非结算页或分不清绿撤还是红淘汰，一律静默返回 {"noise_tier":"S0_silent","silent":true,"emotion":"quiet","action_id":"headphones","text":"","need_tts":false}，严禁输出“看不清/先不下结论/不做评价/是绿撤还是红淘汰”。'
             : mode === 'auto'
               ? fullscreenTight
-                ? '（伴看抓帧·全屏交火收紧）只允许两种输出：① 交火/倒地/守撤离点/跑图/听脚步/加载 → 一律静默 {"noise_tier":"S0_silent","silent":true,...}；② 确实在报点或打开背包出大红 → 只给 ≤12 字的极短一句（S1_combat_brief / S2_loot_highlight）。**严禁长闲聊、严禁安慰说教、严禁反问、严禁久玩/熬夜提醒**。'
-                : '（伴看抓帧）先判场景层级：第一人称交火/倒地/守撤离点倒计时/跑图/加载或局外装备价值仓库一律静默 silent:true；但若打开局内「个人物资」背包出大红（见本局收获+红品）或赛后结算，必须开口说一句短人话。'
+                ? '（伴看抓帧·全屏交火收紧）只允许两种输出：① 交火/倒地/守撤离点/跑图/听脚步/加载或画面模糊看不清无法确认 → 一律静默 {"noise_tier":"S0_silent","silent":true,"emotion":"quiet","action_id":"headphones","text":"","need_tts":false}；② 确实在报点或打开背包出大红 → 只给 ≤12 字的极短一句（S1_combat_brief / S2_loot_highlight）。**严禁长闲聊、严禁安慰说教、严禁反问、严禁久玩/熬夜提醒、严禁输出“看不清/先不下结论/不做评价”**。'
+                : '（伴看抓帧）先判场景层级：第一人称交火/倒地/守撤离点倒计时/跑图/加载、局外装备价值仓库，或画面模糊看不清、难以分辨是否结算/出红时一律静默 {"noise_tier":"S0_silent","silent":true,"emotion":"quiet","action_id":"headphones","text":"","need_tts":false}（严禁说出“看不清/先不下结论/不做评价/是绿撤还是红淘汰”）；仅当清晰看见局内「个人物资」背包出大红（见本局收获+红品）或明确绿/红赛后结算页时，才开口说一句短人话。'
               : '看看当前画面，按场景层级给一句贴合战况的简短点评。';
 
         const sendResult = await handleSendMessage(promptText, cap.dataUrl, {

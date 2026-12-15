@@ -62,6 +62,7 @@ import {
 } from './services/defaults';
 import {
   inferEmotionFromPartialText,
+  isPassiveUnreadableReply,
   reflectLongTermMemory,
   sendHackclawMessage,
 } from './services/orchestrator';
@@ -1052,7 +1053,8 @@ export const App: React.FC = () => {
         }
       }
 
-      const isAutoWatch = options?.visionMode === 'live_watch';
+      const isAutoWatch =
+        options?.visionMode === 'live_watch' || options?.visionMode === 'settlement';
       const userMsg: ChatMessage = {
         id: makeId('u'),
         role: 'user',
@@ -1095,7 +1097,7 @@ export const App: React.FC = () => {
       let streamedNoiseTier: CompanionNoiseTier | undefined;
       let firstSentencePushed = false;
       const inventoryCheck = isAutoWatch && userText.startsWith("【背包复核】");
-      const holdForCue = () => inventoryCheck || (nextSettingsForTurn.actionSfxEnabled !== false && !isAutoWatch && !imageDataUrl &&
+      const holdForCue = () => inventoryCheck || options?.visionMode === 'settlement' || (nextSettingsForTurn.actionSfxEnabled !== false && !isAutoWatch && !imageDataUrl &&
         (!streamedAction || ["gun_shake", "harmonica", "heal_medkit"].includes(streamedAction) ||
          !!pickCompanionClip(userText) || isGunShakeBanter(userText)));
 
@@ -1135,6 +1137,7 @@ export const App: React.FC = () => {
           onFirstSentence: (sentence, meta) => {
             // 首句抢播：不等整段 JSON 吐完，先把第一句送进 TTS 队列
             if (holdForCue() || firstSentencePushed || quickMutedRef.current) return;
+            if (isAutoWatch && isPassiveUnreadableReply(sentence)) return;
             firstSentencePushed = true;
             streamConsumedLen = Math.max(streamConsumedLen, meta.nextConsumed);
             voiceEngine.recordFirstChunkLatency(meta.elapsedMs);
@@ -1153,6 +1156,10 @@ export const App: React.FC = () => {
             }
             if (meta?.noiseTier) streamedNoiseTier = meta.noiseTier;
             if (partial) {
+              if (isAutoWatch && isPassiveUnreadableReply(partial)) {
+                setStreamingText('');
+                return;
+              }
               setStreamingText(stripSpeechPerformanceTagsForDisplay(partial, true));
               if (holdForCue() || quickMutedRef.current) return;
               while (true) {

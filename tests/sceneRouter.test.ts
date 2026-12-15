@@ -1,7 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { describeRoute, routeScene } from '../src/services/sceneRouter';
-import { detectFirstSentence, runStreamingRound } from '../src/services/orchestrator';
+import {
+  detectFirstSentence,
+  isPassiveUnreadableReply,
+  runStreamingRound,
+  sendHackclawMessage,
+} from '../src/services/orchestrator';
 import { runtimeBridge } from '../src/services/bridge';
 import type { DailyBattleMemory } from '@shared/types';
 
@@ -291,3 +296,165 @@ describe('全局一键闭麦', () => {
     expect(voiceEngine.getLastFirstChunkLatency()).toBe(187);
   });
 });
+
+describe('被动看屏/结算模糊画面静默过滤', () => {
+  it('isPassiveUnreadableReply 能识别看不清/先不下结论/画面模糊话术并放行正常点评', () => {
+    expect(isPassiveUnreadableReply('看不清结算页，先不下结论。是绿撤还是红淘汰？')).toBe(true);
+    expect(isPassiveUnreadableReply('画面太暗看不清，无法判断是不是撤离了')).toBe(true);
+    expect(isPassiveUnreadableReply('太糊了，先不做评价')).toBe(true);
+    expect(isPassiveUnreadableReply('绿撤出来了，这一把带出八十万！')).toBe(false);
+    expect(isPassiveUnreadableReply('摸出个大红坦克模型，赶紧塞安全箱！')).toBe(false);
+  });
+
+  it('settlement 被动识别吐出“看不清结算页”时强制静默、不抢播 TTS 并回调 onTtsDisabled', async () => {
+    const { DEFAULT_SETTINGS, createEmptyDailyMemory } = await import('../src/services/defaults');
+    const orig = runtimeBridge.chatStreamWithHy4Flash;
+    const onFirstSentence = vi.fn();
+    const onTtsDisabled = vi.fn();
+    runtimeBridge.chatStreamWithHy4Flash = async (_payload, onEvent) => {
+      const full =
+        '{"noise_tier":"S3_settlement","silent":false,"emotion":"quiet","action_id":"decode","text":"看不清结算页，先不下结论。是绿撤还是红淘汰？","need_tts":true}';
+      for (const ch of full) {
+        onEvent({ type: 'delta', content: ch });
+      }
+      onEvent({
+        type: 'done',
+        ok: true,
+        message: { role: 'assistant', content: full },
+      });
+    };
+
+    try {
+      const reply = await sendHackclawMessage({
+        userText: '（检测到疑似对局结算画面）判断撤离结果',
+        imageDataUrl: 'data:image/jpeg;base64,AAAA',
+        visionMode: 'settlement',
+        ctx: {
+          settings: { ...DEFAULT_SETTINGS, llmApiKey: 'test-key' },
+          hasEnvLlmKey: true,
+          activeScene: 'in_game',
+          activeEmotion: 'quiet',
+          battleMemory: createEmptyDailyMemory('2026-12-15'),
+          passwordBundle: null,
+          marketPrices: [],
+          blackSiteProfits: [],
+          gunBuilds: [],
+          slangDictionary: [],
+          recentMessages: [],
+        },
+        onFirstSentence,
+        onTtsDisabled,
+      });
+
+      expect(onFirstSentence).not.toHaveBeenCalled();
+      expect(onTtsDisabled).toHaveBeenCalled();
+      expect(reply.silent).toBe(true);
+      expect(reply.noise_tier).toBe('S0_silent');
+      expect(reply.need_tts).toBe(false);
+      expect(reply.text).toBe('');
+      expect(reply.battle_outcome).toBeUndefined();
+    } finally {
+      runtimeBridge.chatStreamWithHy4Flash = orig;
+    }
+  });
+
+  it('live_watch 被动伴看吐出模糊无法判断时同样静默', async () => {
+    const { DEFAULT_SETTINGS, createEmptyDailyMemory } = await import('../src/services/defaults');
+    const orig = runtimeBridge.chatStreamWithHy4Flash;
+    const onFirstSentence = vi.fn();
+    const onTtsDisabled = vi.fn();
+    runtimeBridge.chatStreamWithHy4Flash = async (_payload, onEvent) => {
+      const full =
+        '{"noise_tier":"S3_settlement","silent":false,"emotion":"quiet","action_id":"decode","text":"画面模糊看不清，无法判断是不是结算页。","need_tts":true}';
+      for (const ch of full) {
+        onEvent({ type: 'delta', content: ch });
+      }
+      onEvent({
+        type: 'done',
+        ok: true,
+        message: { role: 'assistant', content: full },
+      });
+    };
+
+    try {
+      const reply = await sendHackclawMessage({
+        userText: '（伴看抓帧）',
+        imageDataUrl: 'data:image/jpeg;base64,AAAA',
+        visionMode: 'live_watch',
+        ctx: {
+          settings: { ...DEFAULT_SETTINGS, llmApiKey: 'test-key' },
+          hasEnvLlmKey: true,
+          activeScene: 'in_game',
+          activeEmotion: 'quiet',
+          battleMemory: createEmptyDailyMemory('2026-12-15'),
+          passwordBundle: null,
+          marketPrices: [],
+          blackSiteProfits: [],
+          gunBuilds: [],
+          slangDictionary: [],
+          recentMessages: [],
+        },
+        onFirstSentence,
+        onTtsDisabled,
+      });
+
+      expect(onFirstSentence).not.toHaveBeenCalled();
+      expect(onTtsDisabled).toHaveBeenCalled();
+      expect(reply.silent).toBe(true);
+      expect(reply.noise_tier).toBe('S0_silent');
+      expect(reply.text).toBe('');
+    } finally {
+      runtimeBridge.chatStreamWithHy4Flash = orig;
+    }
+  });
+
+  it('玩家主动 screenshot 截图哪怕回复看不清也照常保留播报', async () => {
+    const { DEFAULT_SETTINGS, createEmptyDailyMemory } = await import('../src/services/defaults');
+    const orig = runtimeBridge.chatStreamWithHy4Flash;
+    const onFirstSentence = vi.fn();
+    const onTtsDisabled = vi.fn();
+    runtimeBridge.chatStreamWithHy4Flash = async (_payload, onEvent) => {
+      const full =
+        '{"noise_tier":"S4_lobby_chat","silent":false,"emotion":"quiet","action_id":"decode","text":"这图有点糊看不清，再截一张！","need_tts":true}';
+      for (const ch of full) {
+        onEvent({ type: 'delta', content: ch });
+      }
+      onEvent({
+        type: 'done',
+        ok: true,
+        message: { role: 'assistant', content: full },
+      });
+    };
+
+    try {
+      const reply = await sendHackclawMessage({
+        userText: '帮我看下这张截图',
+        imageDataUrl: 'data:image/jpeg;base64,AAAA',
+        visionMode: 'screenshot',
+        ctx: {
+          settings: { ...DEFAULT_SETTINGS, llmApiKey: 'test-key' },
+          hasEnvLlmKey: true,
+          activeScene: 'in_game',
+          activeEmotion: 'quiet',
+          battleMemory: createEmptyDailyMemory('2026-12-15'),
+          passwordBundle: null,
+          marketPrices: [],
+          blackSiteProfits: [],
+          gunBuilds: [],
+          slangDictionary: [],
+          recentMessages: [],
+        },
+        onFirstSentence,
+        onTtsDisabled,
+      });
+
+      expect(Boolean(reply.silent)).toBe(false);
+      expect(reply.text).toBe('这图有点糊看不清，再截一张！');
+      expect(onFirstSentence).toHaveBeenCalled();
+      expect(onTtsDisabled).not.toHaveBeenCalled();
+    } finally {
+      runtimeBridge.chatStreamWithHy4Flash = orig;
+    }
+  });
+});
+
