@@ -15,6 +15,7 @@
     "dev:electron": "concurrently -k \"npm run dev\" \"wait-on http://localhost:5173 && npm run build:electron && electron .\"",
     "package:win": "npm run build && electron-builder --win",
     "test": "vitest run",
+    "voice:pack": "vite-node scripts/buildOfflineVoicePack.ts",
     "data:build": "vite-node scripts/buildDeltaSftDataset.ts",
     "data:validate": "vite-node scripts/validateSftDataset.ts",
     "data:export": "npm run data:export:local && npm run data:export:cloud && npm run data:runtime",

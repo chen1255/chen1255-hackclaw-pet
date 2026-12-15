@@ -16,6 +16,7 @@ import {
 } from '@shared/speechTags';
 import { isNonRetryableTtsError, shouldUseQwenWsTts } from '@shared/ttsError';
 import { DELTA_FORCE_ASR_HOTWORDS } from '../data/gameKnowledge';
+import { matchOfflineVoicePack } from '../data/offlineVoicePack';
 import { SCENE_MATRIX, pickSceneLine } from '../data/scenes';
 import { runtimeBridge } from './bridge';
 
@@ -353,6 +354,7 @@ class VoiceEngine {
   private qwenCircuitBrokenSig: string | null = null;
   private qwenCircuitReason: string | null = null;
   private minimaxTagCooldown = new ParalinguisticTagCooldown(MINIMAX_TAG_COOLDOWN_TURNS);
+  private offlineAudioBufferCache = new Map<string, AudioBuffer>();
 
   // PTT Recording state (AudioWorkletNode with fallback)
   private mediaStream: MediaStream | null = null;
@@ -922,6 +924,12 @@ class VoiceEngine {
     for (const sceneId of coreScenes) {
       const def = SCENE_MATRIX[sceneId];
       const line = pickSceneLine(sceneId, settings.toxicLevel, settings.userTitle, 0);
+      if (matchOfflineVoicePack(line, settings)) {
+        skipped += 1;
+        done += 1;
+        onProgress?.({ done, total, warmed, skipped, failed });
+        continue;
+      }
       const cacheKey = this.makeCacheKey(line, def.emotion, settings);
       const existing = await runtimeBridge.audioCacheGet(cacheKey);
       if (existing) {
@@ -965,6 +973,23 @@ class VoiceEngine {
     await Promise.all(Array.from({ length: concurrency }, () => worker()));
 
     return { warmed, skipped, failed, lastError };
+  }
+
+  private async loadOfflinePackBuffer(assetUrl: string): Promise<AudioBuffer | null> {
+    const cached = this.offlineAudioBufferCache.get(assetUrl);
+    if (cached) return cached;
+    try {
+      const ctx = this.getOrResumeAudioCtx();
+      if (!ctx) return null;
+      const response = await fetch(assetUrl);
+      if (!response.ok) return null;
+      const arrayBuffer = await response.arrayBuffer();
+      const decoded = await ctx.decodeAudioData(arrayBuffer);
+      this.offlineAudioBufferCache.set(assetUrl, decoded);
+      return decoded;
+    } catch {
+      return null;
+    }
   }
 
   private async decodeAudioDataUrl(dataUrl: string): Promise<AudioBuffer | null> {
@@ -1290,47 +1315,80 @@ class VoiceEngine {
         targetTier,
       );
 
-      void runtimeBridge
-        .synthesizeTtsStream(
-          {
-            text: isMinimax ? clean : stripSpeechPerformanceTagsForQwen(clean),
-            emotion: targetEmotion,
-            voiceStyle: overrideVoiceStyle ?? voiceStyle,
-            noiseTier: targetTier,
-            suppressEmotionTags,
-            settings: this.buildTtsSettingsPayload(segmentSettings),
-          },
-          (ev: StreamTtsEvent) => {
-            if (cancelled || failedStream || sessionGen !== this.speakGeneration) return;
-            if (ev.type === 'chunk') {
-              const samples = pcm16Base64ToFloat32(ev.pcmBase64);
-              if (samples.length === 0) return;
-              gotAnyPcm = true;
-              if (turnToPlay) {
-                const gap = firstSentenceGapApplied ? 0 : segmentGap;
-                firstSentenceGapApplied = true;
-                activePcmSession.schedulePcm(samples, ev.sampleRate || 24000, gap);
-              } else {
-                bufferedPcm.push({ samples, sampleRate: ev.sampleRate || 24000 });
-              }
-            } else if (ev.type === 'done') {
-              doneRes = { ok: ev.ok || gotAnyPcm, error: ev.error };
-              if (!doneRes.ok && ev.error && isNonRetryableTtsError(ev.error)) {
-                const sig = this.getQwenKeySig(settings);
-                const wasOpen = this.qwenCircuitBrokenSig === sig;
-                this.qwenCircuitBrokenSig = sig;
-                this.qwenCircuitReason = ev.error;
-                if (!wasOpen) trippedCircuit = true;
-                circuitError = ev.error;
-              }
-              notifyDone();
-            }
-          },
-        )
-        .catch((err) => {
-          doneRes = { ok: gotAnyPcm, error: String(err) };
+      const startLiveStream = () => {
+        if (cancelled || failedStream || sessionGen !== this.speakGeneration) {
           notifyDone();
+          return;
+        }
+        void runtimeBridge
+          .synthesizeTtsStream(
+            {
+              text: isMinimax ? clean : stripSpeechPerformanceTagsForQwen(clean),
+              emotion: targetEmotion,
+              voiceStyle: overrideVoiceStyle ?? voiceStyle,
+              noiseTier: targetTier,
+              suppressEmotionTags,
+              settings: this.buildTtsSettingsPayload(segmentSettings),
+            },
+            (ev: StreamTtsEvent) => {
+              if (cancelled || failedStream || sessionGen !== this.speakGeneration) return;
+              if (ev.type === 'chunk') {
+                const samples = pcm16Base64ToFloat32(ev.pcmBase64);
+                if (samples.length === 0) return;
+                gotAnyPcm = true;
+                if (turnToPlay) {
+                  const gap = firstSentenceGapApplied ? 0 : segmentGap;
+                  firstSentenceGapApplied = true;
+                  activePcmSession.schedulePcm(samples, ev.sampleRate || 24000, gap);
+                } else {
+                  bufferedPcm.push({ samples, sampleRate: ev.sampleRate || 24000 });
+                }
+              } else if (ev.type === 'done') {
+                doneRes = { ok: ev.ok || gotAnyPcm, error: ev.error };
+                if (!doneRes.ok && ev.error && isNonRetryableTtsError(ev.error)) {
+                  const sig = this.getQwenKeySig(settings);
+                  const wasOpen = this.qwenCircuitBrokenSig === sig;
+                  this.qwenCircuitBrokenSig = sig;
+                  this.qwenCircuitReason = ev.error;
+                  if (!wasOpen) trippedCircuit = true;
+                  circuitError = ev.error;
+                }
+                notifyDone();
+              }
+            },
+          )
+          .catch((err) => {
+            doneRes = { ok: gotAnyPcm, error: String(err) };
+            notifyDone();
+          });
+      };
+
+      const offlineHit = matchOfflineVoicePack(clean, segmentSettings);
+      if (offlineHit) {
+        void this.loadOfflinePackBuffer(offlineHit.assetUrl).then((buf) => {
+          if (cancelled || failedStream || sessionGen !== this.speakGeneration) {
+            notifyDone();
+            return;
+          }
+          if (buf && buf.length > 0) {
+            const samples = new Float32Array(buf.getChannelData(0));
+            gotAnyPcm = true;
+            if (turnToPlay) {
+              const gap = firstSentenceGapApplied ? 0 : segmentGap;
+              firstSentenceGapApplied = true;
+              activePcmSession.schedulePcm(samples, buf.sampleRate || 24000, gap);
+            } else {
+              bufferedPcm.push({ samples, sampleRate: buf.sampleRate || 24000 });
+            }
+            doneRes = { ok: true };
+            notifyDone();
+            return;
+          }
+          startLiveStream();
         });
+      } else {
+        startLiveStream();
+      }
 
       playbackChain = playbackChain.then(async () => {
         if (cancelled || failedStream || sessionGen !== this.speakGeneration) return;
@@ -1642,6 +1700,23 @@ class VoiceEngine {
     const isMinimax = (settings.ttsProvider ?? 'minimax') === 'minimax';
     const cleanWhole = isMinimax ? rawWhole : stripSpeechPerformanceTagsForQwen(rawWhole);
     if (!cleanWhole) return { mode: 'visual_only' };
+
+    const offlineWholeHit = matchOfflineVoicePack(cleanWhole, settings);
+    if (offlineWholeHit) {
+      const offlineBuf = await this.loadOfflinePackBuffer(offlineWholeHit.assetUrl);
+      if (myGen !== this.speakGeneration) {
+        return { mode: 'muted' };
+      }
+      if (offlineBuf && offlineBuf.length > 0) {
+        this.activePlaybackDepth += 1;
+        try {
+          await this.playAudioBufferWithLipSync(offlineBuf, settings.ttsVolume, myGen);
+          return { mode: 'minimax_cached' };
+        } finally {
+          this.activePlaybackDepth = Math.max(0, this.activePlaybackDepth - 1);
+        }
+      }
+    }
 
     const dynamic = !isMinimax && settings.ttsVoiceId === E_VOICE;
     const segments = dynamic ? ePhrases(cleanWhole) : [cleanWhole];
