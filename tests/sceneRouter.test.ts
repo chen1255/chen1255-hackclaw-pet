@@ -508,3 +508,149 @@ describe('被动看屏/结算模糊画面静默过滤', () => {
   });
 });
 
+describe('流式 TTS 防复读与尾段对齐', () => {
+  it('runStreamingRound 同一 delta 中先触发 onFirstSentence 再触发 onPartialText，双回调联合模拟首句只入队一次', async () => {
+    const {
+      extractNextStreamableSentence,
+      extractUnspokenTail,
+      normalizeSpokenForDedup,
+    } = await import('../src/services/voiceEngine');
+    const orig = runtimeBridge.chatStreamWithHy4Flash;
+    const cases = [
+      '我查一下实时价。大红价格这段时间浮动不小，直接看交易行最准。',
+      '撤离失败了，两分钟就没了，这把亏得有点快。',
+    ];
+
+    try {
+      for (const targetText of cases) {
+        const rawJson = JSON.stringify({
+          noise_tier: 'S4_lobby_chat',
+          silent: false,
+          emotion: 'quiet',
+          action_id: 'decode',
+          text: targetText,
+          need_tts: true,
+        });
+
+        runtimeBridge.chatStreamWithHy4Flash = async (_payload, onEvent) => {
+          for (let i = 0; i < rawJson.length; i += 4) {
+            onEvent({ type: 'delta', content: rawJson.slice(i, i + 4) } as never);
+          }
+          onEvent({
+            type: 'done',
+            ok: true,
+            message: { role: 'assistant', content: rawJson },
+          } as never);
+        };
+
+        const callOrder: string[] = [];
+        const queuedSegments: string[] = [];
+        let streamConsumedLen = 0;
+        let firstSentencePushed = false;
+
+        await runStreamingRound(
+          { messages: [], settings: {} as never, enableTools: false },
+          (partial) => {
+            callOrder.push('partial');
+            while (true) {
+              const next = extractNextStreamableSentence(partial, streamConsumedLen);
+              if (!next) break;
+              streamConsumedLen = next.nextConsumed;
+              firstSentencePushed = true;
+              queuedSegments.push(next.sentence);
+            }
+          },
+          {
+            requestStartedAt: performance.now(),
+            onFirstSentence: (sentence, meta) => {
+              callOrder.push('first');
+              if (firstSentencePushed || streamConsumedLen >= meta.nextConsumed) return;
+              firstSentencePushed = true;
+              streamConsumedLen = Math.max(streamConsumedLen, meta.nextConsumed);
+              queuedSegments.push(sentence);
+            },
+          },
+        );
+
+        const firstIdx = callOrder.indexOf('first');
+        expect(firstIdx).toBeGreaterThanOrEqual(0);
+        // 在同一轮 delta 回调里，first 应先于紧随其后的 partial 触发
+        expect(callOrder[firstIdx + 1]).toBe('partial');
+
+        const tail = extractUnspokenTail(
+          targetText,
+          streamConsumedLen,
+          normalizeSpokenForDedup(queuedSegments.join('')),
+        );
+        if (tail) queuedSegments.push(tail);
+        // 合起来等价于完整文本，绝不重复首句
+        expect(queuedSegments[0]).toBeTruthy();
+        expect(queuedSegments.filter((s) => s === queuedSegments[0]).length).toBe(1);
+        expect(queuedSegments.join('')).toContain('我查一下实时价'.includes(targetText.slice(0, 6)) ? '最准' : '有点快');
+      }
+    } finally {
+      runtimeBridge.chatStreamWithHy4Flash = orig;
+    }
+  });
+
+  it('extractUnspokenTail 即使前缀空白或性能标签存在差异也不会切回已播段', async () => {
+    const { extractUnspokenTail, normalizeSpokenForDedup } = await import(
+      '../src/services/voiceEngine'
+    );
+
+    const spokenNorm = normalizeSpokenForDedup('我查一下实时价。');
+    expect(
+      extractUnspokenTail('  我查一下实时价。直接看交易行最准！', 4, spokenNorm),
+    ).toBe('直接看交易行最准！');
+
+    const fullNorm = normalizeSpokenForDedup('(sighs) 撤离失败了，两分钟就没了。');
+    expect(
+      extractUnspokenTail('  (sighs) 撤离失败了，两分钟就没了。', 2, fullNorm),
+    ).toBe('');
+  });
+
+  it('createStreamSpeaker 对重复 pushChunk 及 finish 尾包严格去重不复读', async () => {
+    const { voiceEngine } = await import('../src/services/voiceEngine');
+    const { DEFAULT_SETTINGS } = await import('../src/services/defaults');
+    const origSynth = runtimeBridge.synthesizeTts;
+    const origCacheGet = runtimeBridge.audioCacheGet;
+    const origCacheSet = runtimeBridge.audioCacheSet;
+    const synthTexts: string[] = [];
+
+    runtimeBridge.audioCacheGet = async () => null;
+    runtimeBridge.audioCacheSet = async () => {};
+    runtimeBridge.synthesizeTts = async (payload) => {
+      synthTexts.push(payload.text);
+      return { ok: true, audioDataUrl: 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEA' };
+    };
+    const playSpy = vi
+      .spyOn(voiceEngine as unknown as { playAudioDataUrlWithLipSync: () => Promise<void> }, 'playAudioDataUrlWithLipSync')
+      .mockResolvedValue(undefined);
+
+    try {
+      const speaker = voiceEngine.createStreamSpeaker({
+        settings: {
+          ...DEFAULT_SETTINGS,
+          ttsEnabled: true,
+          ttsMuted: false,
+          muteInGame: false,
+          ttsProvider: 'minimax',
+          minimaxApiKey: 'test-minimax-key',
+        },
+      });
+
+      speaker.pushChunk('我查一下实时价。', 'quiet', undefined);
+      speaker.pushChunk('我查一下实时价。', 'quiet', undefined);
+      speaker.pushChunk('直接看交易行最准。', 'quiet', undefined);
+      await speaker.finish('我查一下实时价。直接看交易行最准。', 0, 'quiet', undefined);
+
+      expect(synthTexts).toEqual(['我查一下实时价。', '直接看交易行最准。']);
+    } finally {
+      playSpy.mockRestore();
+      runtimeBridge.synthesizeTts = origSynth;
+      runtimeBridge.audioCacheGet = origCacheGet;
+      runtimeBridge.audioCacheSet = origCacheSet;
+    }
+  });
+});
+

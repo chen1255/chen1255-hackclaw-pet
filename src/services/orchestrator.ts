@@ -1488,14 +1488,7 @@ export async function runStreamingRound(
     if (ev.type === 'delta') {
       rawBuffer += ev.content;
       const partial = extractPartialStructuredReply(rawBuffer);
-      if ((partial.text || partial.emotion || partial.actionId) && onPartialText) {
-        onPartialText(partial.text, {
-          emotion: partial.emotion,
-          actionId: partial.actionId,
-          noiseTier: partial.noiseTier,
-        });
-      }
-      // 首句抢播：silent:true 一律不抢播；need_tts 排在 text 之后，只能事后打断
+      // 首句抢播必须先于 onPartialText 消费标记，避免同一 delta 里被 onPartialText 的 extractNextStreamableSentence 重复送播
       if (!firstSentenceSent && !ttsDisabled) {
         if (/"need_tts"\s*:\s*false/i.test(rawBuffer)) {
           ttsDisabled = true;
@@ -1521,6 +1514,13 @@ export async function runStreamingRound(
             });
           }
         }
+      }
+      if ((partial.text || partial.emotion || partial.actionId) && onPartialText) {
+        onPartialText(partial.text, {
+          emotion: partial.emotion,
+          actionId: partial.actionId,
+          noiseTier: partial.noiseTier,
+        });
       }
     } else if (ev.type === 'done') {
       result = { ok: ev.ok, message: ev.message, error: ev.error };
@@ -1570,6 +1570,8 @@ export async function sendHackclawMessage(params: {
   ) => void;
   /** 最终发现 need_tts:false 时回调：立即打断已抢播的首句 */
   onTtsDisabled?: () => void;
+  /** 工具调用进入二轮流式输出前重置前端流式偏移 */
+  onStreamReset?: () => void;
 }): Promise<Omit<AssistantStructuredReply, "action_id"> & { action_id: ReplyAction }> {
   const reply = await resolveTurn(params);
   const isPassiveWatch =
@@ -1604,6 +1606,7 @@ async function resolveTurn(params: Parameters<typeof sendHackclawMessage>[0]): P
     onPartialText,
     onFirstSentence,
     onTtsDisabled,
+    onStreamReset,
   } = params;
 
   // Step 1.5: 场景前置路由（粗路由 + 细因子）——只调动态上下文与采样参数，不动稳定前缀
@@ -1860,6 +1863,7 @@ async function resolveTurn(params: Parameters<typeof sendHackclawMessage>[0]): P
 
     const msg1 = firstResp.message;
     if (Array.isArray(msg1.tool_calls) && msg1.tool_calls.length > 0) {
+      onStreamReset?.();
       onPartialText?.('破译器正在检索实时情报……');
       messages.push({
         role: 'assistant',

@@ -283,6 +283,58 @@ export function extractNextStreamableSentence(
   return null;
 }
 
+const TRAILING_PUNCT_RE =
+  /^[\s，,。\.！？!?、；;：:…~～「」『』“”"'（）()【】\[\]]+/;
+
+/**
+ * Normalizes a sentence/utterance into comparable alphanumeric/CJK characters for stream deduplication.
+ */
+export function normalizeSpokenForDedup(text: string): string {
+  const cleaned = stripSpeechPerformanceTagsForDisplay(sanitizeTextForNaturalTts(text || ''));
+  return cleaned
+    .replace(/<#[\d.]+#>/g, '')
+    .replace(/\([a-z-]+\)/gi, '')
+    .replace(/[\s，,。\.！？!?、；;：:…~～「」『』“”"'（）()【】\[\]—–\-_+*/=<>@#$%^&|\\`]/g, '')
+    .toLowerCase();
+}
+
+/**
+ * Extracts only the portion of `fullText` that was not already queued via streaming segments,
+ * preferring normalized spoken-prefix alignment so trim/whitespace differences never replay spoken text.
+ */
+export function extractUnspokenTail(
+  fullText: string,
+  consumedLength: number,
+  spokenMergedNorm: string,
+): string {
+  if (!fullText) return '';
+  if (spokenMergedNorm) {
+    const fullNorm = normalizeSpokenForDedup(fullText);
+    if (!fullNorm || fullNorm === spokenMergedNorm || spokenMergedNorm.endsWith(fullNorm)) {
+      return '';
+    }
+    if (fullNorm.startsWith(spokenMergedNorm)) {
+      let idx = 0;
+      while (idx < fullText.length) {
+        if (normalizeSpokenForDedup(fullText.slice(0, idx)).length >= spokenMergedNorm.length) {
+          break;
+        }
+        idx += 1;
+      }
+      const rest = fullText.slice(idx).replace(TRAILING_PUNCT_RE, '').trim();
+      return rest;
+    }
+  }
+  const safeConsumed = Math.max(0, Math.min(consumedLength, fullText.length));
+  const tail = fullText.slice(safeConsumed).trim();
+  if (!tail) return '';
+  const tailNorm = normalizeSpokenForDedup(tail);
+  if (spokenMergedNorm && (!tailNorm || spokenMergedNorm.endsWith(tailNorm))) {
+    return '';
+  }
+  return tail;
+}
+
 const PCM_CAPTURE_WORKLET_CODE = `
 class PcmCaptureProcessor extends AudioWorkletProcessor {
   process(inputs) {
@@ -1247,6 +1299,9 @@ class VoiceEngine {
     let duplexGotAudio = false;
     let trippedCircuit = false;
     let circuitError: string | undefined;
+    let lastPushedNorm = '';
+    let spokenMergedNorm = '';
+    let spokenRawMergedNorm = '';
 
     const releaseDepth = () => {
       if (!releasedDepth && started) {
@@ -1422,6 +1477,19 @@ class VoiceEngine {
       const rawClean = formatSpokenDeltaTextForTts(chunkText, overrideEmotion ?? emotion ?? 'energetic');
       const clean = isMinimax ? rawClean : stripSpeechPerformanceTagsForQwen(rawClean);
       if (!clean) return;
+      const rawSegNorm = normalizeSpokenForDedup(chunkText);
+      const segNorm = normalizeSpokenForDedup(clean);
+      if (
+        !segNorm ||
+        segNorm === lastPushedNorm ||
+        (segNorm.length >= 4 && spokenMergedNorm.endsWith(segNorm)) ||
+        (rawSegNorm.length >= 4 && spokenRawMergedNorm.endsWith(rawSegNorm))
+      ) {
+        return;
+      }
+      lastPushedNorm = segNorm;
+      spokenMergedNorm += segNorm;
+      if (rawSegNorm) spokenRawMergedNorm += rawSegNorm;
 
       if (!started) {
         this.stopSpeaking();
@@ -1605,8 +1673,7 @@ class VoiceEngine {
           });
         }
 
-        const safeConsumed = Math.max(0, Math.min(consumedLength, finalFullText.length));
-        const tail = finalFullText.slice(safeConsumed).trim();
+        const tail = extractUnspokenTail(finalFullText, consumedLength, spokenRawMergedNorm);
         if (sanitizeTextForNaturalTts(tail).length >= 2) {
           pushChunk(tail, finalEmotion, finalVoiceStyle);
         }

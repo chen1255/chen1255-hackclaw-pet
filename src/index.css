@@ -1742,21 +1742,35 @@ body.electron-transparent .companion-drawer {
   color: var(--text-secondary);
 }
 
-/* Toast */
+/* Toast (only shown when drawer is open, docked cleanly above the left drawer without blocking center view) */
+@keyframes toast-slide-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 .toast-banner {
   position: fixed;
-  bottom: 22px;
-  left: 50%;
-  transform: translateX(-50%);
+  top: 18px;
+  left: 20px;
+  bottom: auto;
+  transform: none;
   z-index: 95;
-  padding: 8px 16px;
+  max-width: min(470px, calc(100vw - 32px));
+  padding: 8px 14px;
   border-radius: 10px;
   background: rgba(21, 27, 34, 0.96);
   border: 1px solid rgba(45, 212, 191, 0.35);
   color: var(--text-primary);
   font-size: 12.5px;
   box-shadow: var(--shadow-bubble);
-  animation: bubble-in 0.18s ease;
+  pointer-events: none;
+  animation: toast-slide-in 0.18s ease;
 }
 
 /* Tactile jelly squash-and-stretch impulse on pet touch */

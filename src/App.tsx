@@ -100,6 +100,8 @@ export const App: React.FC = () => {
 
   // Drawer & notifications
   const [drawerOpen, setDrawerOpen] = useState(!inElectron);
+  const drawerOpenRef = useRef(drawerOpen);
+  drawerOpenRef.current = drawerOpen;
   const [drawerTab, setDrawerTab] = useState<DrawerTab>('chat');
   const [toast, setToast] = useState<string | null>(null);
 
@@ -178,10 +180,21 @@ export const App: React.FC = () => {
   );
 
   const showToast = useCallback((msg: string) => {
+    if (!drawerOpenRef.current) return;
     setToast(msg);
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     toastTimerRef.current = window.setTimeout(() => setToast(null), 3200);
   }, []);
+
+  useEffect(() => {
+    if (!drawerOpen) {
+      if (toastTimerRef.current) {
+        window.clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
+      setToast(null);
+    }
+  }, [drawerOpen]);
 
   // Set transparent vs web-preview body class
   useEffect(() => {
@@ -489,7 +502,7 @@ export const App: React.FC = () => {
       }
       const el = document.elementFromPoint(x, y);
       const isOverInteractive = Boolean(
-        el?.closest('.pet-shell, .pet-context-menu, .companion-drawer, .edge-peek-tab, .toast-banner'),
+        el?.closest('.pet-shell, .pet-context-menu, .companion-drawer, .edge-peek-tab'),
       );
       syncIgnoreMouse(!isOverInteractive);
     },
@@ -512,7 +525,7 @@ export const App: React.FC = () => {
     if (!inElectron) return;
 
     const INTERACTIVE_SELECTOR =
-      '.pet-shell, .pet-context-menu, .companion-drawer, .edge-peek-tab, .toast-banner';
+      '.pet-shell, .pet-context-menu, .companion-drawer, .edge-peek-tab';
 
     const onPointerMove = (e: MouseEvent) => {
       lastPointerRef.current = { x: e.clientX, y: e.clientY };
@@ -863,6 +876,7 @@ export const App: React.FC = () => {
       } else if (cmd.type === 'broadcast_passwords') {
         broadcastTodayPasswords();
       } else if (cmd.type === 'trigger_voice_input') {
+        drawerOpenRef.current = true;
         setDrawerOpen(true);
         setDrawerTab('chat');
         showToast('语音问话就绪：按住左下角麦克风按钮说话即可（Alt+Shift+V）');
@@ -1134,9 +1148,20 @@ export const App: React.FC = () => {
             streamSpeaker.cancel();
             voiceEngine.stopSpeaking();
           },
+          onStreamReset: () => {
+            streamConsumedLen = 0;
+            firstSentencePushed = false;
+          },
           onFirstSentence: (sentence, meta) => {
             // 首句抢播：不等整段 JSON 吐完，先把第一句送进 TTS 队列
-            if (holdForCue() || firstSentencePushed || quickMutedRef.current) return;
+            if (
+              holdForCue() ||
+              firstSentencePushed ||
+              streamConsumedLen >= meta.nextConsumed ||
+              quickMutedRef.current
+            ) {
+              return;
+            }
             if (isAutoWatch && isPassiveUnreadableReply(sentence)) return;
             firstSentencePushed = true;
             streamConsumedLen = Math.max(streamConsumedLen, meta.nextConsumed);
@@ -1166,6 +1191,10 @@ export const App: React.FC = () => {
                 const next = extractNextStreamableSentence(partial, streamConsumedLen);
                 if (!next) break;
                 streamConsumedLen = next.nextConsumed;
+                if (isAutoWatch && isPassiveUnreadableReply(next.sentence)) {
+                  continue;
+                }
+                firstSentencePushed = true;
                 const chunkEmotion =
                   streamedEmotion ?? inferEmotionFromPartialText(next.sentence, activeEmotion);
                 streamSpeaker.pushChunk(
@@ -2042,7 +2071,7 @@ export const App: React.FC = () => {
         onLayoutChanged={recomputeClickThrough}
       />
 
-      {toast && <div className="toast-banner">{toast}</div>}
+      {drawerOpen && toast && <div className="toast-banner">{toast}</div>}
     </div>
   );
 };
