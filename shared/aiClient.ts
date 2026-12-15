@@ -2639,12 +2639,13 @@ export function resolveMinimaxPitchSemitones(
   pitchMultiplier?: number,
 ): number {
   void emotion;
+  const baseSemitones = 1;
   const safeMul =
     typeof pitchMultiplier === 'number' && Number.isFinite(pitchMultiplier)
       ? Math.max(0.5, Math.min(2, pitchMultiplier))
       : 1;
   const userSemitones = 12 * Math.log2(safeMul);
-  const rounded = Math.round(userSemitones);
+  const rounded = Math.round(baseSemitones + userSemitones);
   const clamped = Math.max(-2, Math.min(2, rounded));
   return clamped === 0 ? 0 : clamped;
 }
@@ -2654,11 +2655,11 @@ export function resolveMinimaxSpeed(
   speechRateMultiplier?: number,
   noiseTier?: CompanionNoiseTier,
 ): number {
-  let base = 1.0;
+  let base = 1.06;
   if (noiseTier === 'S1_combat_brief') {
-    base = 1.04;
+    base = 1.1;
   } else if (emotion === 'ecstatic' || emotion === 'excited') {
-    base = 1.02;
+    base = 1.08;
   } else if (
     emotion === 'sad' ||
     emotion === 'empathetic' ||
@@ -2666,7 +2667,7 @@ export function resolveMinimaxSpeed(
     emotion === 'sleepy' ||
     emotion === 'bored'
   ) {
-    base = 0.98;
+    base = 1.04;
   }
 
   const userRate =
@@ -2674,7 +2675,7 @@ export function resolveMinimaxSpeed(
       ? Math.max(0.5, Math.min(2, speechRateMultiplier))
       : 1.0;
   const adjusted = base + (userRate - 1.0) * 0.4;
-  const clamped = Math.max(0.94, Math.min(1.06, adjusted));
+  const clamped = Math.max(0.96, Math.min(1.15, adjusted));
   return Number(clamped.toFixed(2));
 }
 

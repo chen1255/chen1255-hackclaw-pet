@@ -119,9 +119,9 @@ describe('MiniMax speech-2.8-hd Default Integration & Protocol Compliance', () =
     }
   });
 
-  it('keeps zero emotion pitch offset at neutral user setting while honoring user pitch/speed bounds', () => {
+  it('applies +1 semitone base pitch and faster conversational speed while honoring bounds', () => {
     for (const emotion of ALL_EMOTIONS) {
-      expect(Object.is(resolveMinimaxPitchSemitones(emotion, 1.0), 0)).toBe(true);
+      expect(resolveMinimaxPitchSemitones(emotion, 1.0)).toBe(1);
       for (const pitchMul of [0.5, 0.85, 0.94, 1.0, 1.06, 1.15, 1.5]) {
         const pitch = resolveMinimaxPitchSemitones(emotion, pitchMul);
         expect(Number.isInteger(pitch)).toBe(true);
@@ -131,15 +131,18 @@ describe('MiniMax speech-2.8-hd Default Integration & Protocol Compliance', () =
       for (const tier of ALL_TIERS) {
         for (const rateMul of [0.5, 0.85, 1.0, 1.05, 1.18, 2.0]) {
           const speed = resolveMinimaxSpeed(emotion, rateMul, tier);
-          expect(speed).toBeGreaterThanOrEqual(0.94);
-          expect(speed).toBeLessThanOrEqual(1.06);
+          expect(speed).toBeGreaterThanOrEqual(0.96);
+          expect(speed).toBeLessThanOrEqual(1.15);
         }
       }
     }
 
     expect(resolveMinimaxPitchSemitones('ecstatic', 1.15)).toBe(2);
     expect(resolveMinimaxPitchSemitones('sad', 0.85)).toBe(-2);
-    expect(resolveMinimaxSpeed('energetic', 1.0, 'S1_combat_brief')).toBe(1.04);
+    expect(Object.is(resolveMinimaxPitchSemitones('happy', 0.94), 0)).toBe(true);
+    expect(resolveMinimaxSpeed('energetic', 1.0, 'S4_lobby_chat')).toBe(1.06);
+    expect(resolveMinimaxSpeed('energetic', 1.0, 'S1_combat_brief')).toBe(1.1);
+    expect(resolveMinimaxSpeed('smug', DEFAULT_SETTINGS.ttsSpeechRate, 'S4_lobby_chat')).toBe(1.08);
   });
 
   it('builds t2a_v2 payload with exclude_aggregated_audio, 24kHz PCM, pronunciation dict, and zero Qwen/auto tags', () => {
