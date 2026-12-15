@@ -456,5 +456,55 @@ describe('被动看屏/结算模糊画面静默过滤', () => {
       runtimeBridge.chatStreamWithHy4Flash = orig;
     }
   });
+
+  it('live_watch 与 live_screen 视觉提示词包含 战局总收益 与红品示例，避免把局内背包误判为仓库', async () => {
+    const { DEFAULT_SETTINGS, createEmptyDailyMemory } = await import('../src/services/defaults');
+    const orig = runtimeBridge.chatStreamWithHy4Flash;
+    let capturedPromptText = '';
+    runtimeBridge.chatStreamWithHy4Flash = async (payload, onEvent) => {
+      const lastUser = [...payload.messages].reverse().find((m) => m.role === 'user');
+      if (Array.isArray(lastUser?.content)) {
+        const textPart = lastUser.content.find((p: { type: string }) => p.type === 'text') as
+          | { type: string; text?: string }
+          | undefined;
+        capturedPromptText = textPart?.text || '';
+      }
+      const full =
+        '{"noise_tier":"S2_loot_highlight","silent":false,"emotion":"ecstatic","action_id":"hug_red_loot","battle_outcome":"red_loot","text":"卧槽火箭燃料大红！三百万赶紧塞保险撤！","need_tts":true}';
+      onEvent({
+        type: 'done',
+        ok: true,
+        message: { role: 'assistant', content: full },
+      });
+    };
+
+    try {
+      const reply = await sendHackclawMessage({
+        userText: '',
+        imageDataUrl: 'data:image/jpeg;base64,AAAA',
+        visionMode: 'live_watch',
+        ctx: {
+          settings: { ...DEFAULT_SETTINGS, llmApiKey: 'test-key' },
+          hasEnvLlmKey: true,
+          activeScene: 'in_game',
+          activeEmotion: 'quiet',
+          battleMemory: createEmptyDailyMemory('2026-12-15'),
+          passwordBundle: null,
+          marketPrices: [],
+          blackSiteProfits: [],
+          gunBuilds: [],
+          slangDictionary: [],
+          recentMessages: [],
+        },
+      });
+
+      expect(capturedPromptText).toContain('战局总收益');
+      expect(capturedPromptText).toContain('火箭燃料');
+      expect(reply.battle_outcome).toBe('red_loot');
+      expect(Boolean(reply.silent)).toBe(false);
+    } finally {
+      runtimeBridge.chatStreamWithHy4Flash = orig;
+    }
+  });
 });
 

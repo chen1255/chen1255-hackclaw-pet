@@ -92,6 +92,8 @@ export function useLiveScreenWatch({
   const autoStartedWatchRef = useRef(false);
   const onFastReflexRef = useRef(onFastReflexEvent);
   onFastReflexRef.current = onFastReflexEvent;
+  const handleSendMessageRef = useRef(handleSendMessage);
+  handleSendMessageRef.current = handleSendMessage;
 
   const hasAnyLlmKey = Boolean(
     settings.llmApiKey.trim() ||
@@ -416,7 +418,7 @@ export function useLiveScreenWatch({
               });
               if (!cancelled && cap.ok && cap.dataUrl) {
                 lastWatchLumaRef.current = cap.lumaSamples ?? null;
-                const redResult = await handleSendMessage(
+                const redResult = await handleSendMessageRef.current(
                   "【背包复核】仅当背包或安全箱格内明确出现大红时返回 battle_outcome=red_loot，用10~22字说出可辨认的红品名和大致价值，不猜测。医疗包、红色界面、仓库或无法确认时必须 silent=true、need_tts=false，省略 battle_outcome。",
                   cap.dataUrl,
                   { visionMode: 'live_watch', forceVoice: true },
@@ -480,7 +482,6 @@ export function useLiveScreenWatch({
     settings.ttsVolume,
     hasAnyLlmKey,
     isSendingRef,
-    handleSendMessage,
   ]);
 
   useEffect(() => {
