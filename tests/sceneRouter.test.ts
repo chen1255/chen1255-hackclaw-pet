@@ -654,3 +654,57 @@ describe('流式 TTS 防复读与尾段对齐', () => {
   });
 });
 
+describe('看屏加速与便携军用雷达及 2D 下拉菜单移除回归', () => {
+  it('live_watch 内部提示词含 守撤离点倒计时/装备价值 时不会误命中 intel_query', () => {
+    const route = routeScene({
+      scene: 'greeting',
+      userText:
+        '（伴看抓帧）先判场景层级：第一人称交火/倒地/守撤离点倒计时/跑图/加载、局外装备价值仓库',
+      visionMode: 'live_watch',
+      hasImage: true,
+      battleMemory: calmMemory,
+    });
+    expect(route.category).toBe('settlement_emotion');
+    expect(route.maxTokens).toBeLessThanOrEqual(200);
+    expect(route.injectMapKnowledge).toBe(false);
+    expect(route.injectLongTermMemory).toBe(false);
+  });
+
+  it('live_screen 与 settlement 模式均走精简系统提示词并包含便携军用雷达与防瞎猜约束', async () => {
+    const { buildHackclawSystemPrompt } = await import('../src/data/persona');
+    const { DEFAULT_SETTINGS } = await import('../src/services/defaults');
+    const { DEFAULT_SLANG_DICTIONARY } = await import('../src/data/slang');
+    const base = {
+      settings: DEFAULT_SETTINGS,
+      activeScene: 'greeting' as const,
+      activeEmotion: 'energetic' as const,
+      battleMemory: calmMemory,
+      userText: '看看当前画面',
+      slangDictionary: DEFAULT_SLANG_DICTIONARY,
+    };
+    const fullPrompt = buildHackclawSystemPrompt({ ...base, promptMode: 'full' });
+    const screenPrompt = buildHackclawSystemPrompt({ ...base, promptMode: 'live_screen' });
+    const settlementPrompt = buildHackclawSystemPrompt({ ...base, promptMode: 'settlement' });
+
+    expect(screenPrompt.length).toBeLessThan(fullPrompt.length * 0.55);
+    expect(settlementPrompt.length).toBeLessThan(fullPrompt.length * 0.55);
+    expect(screenPrompt).toContain('便携军用雷达');
+    expect(screenPrompt).toContain('S1_combat_brief');
+    expect(settlementPrompt).toContain('S3_settlement');
+  });
+
+  it('REFERENCE_MARKET_PRICES 收录 便携军用雷达 且 PetShell 不再渲染 2D 形象垂直下拉菜单', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const { REFERENCE_MARKET_PRICES } = await import('../src/data/gameKnowledge');
+
+    expect(REFERENCE_MARKET_PRICES.some((item) => item.name === '便携军用雷达')).toBe(true);
+
+    const petShellSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/components/PetShell.tsx'),
+      'utf8',
+    );
+    expect(petShellSrc).not.toContain('pet-context-menu');
+    expect(petShellSrc).not.toContain('pet-mini-trigger');
+  });
+});

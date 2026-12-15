@@ -502,7 +502,7 @@ export const App: React.FC = () => {
       }
       const el = document.elementFromPoint(x, y);
       const isOverInteractive = Boolean(
-        el?.closest('.pet-shell, .pet-context-menu, .companion-drawer, .edge-peek-tab'),
+        el?.closest('.pet-shell, .companion-drawer, .edge-peek-tab'),
       );
       syncIgnoreMouse(!isOverInteractive);
     },
@@ -524,8 +524,7 @@ export const App: React.FC = () => {
   useEffect(() => {
     if (!inElectron) return;
 
-    const INTERACTIVE_SELECTOR =
-      '.pet-shell, .pet-context-menu, .companion-drawer, .edge-peek-tab';
+    const INTERACTIVE_SELECTOR = '.pet-shell, .companion-drawer, .edge-peek-tab';
 
     const onPointerMove = (e: MouseEvent) => {
       lastPointerRef.current = { x: e.clientX, y: e.clientY };

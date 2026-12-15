@@ -1,25 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Bell,
-  Coffee,
-  CornerUpRight,
-  ChevronDown,
-  Crown,
-  Dices,
   Eye,
-  Gem,
-  Ghost,
-  Heart,
-  HeartPulse,
   KeyRound,
-  Lock,
   MessageSquare,
-  Mic,
-  MoreHorizontal,
   PanelRightClose,
-  Sparkles,
-  Swords,
-  Trees,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -27,7 +11,6 @@ import type { ActionId, EmotionId, PetPositionState, SceneId, UserSettings } fro
 import {
   isLateNightHour,
   pickAutonomousMiniShow,
-  pickDailyLootFortune,
   type DailyLootFortune,
 } from '@shared/petBehavior';
 import { SCENE_MATRIX } from '../data/scenes';
@@ -127,8 +110,6 @@ export const PetShell: React.FC<PetShellProps> = ({
     savedPosition?.snappedEdge ?? null,
   );
   const [dockVisible, setDockVisible] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [interactionMenuOpen, setInteractionMenuOpen] = useState(false);
 
   // Frame-by-frame interactive animation, jelly squish, drop feed, & night sleepy state
   const [interaction, setInteraction] = useState<PetInteractionAnim>('none');
@@ -223,20 +204,7 @@ export const PetShell: React.FC<PetShellProps> = ({
 
   useEffect(() => {
     onLayoutChanged?.();
-  }, [snappedEdge, menuOpen, onLayoutChanged]);
-
-  // Close context menu on outside click
-  useEffect(() => {
-    if (!menuOpen) return;
-    const onGlobalDown = (e: MouseEvent) => {
-      const target = e.target as Element | null;
-      if (!target?.closest?.('.pet-context-menu, .pet-mini-trigger')) {
-        setMenuOpen(false);
-      }
-    };
-    window.addEventListener('mousedown', onGlobalDown);
-    return () => window.removeEventListener('mousedown', onGlobalDown);
-  }, [menuOpen]);
+  }, [snappedEdge, onLayoutChanged]);
 
   // Restore persisted coordinates once hydrated (defaults neatly to top-right when null)
   useEffect(() => {
@@ -385,7 +353,6 @@ export const PetShell: React.FC<PetShellProps> = ({
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
-    setMenuOpen(false);
     const canDrag = !settings.lockPetDrag || e.altKey;
     if (canDrag) {
       e.currentTarget.setPointerCapture(e.pointerId);
@@ -671,14 +638,11 @@ export const PetShell: React.FC<PetShellProps> = ({
         onDragLeave={handleDragLeave}
         onDrop={(e) => void handleDrop(e)}
         onDoubleClick={() => onOpenDrawer('chat')}
-        onContextMenu={(e) => {
-          e.preventDefault();
-          setMenuOpen((v) => !v);
-        }}
+        onContextMenu={(e) => e.preventDefault()}
         title={
           settings.lockPetDrag
-            ? '头顶蹭一蹭摸摸头 · 捏脸颊会害羞 · 拖图片到身上直接锐评 · 右键抽今日出红签/更多小互动 · 按住 Alt 可拖动'
-            : '点头顶/摩擦摸头 · 捏脸颊害羞 · 拖图片到身上直接锐评 · 右键更多互动 · 拖拽移动 · 双击打开终端'
+            ? '头顶蹭一蹭摸摸头 · 捏脸颊会害羞 · 拖图片到身上直接锐评 · 按住 Alt 可拖动 · 双击打开终端'
+            : '点头顶/摩擦摸头 · 捏脸颊害羞 · 拖图片到身上直接锐评 · 拖拽移动 · 双击打开终端'
         }
       >
         <HackclawAvatar
@@ -700,246 +664,9 @@ export const PetShell: React.FC<PetShellProps> = ({
           reducedMotion={Boolean(settings.reducedMotion)}
           onFallbackToChibi={onFallbackToChibi}
         />
-
-        {/* Tiny unobtrusive hover trigger in minimal mode */}
-        {minimalMode && dockVisible && !settings.clickThrough && !inGameCompact && (
-          <button
-            type="button"
-            className="pet-mini-trigger"
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={(e) => {
-              e.stopPropagation();
-              setMenuOpen((v) => !v);
-            }}
-            title="互动菜单（也可右键点击小麦）"
-          >
-            <MoreHorizontal size={13} />
-          </button>
-        )}
       </div>
 
       {/* Floating speech bubble disabled to avoid obstructing gameplay UI; full transcript stays in CompanionDrawer */}
-
-      {/* Right-click / Mini Trigger Glass Interaction Menu (Opens below-left cleanly inside screen) */}
-      {menuOpen && !inGameCompact && (
-        <div
-          className={`pet-context-menu ${pos.x < 120 ? 'align-left' : ''}`}
-          onPointerDown={(e) => e.stopPropagation()}
-        >
-          <button type="button" className="pet-ctx-item" onClick={() => { setMenuOpen(false); onOpenDrawer('chat'); }}>
-            <MessageSquare size={13} /><span>打开面板</span>
-          </button>
-          {onToggleHandsFreeVoice && (
-            <button type="button" className="pet-ctx-item" onClick={() => { setMenuOpen(false); onToggleHandsFreeVoice(); }}>
-              <Mic size={13} /><span>{handsFreeStatus !== 'off' ? '关闭连麦' : '免按键连麦'}</span>
-            </button>
-          )}
-          {onCaptureScreenReact && (
-            <button type="button" className="pet-ctx-item" disabled={isCapturingScreen} onClick={() => { setMenuOpen(false); onCaptureScreenReact(); }}>
-              <Eye size={13} /><span>看当前画面</span>
-            </button>
-          )}
-          {onToggleClickThrough && (
-            <button type="button" className="pet-ctx-item" onClick={() => { setMenuOpen(false); onToggleClickThrough(); }}>
-              <Ghost size={13} /><span>透明防误触</span>
-            </button>
-          )}
-          <button type="button" className="pet-ctx-item" onClick={() => { setMenuOpen(false); const anchor = getTopRightAnchor(); setPos(anchor); onPositionChange?.({ x: anchor.x, y: anchor.y, snappedEdge: null }); }}>
-            <CornerUpRight size={13} /><span>复位位置</span>
-          </button>
-          <button type="button" className="pet-ctx-item interaction-menu-trigger" aria-expanded={interactionMenuOpen} onClick={() => setInteractionMenuOpen((open) => !open)}>
-            <Sparkles size={13} /><span>互动动作</span><ChevronDown size={12} className={interactionMenuOpen ? 'rotated' : ''} />
-          </button>
-          {interactionMenuOpen && <div className="pet-interaction-submenu">
-          <button
-            type="button"
-            className="pet-ctx-item"
-            onClick={() => {
-              setMenuOpen(false);
-              triggerSquishPulse();
-              if (!settings.ttsMuted) voiceEngine.playHeadpatPurr(settings.ttsVolume);
-              showFloatingTag('摸摸头 ♥');
-              triggerTimedInteraction('headpat', 2600);
-              onPetHeadpat?.();
-            }}
-          >
-            <Heart size={12} color="#fb7185" />
-            <span>摸摸头</span>
-          </button>
-          <button
-            type="button"
-            className={`pet-ctx-item ${interaction === 'wooden_fish' ? 'active' : ''}`}
-            onClick={() => {
-              setMenuOpen(false);
-              triggerSquishPulse();
-              triggerWoodenFishKnock();
-            }}
-          >
-            <Bell size={12} color="#facc15" />
-            <span>敲木鱼攒欧</span>
-          </button>
-          <button
-            type="button"
-            className="pet-ctx-item"
-            onClick={() => {
-              setMenuOpen(false);
-              const fortune = pickDailyLootFortune();
-              triggerSquishPulse();
-              if (!settings.ttsMuted) {
-                voiceEngine.playRedLootChime(settings.ttsVolume);
-              }
-              showFloatingTag(fortune.tag);
-              triggerTimedInteraction(fortune.animation, 3600);
-              onDrawFortune?.(fortune);
-            }}
-          >
-            <Dices size={12} color="#f472b6" />
-            <span>抽今日出红签</span>
-          </button>
-          <button
-            type="button"
-            className="pet-ctx-item"
-            onClick={() => {
-              setMenuOpen(false);
-              triggerSquishPulse();
-              if (!settings.ttsMuted) voiceEngine.playSafeboxLatch(settings.ttsVolume);
-              showFloatingTag('数据飞刀·转!');
-              triggerTimedInteraction('dagger_trick', 3400);
-            }}
-          >
-            <Swords size={12} color="#67e8f9" />
-            <span>甩飞刀耍帅</span>
-          </button>
-          <button
-            type="button"
-            className={`pet-ctx-item ${interaction === 'gun_shake' ? 'active' : ''}`}
-            onClick={() => {
-              setMenuOpen(false);
-              triggerSquishPulse();
-              showFloatingTag('抖枪热身! 🔫');
-              triggerTimedInteraction('gun_shake', 3000);
-            }}
-          >
-            <Swords size={12} color="#38bdf8" />
-            <span>战术抖枪</span>
-          </button>
-          <button
-            type="button"
-            className={`pet-ctx-item ${interaction === 'jiahao_shake' ? 'active' : ''}`}
-            onClick={() => {
-              setMenuOpen(false);
-              triggerSquishPulse();
-              if (!settings.ttsMuted) voiceEngine.playSafeboxLatch(settings.ttsVolume);
-              showFloatingTag('给我往里豪! 😎');
-              triggerTimedInteraction('jiahao_shake', 3600);
-            }}
-          >
-            <Swords size={12} color="#f87171" />
-            <span>嘉豪抖枪</span>
-          </button>
-          <button
-            type="button"
-            className={`pet-ctx-item ${interaction === 'bush_peek' ? 'active' : ''}`}
-            onClick={() => {
-              setMenuOpen(false);
-              triggerSquishPulse();
-              showFloatingTag('暗中观察…');
-              triggerTimedInteraction('bush_peek', 4800);
-            }}
-          >
-            <Trees size={12} color="#4ade80" />
-            <span>蹲草丛观察</span>
-          </button>
-          <button
-            type="button"
-            className="pet-ctx-item"
-            onClick={() => {
-              setMenuOpen(false);
-              triggerSquishPulse();
-              if (!settings.ttsMuted) voiceEngine.playSafeboxLatch(settings.ttsVolume);
-              showFloatingTag('3×3 锁死!');
-              triggerTimedInteraction('safebox_stuff', 3800);
-            }}
-          >
-            <Lock size={12} color="#34d399" />
-            <span>塞安全箱</span>
-          </button>
-          <button
-            type="button"
-            className={`pet-ctx-item ${interaction === 'show_chess' ? 'active' : ''}`}
-            onClick={() => {
-              setMenuOpen(false);
-              triggerSquishPulse();
-              if (!settings.ttsMuted) voiceEngine.playRedLootChime(settings.ttsVolume);
-              showFloatingTag('出纵横棋盘啦! ♟️');
-              triggerTimedInteraction('show_chess', 4000);
-            }}
-          >
-            <Crown size={12} color="#facc15" />
-            <span>举纵横棋盘</span>
-          </button>
-          <button
-            type="button"
-            className={`pet-ctx-item ${interaction === 'show_ventilator' ? 'active' : ''}`}
-            onClick={() => {
-              setMenuOpen(false);
-              triggerSquishPulse();
-              if (!settings.ttsMuted) voiceEngine.playRedLootChime(settings.ttsVolume);
-              showFloatingTag('出复苏呼吸机啦! 🏥');
-              triggerTimedInteraction('show_ventilator', 4000);
-            }}
-          >
-            <HeartPulse size={12} color="#38bdf8" />
-            <span>举呼吸机</span>
-          </button>
-          <button
-            type="button"
-            className="pet-ctx-item"
-            onClick={() => {
-              setMenuOpen(false);
-              triggerSquishPulse();
-              if (!settings.ttsMuted) voiceEngine.playRedLootChime(settings.ttsVolume);
-              triggerTimedInteraction('feed_red', 4200);
-              onFeedRedLoot?.();
-            }}
-          >
-            <Gem size={12} color="#f87171" />
-            <span>投喂大红</span>
-          </button>
-          <button
-            type="button"
-            className={`pet-ctx-item ${interaction === 'croc_ride' ? 'active' : ''}`}
-            onClick={() => {
-              setMenuOpen(false);
-              triggerSquishPulse();
-              if (interaction === 'croc_ride') {
-                if (interactionTimerRef.current) window.clearTimeout(interactionTimerRef.current);
-                setInteraction('none');
-              } else {
-                triggerTimedInteraction('croc_ride', settings.lockPetDrag ? 4800 : 0);
-              }
-            }}
-          >
-            <Sparkles size={12} color="#86efac" />
-            <span>{interaction === 'croc_ride' ? '停下小马' : '骑小马巡逻'}</span>
-          </button>
-          <button
-            type="button"
-            className="pet-ctx-item"
-            onClick={() => {
-              setMenuOpen(false);
-              triggerSquishPulse();
-              if (!settings.ttsMuted) voiceEngine.playTeaSip(settings.ttsVolume);
-              triggerTimedInteraction('tea_heal', 3800);
-              onTeaHeal?.();
-            }}
-          >
-            <Coffee size={12} color="#fcd34d" />
-            <span>递茶回血</span>
-          </button>
-          </div>}
-        </div>
-      )}
 
       {/* Hover quick dock (only shown if user turns OFF minimalPetUi in Settings) */}
       {!minimalMode && (

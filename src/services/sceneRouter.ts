@@ -178,11 +178,12 @@ const WEIGHTS: Record<RouteCategory, Partial<Record<string, number>>> = {
     scene: 3,
     combatText: 3,
     fullscreenTension: 2,
-    liveScreen: 2,
+    liveScreen: 4,
   },
   settlement_emotion: {
     scene: 3,
     settlementVision: 4,
+    liveWatch: 4,
     settlementText: 3,
     fragile: 2,
   },
@@ -214,6 +215,7 @@ function scoreRoute(input: RouteInput): {
   const isFullscreenTension = Boolean(
     input.isGameFullscreen && (input.visionMode === 'live_screen' || input.scene === 'in_game'),
   );
+  const isAutoVisionPrompt = input.visionMode === 'live_watch' || input.visionMode === 'settlement';
   const isFragileByText = FRAGILE_TEXT_RE.test(text);
   const isFragileByMemory =
     input.battleMemory.consecutiveDeaths >= 2 || input.battleMemory.heavyLosses >= 1;
@@ -225,9 +227,10 @@ function scoreRoute(input: RouteInput): {
     fullscreenTension: isFullscreenTension,
     liveScreen: input.visionMode === 'live_screen',
     settlementVision: input.visionMode === 'settlement',
+    liveWatch: input.visionMode === 'live_watch',
     settlementText: SETTLEMENT_TEXT_RE.test(text),
     fragile: isFragileByText || isFragileByMemory,
-    intelText: INTEL_TEXT_RE.test(text),
+    intelText: !isAutoVisionPrompt && INTEL_TEXT_RE.test(text),
     idleText: !COMBAT_TEXT_RE.test(text) && !INTEL_TEXT_RE.test(text) && !SETTLEMENT_TEXT_RE.test(text),
   };
 
@@ -270,6 +273,18 @@ export function routeScene(input: RouteInput): RouteConfig {
   }
 
   const base = ROUTE_BASE_CONFIGS[best];
+  const isVisionTurn =
+    input.visionMode === 'live_screen' ||
+    input.visionMode === 'live_watch' ||
+    input.visionMode === 'settlement';
+  const leanVisionOverride =
+    isVisionTurn && best !== 'intel_query'
+      ? {
+          maxTokens: Math.min(base.maxTokens, 200),
+          injectMapKnowledge: false,
+          injectLongTermMemory: false,
+        }
+      : {};
   const isFragile =
     FRAGILE_TEXT_RE.test(input.userText || '') ||
     input.battleMemory.consecutiveDeaths >= 2 ||
@@ -278,6 +293,7 @@ export function routeScene(input: RouteInput): RouteConfig {
   return {
     category: best,
     ...base,
+    ...leanVisionOverride,
     isFragile,
     // 细因子：破防/连跪时热梗强制走「先损后拉」，损完必须给台阶
     preferMemeStyle: best === 'settlement_emotion' && isFragile ? 'roast_then_lift' : undefined,

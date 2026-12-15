@@ -1410,8 +1410,8 @@ export function detectFirstSentence(partialText: string): { sentence: string; ne
     const visibleLen = [...stripSpeechPerformanceTagsForDisplay(candidate)].length;
     if (
       (isStrongExclaim && visibleLen >= 5) ||
-      (isTerminal && visibleLen >= 8) ||
-      (isCommaPause && visibleLen >= 16) ||
+      (isTerminal && visibleLen >= 6) ||
+      (isCommaPause && visibleLen >= 11) ||
       (isTilde && visibleLen >= 12 && len < partialText.length)
     ) {
       if (visibleLen >= 4) {
@@ -1659,7 +1659,10 @@ async function resolveTurn(params: Parameters<typeof sendHackclawMessage>[0]): P
     matchArchive: ctx.matchArchive,
     recentAssistantTexts,
     recentAssistantTtsTexts,
-    promptMode: visionMode === 'live_watch' ? 'live_watch' : 'full',
+    promptMode:
+      visionMode === 'live_watch' || visionMode === 'live_screen' || visionMode === 'settlement'
+        ? visionMode
+        : 'full',
     route,
   });
 
@@ -1687,9 +1690,9 @@ async function resolveTurn(params: Parameters<typeof sendHackclawMessage>[0]): P
     visionMode === 'settlement'
       ? '【S3 赛后结算】只有清晰看清绿色「撤离成功」或红色「撤离失败/淘汰者」结算页时，才准确填 battle_outcome、noise_tier 填 "S3_settlement"，用 12~30 字已完成时态短评（撤离成功说“带出来了/撤出来了/吃爽了”，严禁再喊“赶紧撤/快走/塞安全箱”！只说大数约数、血量消耗，忽略负重公斤和小数耐久；勿把「个人物资」左下角负数「当前战局消耗」误判亏损，局外「装备价值」仓库页勿填 extract_success）。若画面模糊看不清、过暗、遮挡严重、不是结算页或分不清绿撤还是红淘汰，必须静默返回 {"noise_tier":"S0_silent","silent":true,"emotion":"quiet","action_id":"headphones","text":"","need_tts":false}，严禁说出“看不清/先不下结论/不做评价/是绿撤还是红淘汰”。'
       : visionMode === 'live_watch'
-        ? '【自动伴看·先分层降噪】先判 noise_tier：① 处于第一人称（交火/开镜/黑白去色倒地/顶部「驻守区域」守撤离点倒计时，哪怕左下角飘过普通拾取提示条也必须静默！/跑图/加载）、局外 `装备价值` 仓库浏览，或画面模糊看不清/遮挡无法分辨是否结算或出红 → 一律静默：{"noise_tier":"S0_silent","silent":true,"emotion":"quiet","action_id":"headphones","text":"","need_tts":false}（严禁输出“看不清/先不下结论/不做评价/是绿撤还是红淘汰”！）；② 只要清晰打开局内「个人物资/背包/安全箱/容器」界面（见 `本局收获`、`战局总收益` 或 `当前战局消耗` 且格内有暗红底大红品如坦克模型/火箭燃料/半身像/超算单元等） → 必须开口且 `noise_tier":"S2_loot_highlight"`、`silent":false`、`battle_outcome":"red_loot"`（10~22字局内进行时，绝不静默！）；③ 清晰看到绿标「撤离成功」或红标「撤离失败/淘汰者」结算页 → `S3_settlement`（12~30字已完成时态，严禁对已撤离页喊“赶紧撤”！）。只看收获约数/消耗/血量，彻底忽略负重公斤、小数耐久与配件清单；勿把当前战局消耗误判亏损，局外装备价值仓库页静默且勿填 extract_success。'
+        ? '【自动伴看·先分层降噪】先判 noise_tier：① 处于第一人称（交火/开镜/黑白去色倒地/顶部「驻守区域」守撤离点倒计时，哪怕左下角飘过普通拾取提示条也必须静默！/跑图/加载）、局外 `装备价值` 仓库浏览，或画面模糊看不清/遮挡无法分辨是否结算或出红 → 一律静默：{"noise_tier":"S0_silent","silent":true,"emotion":"quiet","action_id":"headphones","text":"","need_tts":false}（严禁输出“看不清/先不下结论/不做评价/是绿撤还是红淘汰”！）；② 只要清晰打开局内「个人物资/背包/安全箱/容器」界面（见 `本局收获`、`战局总收益` 或 `当前战局消耗` 且格内有暗红底大红品如便携军用雷达/主战坦克模型/火箭燃料/超算单元等） → 必须开口且 `noise_tier":"S2_loot_highlight"`、`silent":false`、`battle_outcome":"red_loot"`（10~22字局内进行时，绝不静默！）；仅文字清晰或外形确定才报红品名（3×3三层金属方箱是便携军用雷达，非人形半身像），看不清只说“大红”+顶部总收益约数，严禁盲猜品名或编造单品估价；③ 清晰看到绿标「撤离成功」或红标「撤离失败/淘汰者」结算页 → `S3_settlement`（12~30字已完成时态，严禁对已撤离页喊“赶紧撤”！）。只看收获约数/消耗/血量，彻底忽略负重公斤、小数耐久与配件清单；勿把当前战局消耗误判亏损，局外装备价值仓库页静默且勿填 extract_success。'
         : visionMode === 'live_screen'
-          ? '**⚠️ 当前是玩家主动点击「看屏」，严禁返回 S0_silent 或 silent:true（必须开口回复）！**【主动看屏·按场景分层】先判 noise_tier：① 只要画面是第一人称正在打架、残血、**整个画面黑白/灰白去色且视角偏低（已倒地等拉救，此时自己按不了手术包/打药！）**或顶部有「驻守区域」等守撤离点倒计时 → **最高优先归 `S1_combat_brief`（silent 必须为 false）**，严控 ≤12 字（黑白倒地必须叫“倒了/倒地”如“倒了，报点等拉”，**严禁沉默、严禁说“打手术包/打药”或“趴地上”**；守撤离点倒计时直接叫守点如“守住这二十秒”，**严禁被地上摆件/拾取提示条带偏去聊大红**！）；② 局内「个人物资」背包/开箱/安全箱出大红（见 `本局收获`、`战局总收益` 或 `当前战局消耗` 且格内有红底大红如火箭燃料/坦克模型/超算单元）→ `S2_loot_highlight`，10~22 字局内口语（“摸出/塞保险/找机会撤”）；③ 绿色撤离成功/红色失败结算 → `S3_settlement`，12~30 字已完成时态（已撤离严禁再喊“赶紧撤”！）；④ 大厅仓库配装 → `S4_lobby_chat`，吐槽羡慕且严禁填 `extract_success`。只说大数约数和消耗血量，彻底忽略负重几公斤、小数耐久和配件名；勿把当前战局消耗误判亏损。'
+          ? '**⚠️ 当前是玩家主动点击「看屏」，严禁返回 S0_silent 或 silent:true（必须开口回复）！**【主动看屏·按场景分层】先判 noise_tier：① 只要画面是第一人称正在打架、残血、**整个画面黑白/灰白去色且视角偏低（已倒地等拉救，此时自己按不了手术包/打药！）**或顶部有「驻守区域」等守撤离点倒计时 → **最高优先归 `S1_combat_brief`（silent 必须为 false）**，严控 ≤12 字（黑白倒地必须叫“倒了/倒地”如“倒了，报点等拉”，**严禁沉默、严禁说“打手术包/打药”或“趴地上”**；守撤离点倒计时直接叫守点如“守住这二十秒”，**严禁被地上摆件/拾取提示条带偏去聊大红**！）；② 局内「个人物资」背包/开箱/安全箱出大红（见 `本局收获`、`战局总收益` 或 `当前战局消耗` 且格内有红底大红如便携军用雷达/火箭燃料/主战坦克模型/超算单元）→ `S2_loot_highlight`，10~22 字局内口语（“摸出/塞保险/找机会撤”）；仅文字清晰或外形确定才报红品名（3×3三层金属方箱是便携军用雷达，非人形半身像），看不清只说“大红”+顶部总收益约数，严禁盲猜品名或编造单品估价；③ 绿色撤离成功/红色失败结算 → `S3_settlement`，12~30 字已完成时态（已撤离严禁再喊“赶紧撤”！）；④ 大厅仓库配装 → `S4_lobby_chat`，吐槽羡慕且严禁填 `extract_success`。只说大数约数和消耗血量，彻底忽略负重几公斤、小数耐久和配件名；勿把当前战局消耗误判亏损。'
           : '【截图点评·按场景分层】先判场景再说话：局内出大红用 S2_loot_highlight（局内时态“摸出/塞保险/找机会撤”）；绿色撤离成功/失败结算用 S3_settlement（已完成时态“带出来了/撤出来了”，严禁喊“赶紧撤”！）；第一人称战斗/黑白倒地用 S1_combat_brief（≤12字，叫“倒了”绝不叫“趴地上”）；局外仓库配装用 S4_lobby_chat（严禁填 extract_success）。只看大红、收获约数、血量或战备消耗赔赚，忽略负重公斤数与小数耐久，准确填 battle_outcome（勿把当前战局消耗误判亏损）。';
 
   const userContent:

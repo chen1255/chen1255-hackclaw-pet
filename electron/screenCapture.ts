@@ -41,7 +41,7 @@ export async function captureScreenFrame(
     const sources = await desktopCapturer.getSources({
       types: ['screen'],
       thumbnailSize: lightOnly ? { width: 320, height: 180 }
-        : highResRoi ? { width: 1920, height: 1080 } : { width: 1280, height: 720 },
+        : highResRoi ? { width: 1920, height: 1080 } : { width: 960, height: 540 },
     });
 
     if (!sources || sources.length === 0) {
@@ -115,7 +115,7 @@ export async function captureScreenFrame(
     }
 
     const outSize = outputThumb.getSize();
-    const jpegBuf = outputThumb.toJPEG(highResRoi ? 85 : 84);
+    const jpegBuf = outputThumb.toJPEG(highResRoi ? 86 : 78);
     return {
       ok: true,
       dataUrl: `data:image/jpeg;base64,${jpegBuf.toString('base64')}`,

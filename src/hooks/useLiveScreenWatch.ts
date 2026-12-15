@@ -419,7 +419,7 @@ export function useLiveScreenWatch({
               if (!cancelled && cap.ok && cap.dataUrl) {
                 lastWatchLumaRef.current = cap.lumaSamples ?? null;
                 const redResult = await handleSendMessageRef.current(
-                  "【背包复核】仅当背包或安全箱格内明确出现大红时返回 battle_outcome=red_loot，用10~22字说出可辨认的红品名和大致价值，不猜测。医疗包、红色界面、仓库或无法确认时必须 silent=true、need_tts=false，省略 battle_outcome。",
+                  "【背包复核】仅当背包或安全箱格内明确出现红底大红时返回 battle_outcome=red_loot，用10~22字夸一句：只报清晰可读的红品名（3×3三层横排金属方箱是便携军用雷达，非人形雕像半身像），字糊看不清就直接说“大红”并念顶部「本局收获/战局总收益」约数，严禁盲猜品名或自编单品估价。医疗包、红色界面、仓库或无法确认时必须 silent=true、need_tts=false，省略 battle_outcome。",
                   cap.dataUrl,
                   { visionMode: 'live_watch', forceVoice: true },
                 );

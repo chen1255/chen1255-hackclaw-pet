@@ -150,6 +150,17 @@ export const REFERENCE_MARKET_PRICES: MarketItemPrice[] = [
     note: '3x3 重型红品，适合塞进 9 格安全箱带出；塞不下时严禁走丢包撤',
   },
   {
+    id: 'portable-military-radar',
+    name: '便携军用雷达',
+    category: '大红藏品',
+    tier: 'red',
+    price: null,
+    changePct: null,
+    updatedAt: '价格以游戏内交易行为准（本地不存报价）',
+    source: '本地清单（无报价）',
+    note: '3x3 三层横排金属米白色军用方箱设备大红，可塞进 9 格安全箱；外形为方正堆叠设备，不是人物半身像',
+  },
+  {
     id: 'laptop-military',
     name: '军用便携电脑',
     category: '大红藏品',
