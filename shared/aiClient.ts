@@ -2570,7 +2570,7 @@ export async function callQwenVoiceCustomization(
 export const DEFAULT_MINIMAX_BASE_URL = 'https://api.minimaxi.com';
 export const DEFAULT_MINIMAX_MODEL = 'speech-2.8-hd';
 export const DEFAULT_MINIMAX_TURBO_MODEL = 'speech-2.8-turbo';
-export const DEFAULT_MINIMAX_VOICE_ID = 'female-shaonv';
+export const DEFAULT_MINIMAX_VOICE_ID = 'Chinese (Mandarin)_Crisp_Girl';
 
 export const MINIMAX_SPEECH_28_SUPPORTED_EMOTIONS = [
   'happy',
@@ -2627,49 +2627,24 @@ export function mapEmotionToMinimax(
   emotion?: EmotionId,
   enableEmotion = true,
 ): MinimaxSpeech28Emotion | undefined {
-  if (!enableEmotion || !emotion) return undefined;
-  switch (emotion) {
-    case 'ecstatic':
-      return 'surprised';
-    case 'excited':
-    case 'happy':
-      return 'happy';
-    case 'sad':
-    case 'empathetic':
-      return 'sad';
-    case 'annoyed':
-      return 'angry';
-    case 'worried':
-      return 'fearful';
-    case 'quiet':
-    case 'sleepy':
-      return 'calm';
-    case 'smug':
-    case 'energetic':
-    case 'caring':
-    case 'bored':
-    case 'expectant':
-    default:
-      return undefined;
-  }
+  // Rely on MiniMax Speech 2.8's text-driven natural conversational prosody instead of
+  // forcing exaggerated theatrical acting labels (and strictly never emit whisper/fluent).
+  void emotion;
+  void enableEmotion;
+  return undefined;
 }
 
 export function resolveMinimaxPitchSemitones(
   emotion?: EmotionId,
   pitchMultiplier?: number,
 ): number {
-  let emotionBase = 0;
-  if (emotion === 'ecstatic') {
-    emotionBase = 1;
-  } else if (emotion === 'sad' || emotion === 'sleepy' || emotion === 'quiet') {
-    emotionBase = -1;
-  }
+  void emotion;
   const safeMul =
     typeof pitchMultiplier === 'number' && Number.isFinite(pitchMultiplier)
       ? Math.max(0.5, Math.min(2, pitchMultiplier))
       : 1;
   const userSemitones = 12 * Math.log2(safeMul);
-  const rounded = Math.round(emotionBase + userSemitones);
+  const rounded = Math.round(userSemitones);
   const clamped = Math.max(-2, Math.min(2, rounded));
   return clamped === 0 ? 0 : clamped;
 }
@@ -2681,15 +2656,17 @@ export function resolveMinimaxSpeed(
 ): number {
   let base = 1.0;
   if (noiseTier === 'S1_combat_brief') {
-    base = 1.05;
+    base = 1.04;
   } else if (emotion === 'ecstatic' || emotion === 'excited') {
-    base = 1.03;
-  } else if (emotion === 'annoyed') {
     base = 1.02;
-  } else if (emotion === 'sad' || emotion === 'empathetic' || emotion === 'quiet') {
-    base = 0.96;
-  } else if (emotion === 'sleepy' || emotion === 'bored') {
-    base = 0.95;
+  } else if (
+    emotion === 'sad' ||
+    emotion === 'empathetic' ||
+    emotion === 'quiet' ||
+    emotion === 'sleepy' ||
+    emotion === 'bored'
+  ) {
+    base = 0.98;
   }
 
   const userRate =
@@ -2700,15 +2677,6 @@ export function resolveMinimaxSpeed(
   const clamped = Math.max(0.94, Math.min(1.06, adjusted));
   return Number(clamped.toFixed(2));
 }
-
-const MINIMAX_STRONG_INTERJECTION_TAGS: Partial<Record<EmotionId, string>> = {
-  ecstatic: '(gasps)',
-  sad: '(sighs)',
-  empathetic: '(sighs)',
-  smug: '(chuckle)',
-  happy: '(chuckle)',
-  annoyed: '(snorts)',
-};
 
 const QWEN_STRAY_AUDIO_TAG_RE =
   /\[(?:gasp|excited|giggles|mischievously|whispers|sighing|empathetic|snorts|tired|bored|amazed|laughing)[a-z\s]*\]/gi;
@@ -2727,8 +2695,9 @@ export function resetMinimaxTagCooldown(): void {
 /**
  * Prepares spoken text for MiniMax Speech 2.8 right before synthesis without mutating UI text:
  * - Never injects Qwen `[tag]` strings (and strips any accidental ones).
+ * - Never auto-prepends `(gasps)`/`(sighs)`/`(chuckle)`/`(snorts)` to plain prose so speech stays natural.
  * - Clamps LLM-authored `<#x#>` pauses to `[0.15, 1.0]` seconds and converts mid-sentence `…` to `<#0.35#>`.
- * - Preserves at most 1 native parenthetical interjection tag, or injects one sparingly respecting cooldown.
+ * - Preserves at most 1 LLM-authored native parenthetical interjection tag when enabled and off cooldown; otherwise strips it cleanly.
  */
 export function formatTextForMinimaxSpeech(
   text: string,
@@ -2736,6 +2705,7 @@ export function formatTextForMinimaxSpeech(
   enableEmotionTags = true,
   cooldown?: ParalinguisticTagCooldown,
 ): string {
+  void emotion;
   let out = text.replace(QWEN_STRAY_AUDIO_TAG_RE, '').trim();
   if (!out) {
     cooldown?.recordTurn(false);
@@ -2773,30 +2743,22 @@ export function formatTextForMinimaxSpeech(
     .replace(/\s{2,}/g, ' ')
     .trim();
 
-  const tag = emotion ? MINIMAX_STRONG_INTERJECTION_TAGS[emotion] : undefined;
   const hasExistingParenTag =
     hasMinimaxInterjectionTag(out) || /\([a-z][a-z-]{1,20}\)/i.test(out);
-  const speakableCharCount = (
-    out.replace(/<#\d+(?:\.\d+)?#>/g, '').match(/[\u4e00-\u9fa5A-Za-z0-9]/g) || []
-  ).length;
 
   if (hasExistingParenTag) {
-    cooldown?.recordTurn(true);
-    return out;
-  }
-
-  if (
-    enableEmotionTags &&
-    tag &&
-    speakableCharCount >= 2 &&
-    !out.startsWith('<#')
-  ) {
-    if (!cooldown || cooldown.canInjectTag()) {
-      cooldown?.recordTurn(true);
-      out = `${tag}${out}`;
+    if (!enableEmotionTags || (cooldown && !cooldown.canInjectTag())) {
+      out = out
+        .replace(MINIMAX_INLINE_TAG_GLOBAL_RE, '')
+        .replace(/\([a-z][a-z-]{1,20}\)/gi, '')
+        .replace(/[ \t]{2,}/g, ' ')
+        .replace(/[ \t]+([，。！？、；：…,.!?])/g, '$1')
+        .replace(/^(?:<#\d+(?:\.\d+)?#>\s*)+|(?:\s*<#\d+(?:\.\d+)?#>)+$/g, '')
+        .trim();
+      cooldown?.recordTurn(false);
       return out;
     }
-    cooldown.recordTurn(false);
+    cooldown?.recordTurn(true);
     return out;
   }
 

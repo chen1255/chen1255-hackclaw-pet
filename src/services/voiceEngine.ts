@@ -323,7 +323,8 @@ export function buildTtsCacheKey(
       : settings.ttsModel;
   const resolvedVoice =
     provider === 'minimax'
-      ? (settings.minimaxVoiceId || 'female-shaonv').trim() || 'female-shaonv'
+      ? (settings.minimaxVoiceId || 'Chinese (Mandarin)_Crisp_Girl').trim() ||
+        'Chinese (Mandarin)_Crisp_Girl'
       : settings.ttsVoiceId;
   const speed = settings.ttsSpeechRate ?? 1.05;
   const pitch = settings.ttsPitch ?? 1;
@@ -365,7 +366,7 @@ class VoiceEngine {
   private getQwenKeySig(settings: UserSettings): string {
     const provider = settings.ttsProvider ?? 'minimax';
     if (provider === 'minimax') {
-      return `minimax|${settings.minimaxApiKey?.trim() || ''}|${(settings.minimaxBaseUrl || 'https://api.minimaxi.com').trim()}|${(settings.minimaxModel || 'speech-2.8-hd').trim()}|${(settings.minimaxVoiceId || 'female-shaonv').trim()}`;
+      return `minimax|${settings.minimaxApiKey?.trim() || ''}|${(settings.minimaxBaseUrl || 'https://api.minimaxi.com').trim()}|${(settings.minimaxModel || 'speech-2.8-hd').trim()}|${(settings.minimaxVoiceId || 'Chinese (Mandarin)_Crisp_Girl').trim()}`;
     }
     return `qwen|${settings.qwenVoiceProfile ?? 'train_30_plan'}|${resolveActiveQwenApiKey(settings)}|${settings.ttsWsUrl.trim()}|${settings.ttsModel.trim()}|${settings.ttsVoiceId.trim()}`;
   }

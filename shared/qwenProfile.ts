@@ -172,7 +172,7 @@ export function normalizeTtsVoiceForModel(
   const cleanModel = model.trim().toLowerCase();
 
   if (ttsProvider === 'minimax' || isMinimaxTtsModel(cleanModel)) {
-    return cleanVoice || 'female-shaonv';
+    return cleanVoice || 'Chinese (Mandarin)_Crisp_Girl';
   }
 
   const bound = inferTargetModelFromCustomVoiceId(cleanVoice);

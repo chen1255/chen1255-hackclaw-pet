@@ -72,7 +72,7 @@ describe('MiniMax speech-2.8-hd Default Integration & Protocol Compliance', () =
     expect(DEFAULT_SETTINGS.ttsProvider).toBe('minimax');
     expect(DEFAULT_SETTINGS.minimaxBaseUrl).toBe('https://api.minimaxi.com');
     expect(DEFAULT_SETTINGS.minimaxModel).toBe('speech-2.8-hd');
-    expect(DEFAULT_SETTINGS.minimaxVoiceId).toBe('female-shaonv');
+    expect(DEFAULT_SETTINGS.minimaxVoiceId).toBe('Chinese (Mandarin)_Crisp_Girl');
     expect(DEFAULT_SETTINGS.ttsVoiceId).toBe(E_VOICE);
   });
 
@@ -83,11 +83,15 @@ describe('MiniMax speech-2.8-hd Default Integration & Protocol Compliance', () =
     );
     expect(normalizeTtsModelForKey('', 'sk-sp-tokenplan-key', 'minimax')).toBe('speech-2.8-hd');
 
-    expect(normalizeTtsVoiceForModel('female-shaonv', 'speech-2.8-hd')).toBe('female-shaonv');
+    expect(normalizeTtsVoiceForModel('Chinese (Mandarin)_Crisp_Girl', 'speech-2.8-hd')).toBe(
+      'Chinese (Mandarin)_Crisp_Girl',
+    );
     expect(
       normalizeTtsVoiceForModel('custom_minimax_voice_01', 'qwen-audio-3.0-tts-plus', 'minimax'),
     ).toBe('custom_minimax_voice_01');
-    expect(normalizeTtsVoiceForModel('', 'speech-2.8-hd', 'minimax')).toBe('female-shaonv');
+    expect(normalizeTtsVoiceForModel('', 'speech-2.8-hd', 'minimax')).toBe(
+      'Chinese (Mandarin)_Crisp_Girl',
+    );
   });
 
   it('routes S1_combat_brief to speech-2.8-turbo when speech-2.8-hd is active', () => {
@@ -98,55 +102,26 @@ describe('MiniMax speech-2.8-hd Default Integration & Protocol Compliance', () =
     expect(resolveMinimaxTtsModel('speech-2.8-turbo', 'S4_lobby_chat')).toBe('speech-2.8-turbo');
   });
 
-  it('maps all 14 emotions cleanly without whisper or fluent and omits neutral ones', () => {
-    const expected: Record<EmotionId, string | undefined> = {
-      ecstatic: 'surprised',
-      excited: 'happy',
-      happy: 'happy',
-      sad: 'sad',
-      empathetic: 'sad',
-      annoyed: 'angry',
-      worried: 'fearful',
-      quiet: 'calm',
-      sleepy: 'calm',
-      smug: undefined,
-      energetic: undefined,
-      caring: undefined,
-      bored: undefined,
-      expectant: undefined,
-    };
+  it('omits forced emotion labels across all 14 emotions for natural text-driven intonation', () => {
+    expect(MINIMAX_SPEECH_28_SUPPORTED_EMOTIONS).not.toContain('whisper');
+    expect(MINIMAX_SPEECH_28_SUPPORTED_EMOTIONS).not.toContain('fluent');
 
     for (const emotion of ALL_EMOTIONS) {
-      const mapped = mapEmotionToMinimax(emotion, true);
-      expect(mapped).toBe(expected[emotion]);
-      expect(mapped).not.toBe('whisper');
-      expect(mapped).not.toBe('fluent');
-      if (mapped !== undefined) {
-        expect(MINIMAX_SPEECH_28_SUPPORTED_EMOTIONS).toContain(mapped);
-      }
+      expect(mapEmotionToMinimax(emotion, true)).toBeUndefined();
+      expect(mapEmotionToMinimax(emotion, false)).toBeUndefined();
 
       const body = buildMinimaxT2aRequestBody({
         text: '走，看看这把大坝怎么说。',
         emotion,
         settings: DEFAULT_SETTINGS,
       });
-      if (expected[emotion]) {
-        expect(body.voice_setting.emotion).toBe(expected[emotion]);
-      } else {
-        expect('emotion' in body.voice_setting).toBe(false);
-      }
-      expect(String(body.voice_setting.emotion ?? '')).not.toMatch(/whisper|fluent/i);
+      expect('emotion' in body.voice_setting).toBe(false);
     }
   });
 
-  it('computes integer semitone pitch in [-2, 2] and bounded speed in [0.94, 1.06]', () => {
-    expect(Object.is(resolveMinimaxPitchSemitones('energetic', 1.0), 0)).toBe(true);
-    expect(resolveMinimaxPitchSemitones('ecstatic', 1.0)).toBe(1);
-    expect(resolveMinimaxPitchSemitones('sad', 1.0)).toBe(-1);
-    expect(resolveMinimaxPitchSemitones('sleepy', 1.0)).toBe(-1);
-    expect(resolveMinimaxPitchSemitones('quiet', 1.0)).toBe(-1);
-
+  it('keeps zero emotion pitch offset at neutral user setting while honoring user pitch/speed bounds', () => {
     for (const emotion of ALL_EMOTIONS) {
+      expect(Object.is(resolveMinimaxPitchSemitones(emotion, 1.0), 0)).toBe(true);
       for (const pitchMul of [0.5, 0.85, 0.94, 1.0, 1.06, 1.15, 1.5]) {
         const pitch = resolveMinimaxPitchSemitones(emotion, pitchMul);
         expect(Number.isInteger(pitch)).toBe(true);
@@ -161,9 +136,13 @@ describe('MiniMax speech-2.8-hd Default Integration & Protocol Compliance', () =
         }
       }
     }
+
+    expect(resolveMinimaxPitchSemitones('ecstatic', 1.15)).toBe(2);
+    expect(resolveMinimaxPitchSemitones('sad', 0.85)).toBe(-2);
+    expect(resolveMinimaxSpeed('energetic', 1.0, 'S1_combat_brief')).toBe(1.04);
   });
 
-  it('builds t2a_v2 payload with exclude_aggregated_audio, 24kHz PCM, pronunciation dict, and zero Qwen tags', () => {
+  it('builds t2a_v2 payload with exclude_aggregated_audio, 24kHz PCM, pronunciation dict, and zero Qwen/auto tags', () => {
     const body = buildMinimaxT2aRequestBody({
       text: '[gasp]长弓溪谷特勤处等会儿…我先架枪！',
       emotion: 'ecstatic',
@@ -171,13 +150,14 @@ describe('MiniMax speech-2.8-hd Default Integration & Protocol Compliance', () =
       settings: {
         ...DEFAULT_SETTINGS,
         minimaxModel: 'speech-2.8-hd',
-        minimaxVoiceId: 'female-shaonv',
+        minimaxVoiceId: 'Chinese (Mandarin)_Crisp_Girl',
         ttsPitch: 1.0,
         ttsSpeechRate: 1.0,
       },
     });
 
     expect(body.model).toBe('speech-2.8-hd');
+    expect(body.voice_setting.voice_id).toBe('Chinese (Mandarin)_Crisp_Girl');
     expect(body.stream).toBe(true);
     expect(body.stream_options).toEqual({ exclude_aggregated_audio: true });
     expect(body.output_format).toBe('hex');
@@ -189,11 +169,11 @@ describe('MiniMax speech-2.8-hd Default Integration & Protocol Compliance', () =
     expect(body.text_normalization_mode).toBe('basic');
     expect(body.pronunciation_dict.tone).toEqual(MINIMAX_DELTA_PRONUNCIATION_DICT);
     expect(body.pronunciation_dict.tone).toContain('长弓/(chang2)(gong1)');
-    expect(body.text).toBe('(gasps)长弓溪谷特勤处等会儿<#0.35#>我先架枪！');
+    expect(body.text).toBe('长弓溪谷特勤处等会儿<#0.35#>我先架枪！');
     expect(body.text).not.toMatch(/\[(gasp|giggles|excited|whispers|sighing|snorts)\]/i);
 
     const combatBody = buildMinimaxT2aRequestBody({
-      text: '右后楼梯两个，先封烟！',
+      text: '右后楼梯两个(snorts)，先封烟！',
       emotion: 'annoyed',
       noiseTier: 'S1_combat_brief',
       settings: DEFAULT_SETTINGS,
@@ -202,28 +182,27 @@ describe('MiniMax speech-2.8-hd Default Integration & Protocol Compliance', () =
     expect(combatBody.text).toBe('右后楼梯两个，先封烟！');
   });
 
-  it('converts mid-sentence ellipsis to <#0.35#> and applies restrained native tags without duplicating or keeping Qwen [tags]', () => {
+  it('converts mid-sentence ellipsis to <#0.35#>, avoids auto-injecting tags, and strips Qwen [tags]', () => {
     expect(formatTextForMinimaxSpeech('等会儿…先别冲', 'energetic')).toBe('等会儿<#0.35#>先别冲');
     expect(formatTextForMinimaxSpeech('那个……我看一眼包…', 'sad')).toBe(
-      '(sighs)那个<#0.35#>我看一眼包…',
+      '那个<#0.35#>我看一眼包…',
     );
     expect(formatTextForMinimaxSpeech('(chuckle)哈哈这把赚麻了', 'smug')).toBe(
       '(chuckle)哈哈这把赚麻了',
     );
-    expect(formatTextForMinimaxSpeech('[giggles]摸到金表啦', 'happy')).toBe(
-      '(chuckle)摸到金表啦',
+    expect(formatTextForMinimaxSpeech('[giggles]摸到金表啦', 'happy')).toBe('摸到金表啦');
+    expect(formatTextForMinimaxSpeech('别老戳我啦', 'annoyed')).toBe('别老戳我啦');
+    expect(formatTextForMinimaxSpeech('这把出大红了', 'ecstatic')).toBe('这把出大红了');
+    expect(formatTextForMinimaxSpeech('右后楼梯两个(chuckle)，先封烟', 'happy', false)).toBe(
+      '右后楼梯两个，先封烟',
     );
-    expect(formatTextForMinimaxSpeech('别老戳我啦', 'annoyed')).toBe('(snorts)别老戳我啦');
-    expect(formatTextForMinimaxSpeech('这把出大红了', 'ecstatic')).toBe('(gasps)这把出大红了');
     expect(formatTextForMinimaxSpeech('a…<#0.35#>b', 'energetic')).toBe('a<#0.35#>b');
   });
 
   it('relaxes smoothLowEmotionPausesForTts and keeps <#0.35#> and native tags safe through sanitizeTextForNaturalTts', () => {
     const smoothed = smoothLowEmotionPausesForTts('等会儿…先去普坝，摸两把吧～', 'energetic');
     expect(smoothed).toContain('等会儿…先去普坝');
-    expect(formatTextForMinimaxSpeech(smoothed, 'happy')).toBe(
-      '(chuckle)等会儿<#0.35#>先去普坝摸两把吧',
-    );
+    expect(formatTextForMinimaxSpeech(smoothed, 'happy')).toBe('等会儿<#0.35#>先去普坝摸两把吧');
 
     expect(sanitizeTextForNaturalTts('(gasps)卧槽<#0.35#>出大红了！')).toBe(
       '(gasps)卧槽<#0.35#>出大红了！',
@@ -242,8 +221,10 @@ describe('MiniMax speech-2.8-hd Default Integration & Protocol Compliance', () =
       'S2_loot_highlight',
     );
 
-    expect(hdKey).toContain('minimax|speech-2.8-hd|female-shaonv|ecstatic|r1.05|p1|');
-    expect(turboKey).toContain('minimax|speech-2.8-turbo|female-shaonv|ecstatic|r1.05|p1|');
+    expect(hdKey).toContain('minimax|speech-2.8-hd|Chinese (Mandarin)_Crisp_Girl|ecstatic|r1.05|p1|');
+    expect(turboKey).toContain(
+      'minimax|speech-2.8-turbo|Chinese (Mandarin)_Crisp_Girl|ecstatic|r1.05|p1|',
+    );
     expect(qwenKey).toContain(`qwen|${DEFAULT_SETTINGS.ttsModel}|${E_VOICE}|ecstatic|r1.05|p1|`);
     expect(hdKey).not.toBe(turboKey);
     expect(hdKey).not.toBe(qwenKey);
@@ -367,31 +348,31 @@ describe('MiniMax speech-2.8-hd Default Integration & Protocol Compliance', () =
     }
   });
 
-  it('enforces 3-turn cooldown across consecutive happy turns and counts LLM inline tags', () => {
+  it('enforces 3-turn cooldown across consecutive LLM inline tags without auto-prepending', () => {
     expect(MINIMAX_TAG_COOLDOWN_TURNS).toBe(3);
 
+    // Plain prose never receives auto-prepended interjection tags
+    const plainCooldown = new ParalinguisticTagCooldown(3);
+    expect(formatTextForMinimaxSpeech('纯文本没有气口词。', 'ecstatic', true, plainCooldown)).toBe(
+      '纯文本没有气口词。',
+    );
+
     const cooldown = new ParalinguisticTagCooldown(3);
-    const t1 = formatTextForMinimaxSpeech('这把稳了，直接去撤离点。', 'happy', true, cooldown);
+    const t1 = formatTextForMinimaxSpeech('这把稳了(chuckle)，直接去撤离点。', 'happy', true, cooldown);
     expect(t1).toContain('(chuckle)');
+    expect(t1.match(/\(chuckle\)/g)?.length ?? 0).toBe(1);
 
-    const t2 = formatTextForMinimaxSpeech('前面箱子我先摸一下。', 'happy', true, cooldown);
-    expect(t2).not.toContain('(chuckle)');
+    const t2 = formatTextForMinimaxSpeech('前面箱子(sighs)我先摸一下。', 'happy', true, cooldown);
+    expect(t2).toBe('前面箱子我先摸一下。');
 
-    const t3 = formatTextForMinimaxSpeech('包里装满了，走吧。', 'happy', true, cooldown);
-    expect(t3).not.toContain('(chuckle)');
+    const t3 = formatTextForMinimaxSpeech('包里装满了(chuckle)，走吧。', 'happy', true, cooldown);
+    expect(t3).toBe('包里装满了，走吧。');
 
-    const t4 = formatTextForMinimaxSpeech('哈哈，今天手感真不错！', 'happy', true, cooldown);
+    const t4 = formatTextForMinimaxSpeech('哈哈，今天手感真不错(chuckle)！', 'happy', true, cooldown);
     expect(t4).toContain('(chuckle)');
-
-    // LLM inline tag also starts the cooldown window without duplicating the tag
-    const inlineCooldown = new ParalinguisticTagCooldown(3);
-    const inlineT1 = formatTextForMinimaxSpeech('这波赚麻了(chuckle)！', 'happy', true, inlineCooldown);
-    expect(inlineT1.match(/\(chuckle\)/g)?.length ?? 0).toBe(1);
-    const inlineT2 = formatTextForMinimaxSpeech('下把继续冲！', 'happy', true, inlineCooldown);
-    expect(inlineT2).not.toContain('(chuckle)');
   });
 
-  it('enforces server-side cooldown across consecutive callMinimaxTtsStream happy calls', async () => {
+  it('enforces server-side cooldown across consecutive callMinimaxTtsStream calls with LLM tags', async () => {
     resetMinimaxTagCooldown();
     const prevFetch = globalThis.fetch;
     const prevKey = process.env.MINIMAX_API_KEY;
@@ -414,9 +395,9 @@ describe('MiniMax speech-2.8-hd Default Integration & Protocol Compliance', () =
 
     try {
       const payloads = [
-        '刚开局手感不错呀。',
-        '再摸个保险箱试试。',
-        '这局稳得很，继续走。',
+        '刚开局手感不错呀(chuckle)。',
+        '再摸个保险箱试试(chuckle)。',
+        '这局稳得很(chuckle)，继续走。',
       ];
       for (const text of payloads) {
         const events: string[] = [];
@@ -429,7 +410,7 @@ describe('MiniMax speech-2.8-hd Default Integration & Protocol Compliance', () =
               ...DEFAULT_SETTINGS,
               ttsProvider: 'minimax',
               minimaxModel: 'speech-2.8-hd',
-              minimaxVoiceId: 'female-shaonv',
+              minimaxVoiceId: 'Chinese (Mandarin)_Crisp_Girl',
             },
           },
           (ev) => events.push(ev.type),
@@ -498,7 +479,8 @@ describe('MiniMax speech-2.8-hd Default Integration & Protocol Compliance', () =
       slangDictionary: DEFAULT_SLANG_DICTIONARY,
       recentAssistantTtsTexts: ['(chuckle)这把赚麻了'],
     });
-    expect(minimaxPrompt).toContain('<#0.35#>');
+    expect(minimaxPrompt).toContain('MiniMax Speech 2.8');
+    expect(minimaxPrompt).toContain('<#0.3#>');
     expect(minimaxPrompt).toContain('气口标签冷却');
 
     const qwenPrompt = buildHackclawSystemPrompt({
@@ -509,7 +491,8 @@ describe('MiniMax speech-2.8-hd Default Integration & Protocol Compliance', () =
       userText: '这把去哪摸金',
       slangDictionary: DEFAULT_SLANG_DICTIONARY,
     });
-    expect(qwenPrompt).not.toContain('<#0.35#>');
+    expect(qwenPrompt).not.toContain('MiniMax Speech 2.8');
+    expect(qwenPrompt).not.toContain('<#0.3#>');
   });
 
   it('waits for visible sentence length rather than splitting prematurely on tags', () => {

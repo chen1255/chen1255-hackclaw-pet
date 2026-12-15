@@ -36,7 +36,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
   minimaxApiKey: '',
   minimaxBaseUrl: 'https://api.minimaxi.com',
   minimaxModel: 'speech-2.8-hd',
-  minimaxVoiceId: 'female-shaonv',
+  minimaxVoiceId: 'Chinese (Mandarin)_Crisp_Girl',
   dashscopeApiKey: '',
   dashscopeTokenPlanApiKey: '',
   dashscopeRegion: 'beijing',

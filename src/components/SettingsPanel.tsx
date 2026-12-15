@@ -886,9 +886,9 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                   <label className="field-label">MiniMax 音色 ID（支持自由修改/克隆音色）</label>
                   <input
                     className="input mono"
-                    value={settings.minimaxVoiceId ?? 'female-shaonv'}
+                    value={settings.minimaxVoiceId ?? 'Chinese (Mandarin)_Crisp_Girl'}
                     onChange={(e) => onUpdateSettings({ minimaxVoiceId: e.target.value })}
-                    placeholder="female-shaonv"
+                    placeholder="Chinese (Mandarin)_Crisp_Girl"
                   />
                 </div>
               </div>

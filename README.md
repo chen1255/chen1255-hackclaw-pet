@@ -73,7 +73,7 @@ cd deploy/coolxi && docker compose up -d
 
 | 服务 | 默认 Endpoint | 默认模型 | 说明 |
 | --- | --- | --- | --- |
-| **MiniMax Speech 2.8（默认语音 TTS）** | `https://api.minimaxi.com`（`/v1/t2a_v2`） | `speech-2.8-hd`（交火自动切 `speech-2.8-turbo`） | 默认主 TTS 引擎：SSE 24kHz PCM 流式、默认音色 `female-shaonv`（支持自由修改）、原生情绪/停顿与 3 轮气口冷却、三角洲多音字词典（支持环境变量 `MINIMAX_API_KEY`） |
+| **MiniMax Speech 2.8（默认语音 TTS）** | `https://api.minimaxi.com`（`/v1/t2a_v2`） | `speech-2.8-hd`（交火自动切 `speech-2.8-turbo`） | 默认主 TTS 引擎：SSE 24kHz PCM 流式、默认音色 `Chinese (Mandarin)_Crisp_Girl`（清脆少女，支持自由修改）、自然口语去演戏感（靠文本自然定调）、轻度停顿与 3 轮气口冷却、三角洲多音字词典（支持环境变量 `MINIMAX_API_KEY`） |
 | 腾讯混元 Hy4 flash（对话与看图） | `https://tokenhub.tencentmaas.com/v1` | `hy4-flash` | 腾讯云 TokenHub API Key（支持环境变量 `TOKENHUB_API_KEY`），默认开启 SSE 流式与关闭深度思考加速首句 |
 | 阿里云百炼千问 TTS（备选语音） | `wss://cn-beijing.maas.qianwenaiapi.com/api-ws/v1/inference` | `qwen-audio-3.1-tts-flash` / `qwen-audio-3.0-tts-plus` | 设置面板可一键切换：支持 3.0 Token Plan（`sk-sp-...`）、3.1 按量 WS 长连接池与 CosyVoice 3.5 音色复刻/捏音色（支持环境变量 `DASHSCOPE_API_KEY` / `TOKEN_PLAN_API_KEY`） |
 | 阿里云百炼千问 ASR | `https://dashscope.aliyuncs.com` | `qwen3-asr-flash` / `qwen-audio-3.0-asr-flash` | 用于免按键连麦与按住说话识别，自动注入三角洲热词 |

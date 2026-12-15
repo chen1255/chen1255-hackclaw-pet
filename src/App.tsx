@@ -1902,7 +1902,7 @@ export const App: React.FC = () => {
                 showToast(`试听提示（${isMinimax ? 'MiniMax' : profileCfg.shortLabel}）：${res.error}`);
               } else if (res.mode === 'minimax_live' || res.mode === 'minimax_cached') {
                 showToast(
-                  `MiniMax 语音 (${effectiveSettings.minimaxModel || 'speech-2.8-hd'} · ${effectiveSettings.minimaxVoiceId || 'female-shaonv'}) 试听播放中`,
+                  `MiniMax 语音 (${effectiveSettings.minimaxModel || 'speech-2.8-hd'} · ${effectiveSettings.minimaxVoiceId || 'Chinese (Mandarin)_Crisp_Girl'}) 试听播放中`,
                 );
               } else if (res.mode === 'qwen_live' || res.mode === 'qwen_cached') {
                 showToast(
