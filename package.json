@@ -1,7 +1,7 @@
 {
   "name": "hackclaw-pet",
   "version": "0.2.0",
-  "description": "「骇爪小麦」《三角洲行动》非盈利粉丝二创桌宠游戏助手（Hy4 flash + 千问专属音色 + 多源实时情报）",
+  "description": "「骇爪小麦」《三角洲行动》非盈利粉丝二创桌宠游戏助手（Hy4 flash + MiniMax Speech 2.8 / 千问双引擎语音 + 多源实时情报）",
   "main": "dist-electron/electron/main.js",
   "private": true,
   "license": "CC-BY-NC-SA-4.0",
