@@ -648,13 +648,49 @@ export async function callHy4FlashChat(payload: ChatRequestPayload): Promise<{
   return { ok: false, error: lastError };
 }
 
+function linkAbortSignal(
+  controller: AbortController,
+  externalSignal?: AbortSignal,
+  onAbort?: () => void,
+): { alreadyAborted: boolean; cleanup: () => void } {
+  if (!externalSignal) {
+    return { alreadyAborted: false, cleanup: () => {} };
+  }
+  const handleAbort = () => {
+    try {
+      onAbort?.();
+    } finally {
+      if (!controller.signal.aborted) {
+        controller.abort();
+      }
+    }
+  };
+  if (externalSignal.aborted) {
+    handleAbort();
+    return { alreadyAborted: true, cleanup: () => {} };
+  }
+  externalSignal.addEventListener('abort', handleAbort, { once: true });
+  return {
+    alreadyAborted: false,
+    cleanup: () => {
+      externalSignal.removeEventListener('abort', handleAbort);
+    },
+  };
+}
+
 /**
  * Streaming SSE LLM chat completion (`stream: true`, Hy4 flash or DashScope single-key).
  */
 export async function callHy4FlashChatStream(
   payload: ChatRequestPayload,
   onEvent: (ev: StreamChatEvent) => void,
+  signal?: AbortSignal,
 ): Promise<void> {
+  if (signal?.aborted) {
+    onEvent({ type: 'done', ok: false, error: 'ABORTED' });
+    return;
+  }
+
   const initialConfig = resolveEffectiveLlmConfig(payload);
   if (!initialConfig) {
     onEvent({ type: 'done', ok: false, error: 'NO_API_KEY' });
@@ -666,7 +702,21 @@ export async function callHy4FlashChatStream(
   let body = buildHy4RequestBody(payload, true, activeConfig);
 
   for (let attempt = 0; attempt < 2; attempt += 1) {
+    if (signal?.aborted) {
+      onEvent({ type: 'done', ok: false, error: 'ABORTED' });
+      return;
+    }
+
     const controller = new AbortController();
+    let activeReader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+    const { alreadyAborted, cleanup } = linkAbortSignal(controller, signal, () => {
+      void activeReader?.cancel().catch(() => {});
+    });
+    if (alreadyAborted) {
+      cleanup();
+      onEvent({ type: 'done', ok: false, error: 'ABORTED' });
+      return;
+    }
     const timeout = setTimeout(() => controller.abort(), 30000);
 
     try {
@@ -704,91 +754,102 @@ export async function callHy4FlashChatStream(
         return;
       }
 
-    const reader = resp.body.getReader();
-    const decoder = new TextDecoder('utf-8');
-    let buffer = '';
-    let fullContent = '';
-    const toolCallsByIndex = new Map<
-      number,
-      { id: string; type: 'function'; function: { name: string; arguments: string } }
-    >();
+      const reader = resp.body.getReader();
+      activeReader = reader;
+      const decoder = new TextDecoder('utf-8');
+      let buffer = '';
+      let fullContent = '';
+      const toolCallsByIndex = new Map<
+        number,
+        { id: string; type: 'function'; function: { name: string; arguments: string } }
+      >();
 
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
 
-      const lines = buffer.split(/\r?\n/);
-      buffer = lines.pop() ?? '';
+        const lines = buffer.split(/\r?\n/);
+        buffer = lines.pop() ?? '';
 
-      for (const rawLine of lines) {
-        const line = rawLine.trim();
-        if (!line.startsWith('data:')) continue;
-        const dataStr = line.slice(5).trim();
-        if (!dataStr || dataStr === '[DONE]') continue;
+        for (const rawLine of lines) {
+          const line = rawLine.trim();
+          if (!line.startsWith('data:')) continue;
+          const dataStr = line.slice(5).trim();
+          if (!dataStr || dataStr === '[DONE]') continue;
 
-        try {
-          const chunk = JSON.parse(dataStr) as {
-            choices?: Array<{
-              delta?: {
-                content?: string;
-                tool_calls?: Array<{
-                  index?: number;
-                  id?: string;
-                  type?: 'function';
-                  function?: { name?: string; arguments?: string };
-                }>;
-              };
-            }>;
-          };
-          const delta = chunk.choices?.[0]?.delta;
-          if (!delta) continue;
+          try {
+            const chunk = JSON.parse(dataStr) as {
+              choices?: Array<{
+                delta?: {
+                  content?: string;
+                  tool_calls?: Array<{
+                    index?: number;
+                    id?: string;
+                    type?: 'function';
+                    function?: { name?: string; arguments?: string };
+                  }>;
+                };
+              }>;
+            };
+            const delta = chunk.choices?.[0]?.delta;
+            if (!delta) continue;
 
-          if (typeof delta.content === 'string' && delta.content.length > 0) {
-            fullContent += delta.content;
-            onEvent({ type: 'delta', content: delta.content });
-          }
-
-          if (Array.isArray(delta.tool_calls)) {
-            for (const tc of delta.tool_calls) {
-              const idx = tc.index ?? 0;
-              const existing = toolCallsByIndex.get(idx) ?? {
-                id: tc.id || `call_${idx}_${Date.now()}`,
-                type: 'function' as const,
-                function: { name: '', arguments: '' },
-              };
-              if (tc.id) existing.id = tc.id;
-              if (tc.function?.name) existing.function.name += tc.function.name;
-              if (tc.function?.arguments) existing.function.arguments += tc.function.arguments;
-              toolCallsByIndex.set(idx, existing);
+            if (typeof delta.content === 'string' && delta.content.length > 0) {
+              fullContent += delta.content;
+              onEvent({ type: 'delta', content: delta.content });
             }
+
+            if (Array.isArray(delta.tool_calls)) {
+              for (const tc of delta.tool_calls) {
+                const idx = tc.index ?? 0;
+                const existing = toolCallsByIndex.get(idx) ?? {
+                  id: tc.id || `call_${idx}_${Date.now()}`,
+                  type: 'function' as const,
+                  function: { name: '', arguments: '' },
+                };
+                if (tc.id) existing.id = tc.id;
+                if (tc.function?.name) existing.function.name += tc.function.name;
+                if (tc.function?.arguments) existing.function.arguments += tc.function.arguments;
+                toolCallsByIndex.set(idx, existing);
+              }
+            }
+          } catch {
+            // Ignore partial SSE comment/keepalive frames
           }
-        } catch {
-          // Ignore partial SSE comment/keepalive frames
         }
       }
-    }
 
-    const assembledTools = [...toolCallsByIndex.entries()]
-      .sort((a, b) => a[0] - b[0])
-      .map(([, val]) => val);
+      if (signal?.aborted) {
+        onEvent({ type: 'done', ok: false, error: 'ABORTED' });
+        return;
+      }
 
-    onEvent({
-      type: 'done',
-      ok: true,
-      message: {
-        role: 'assistant',
-        content: fullContent,
-        ...(assembledTools.length > 0 ? { tool_calls: assembledTools } : {}),
-      },
-    });
-    return;
+      const assembledTools = [...toolCallsByIndex.entries()]
+        .sort((a, b) => a[0] - b[0])
+        .map(([, val]) => val);
+
+      onEvent({
+        type: 'done',
+        ok: true,
+        message: {
+          role: 'assistant',
+          content: fullContent,
+          ...(assembledTools.length > 0 ? { tool_calls: assembledTools } : {}),
+        },
+      });
+      return;
     } catch (err) {
+      if (signal?.aborted) {
+        onEvent({ type: 'done', ok: false, error: 'ABORTED' });
+        return;
+      }
       const reason = err instanceof Error ? err.message : String(err);
       onEvent({ type: 'done', ok: false, error: `${label} 流式请求异常: ${reason}` });
       return;
     } finally {
       clearTimeout(timeout);
+      cleanup();
     }
   }
 }
@@ -1304,7 +1365,13 @@ export async function callQwenAudioHttpSseTtsStream(
   payload: TtsRequestPayload,
   apiKey: string,
   onEvent: (ev: StreamTtsEvent) => void,
+  signal?: AbortSignal,
 ): Promise<void> {
+  if (signal?.aborted) {
+    onEvent({ type: 'done', ok: false, error: 'ABORTED' });
+    return;
+  }
+
   const { qwenAudioHttpTtsUrl } = resolveDashScopeHosts(
     payload.settings.dashscopeRegion || 'beijing',
     payload.settings.dashscopeCustomUrl,
@@ -1343,7 +1410,21 @@ export async function callQwenAudioHttpSseTtsStream(
   let reqBody = buildBody(activeVoice, withInstruction);
 
   for (let attempt = 0; attempt < 3; attempt += 1) {
+    if (signal?.aborted) {
+      onEvent({ type: 'done', ok: false, error: 'ABORTED' });
+      return;
+    }
+
     const controller = new AbortController();
+    let activeReader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+    const { alreadyAborted, cleanup } = linkAbortSignal(controller, signal, () => {
+      void activeReader?.cancel().catch(() => {});
+    });
+    if (alreadyAborted) {
+      cleanup();
+      onEvent({ type: 'done', ok: false, error: 'ABORTED' });
+      return;
+    }
     const timeout = setTimeout(() => controller.abort(), 20000);
     const canFallback30Voice =
       activeVoice.startsWith('qwen-audio-3.0-tts-plus-') && !retriedWithFallbackVoice;
@@ -1443,6 +1524,10 @@ export async function callQwenAudioHttpSseTtsStream(
       const contentType = (resp.headers.get('content-type') || '').toLowerCase();
       if (contentType.includes('application/json') && !contentType.includes('event-stream')) {
         const data = (await resp.json().catch(() => null)) as Record<string, any> | null;
+        if (signal?.aborted) {
+          onEvent({ type: 'done', ok: false, error: 'ABORTED' });
+          return;
+        }
         const audioData = data?.output?.audio?.data;
         const audioUrl = data?.output?.audio?.url;
         if (typeof audioData === 'string' && audioData.length > 0) {
@@ -1452,6 +1537,10 @@ export async function callQwenAudioHttpSseTtsStream(
         } else if (data?.code || data?.message) {
           const code = data?.code ? `[${data.code}] ` : '';
           streamError = `千问 TTS 失败: ${code}${data.message || '未知错误'}`;
+        }
+        if (signal?.aborted) {
+          onEvent({ type: 'done', ok: false, error: 'ABORTED' });
+          return;
         }
         if (
           !gotAudio &&
@@ -1473,6 +1562,7 @@ export async function callQwenAudioHttpSseTtsStream(
       }
 
       const reader = resp.body.getReader();
+      activeReader = reader;
       const decoder = new TextDecoder('utf-8');
       let buffer = '';
 
@@ -1509,6 +1599,11 @@ export async function callQwenAudioHttpSseTtsStream(
         }
       }
 
+      if (signal?.aborted) {
+        onEvent({ type: 'done', ok: false, error: 'ABORTED' });
+        return;
+      }
+
       buffer += decoder.decode();
       if (buffer.trim()) {
         for (const line of buffer.split(/\r?\n/)) {
@@ -1518,6 +1613,11 @@ export async function callQwenAudioHttpSseTtsStream(
 
       if (!gotAudio && fallbackAudioUrl) {
         await downloadFallbackAudioUrl(fallbackAudioUrl);
+      }
+
+      if (signal?.aborted) {
+        onEvent({ type: 'done', ok: false, error: 'ABORTED' });
+        return;
       }
 
       if (
@@ -1539,11 +1639,16 @@ export async function callQwenAudioHttpSseTtsStream(
       });
       return;
     } catch (err) {
+      if (signal?.aborted) {
+        onEvent({ type: 'done', ok: false, error: 'ABORTED' });
+        return;
+      }
       const reason = err instanceof Error ? err.message : String(err);
       onEvent({ type: 'done', ok: false, error: `千问流式 TTS 请求异常: ${reason}` });
       return;
     } finally {
       clearTimeout(timeout);
+      cleanup();
     }
   }
 
@@ -1558,7 +1663,13 @@ export async function callQwenAudioWsTtsStream(
   payload: TtsRequestPayload,
   onEvent: (ev: StreamTtsEvent) => void,
   forceFresh = false,
+  signal?: AbortSignal,
 ): Promise<void> {
+  if (signal?.aborted) {
+    onEvent({ type: 'done', ok: false, error: 'ABORTED' });
+    return;
+  }
+
   const apiKey = resolveQwenApiKeyWithEnv(payload.settings);
   if (!apiKey) {
     onEvent({ type: 'done', ok: false, error: 'NO_API_KEY' });
@@ -1566,7 +1677,7 @@ export async function callQwenAudioWsTtsStream(
   }
 
   if (isTokenPlanApiKey(apiKey)) {
-    return callQwenAudioHttpSseTtsStream(payload, apiKey, onEvent);
+    return callQwenAudioHttpSseTtsStream(payload, apiKey, onEvent, signal);
   }
 
   const { defaultWsUrl } = resolveDashScopeHosts(
@@ -1584,8 +1695,18 @@ export async function callQwenAudioWsTtsStream(
   try {
     handle = await qwenWsPool.acquire(wsUrl, apiKey, forceFresh);
   } catch (err) {
+    if (signal?.aborted) {
+      onEvent({ type: 'done', ok: false, error: 'ABORTED' });
+      return;
+    }
     const reason = err instanceof Error ? err.message : String(err);
     onEvent({ type: 'done', ok: false, error: `千问 WebSocket TTS 连接失败: ${reason}` });
+    return;
+  }
+
+  if (signal?.aborted) {
+    qwenWsPool.release(handle, true);
+    onEvent({ type: 'done', ok: false, error: 'ABORTED' });
     return;
   }
 
@@ -1604,6 +1725,7 @@ export async function callQwenAudioWsTtsStream(
       ws.off('message', onMessage);
       ws.off('error', onError);
       ws.off('close', onClose);
+      signal?.removeEventListener('abort', onAbort);
     };
 
     const finish = (
@@ -1626,6 +1748,10 @@ export async function callQwenAudioWsTtsStream(
         error: res.error,
       });
       resolve({ doneSent: true });
+    };
+
+    const onAbort = () => {
+      finish({ ok: false, error: 'ABORTED' }, false);
     };
 
     const timer = setTimeout(() => {
@@ -1750,6 +1876,7 @@ export async function callQwenAudioWsTtsStream(
     ws.on('message', onMessage);
     ws.on('error', onError);
     ws.on('close', onClose);
+    signal?.addEventListener('abort', onAbort, { once: true });
 
     try {
       const runTask = buildQwenWsRunTaskPayload({
@@ -1778,8 +1905,8 @@ export async function callQwenAudioWsTtsStream(
     }
   });
 
-  if (!outcome.doneSent && outcome.shouldRetryFresh && !forceFresh) {
-    await callQwenAudioWsTtsStream(payload, onEvent, true);
+  if (!outcome.doneSent && outcome.shouldRetryFresh && !forceFresh && !signal?.aborted) {
+    await callQwenAudioWsTtsStream(payload, onEvent, true, signal);
   }
 }
 
@@ -2875,7 +3002,13 @@ export function wrapPcm16AsWavBuffer(pcm: Buffer, sampleRate = 24000, channels =
 export async function callMinimaxTtsStream(
   payload: TtsRequestPayload,
   onEvent: (ev: StreamTtsEvent) => void,
+  signal?: AbortSignal,
 ): Promise<void> {
+  if (signal?.aborted) {
+    onEvent({ type: 'done', ok: false, error: 'ABORTED' });
+    return;
+  }
+
   const apiKey = resolveMinimaxApiKeyWithEnv(payload.settings);
   if (!apiKey) {
     onEvent({ type: 'done', ok: false, error: 'NO_API_KEY' });
@@ -2895,6 +3028,15 @@ export async function callMinimaxTtsStream(
 
   const endpoint = `${resolveMinimaxBaseUrl(payload.settings.minimaxBaseUrl)}/v1/t2a_v2`;
   const controller = new AbortController();
+  let activeReader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+  const { alreadyAborted, cleanup } = linkAbortSignal(controller, signal, () => {
+    void activeReader?.cancel().catch(() => {});
+  });
+  if (alreadyAborted) {
+    cleanup();
+    onEvent({ type: 'done', ok: false, error: 'ABORTED' });
+    return;
+  }
   const timeout = setTimeout(() => controller.abort(), 25000);
 
   let gotAudio = false;
@@ -2980,11 +3122,15 @@ export async function callMinimaxTtsStream(
     const contentType = (resp.headers.get('content-type') || '').toLowerCase();
     if (contentType.includes('application/json') && !contentType.includes('event-stream')) {
       const jsonFrame = (await resp.json().catch(() => null)) as Record<string, any> | null;
+      if (signal?.aborted) {
+        onEvent({ type: 'done', ok: false, error: 'ABORTED' });
+        return;
+      }
       processFrame(jsonFrame);
       onEvent({
         type: 'done',
         ok: gotAudio && !streamError,
-        error: gotAudio ? undefined : streamError || 'MiniMax TTS 未返回音频数据',
+        error: streamError || (gotAudio ? undefined : 'MiniMax TTS 未返回音频数据'),
       });
       return;
     }
@@ -2995,6 +3141,7 @@ export async function callMinimaxTtsStream(
     }
 
     const reader = resp.body.getReader();
+    activeReader = reader;
     const decoder = new TextDecoder('utf-8');
     let buffer = '';
 
@@ -3022,6 +3169,11 @@ export async function callMinimaxTtsStream(
       }
     }
 
+    if (signal?.aborted) {
+      onEvent({ type: 'done', ok: false, error: 'ABORTED' });
+      return;
+    }
+
     buffer += decoder.decode();
     if (buffer.trim()) {
       for (const line of buffer.split(/\r?\n/)) {
@@ -3031,14 +3183,19 @@ export async function callMinimaxTtsStream(
 
     onEvent({
       type: 'done',
-      ok: gotAudio,
-      error: gotAudio ? undefined : streamError || 'MiniMax 流式 TTS 未收到音频帧',
+      ok: gotAudio && !streamError,
+      error: streamError || (gotAudio ? undefined : 'MiniMax 流式 TTS 未收到音频帧'),
     });
   } catch (err) {
+    if (signal?.aborted) {
+      onEvent({ type: 'done', ok: false, error: 'ABORTED' });
+      return;
+    }
     const reason = err instanceof Error ? err.message : String(err);
     onEvent({ type: 'done', ok: false, error: `MiniMax TTS 请求异常: ${reason}` });
   } finally {
     clearTimeout(timeout);
+    cleanup();
   }
 }
 
@@ -3094,11 +3251,12 @@ export async function callTts(payload: TtsRequestPayload): Promise<{
 export async function callTtsStream(
   payload: TtsRequestPayload,
   onEvent: (ev: StreamTtsEvent) => void,
+  signal?: AbortSignal,
 ): Promise<void> {
   const provider = payload.settings.ttsProvider ?? 'minimax';
   if (provider === 'minimax') {
-    return callMinimaxTtsStream(payload, onEvent);
+    return callMinimaxTtsStream(payload, onEvent, signal);
   }
-  return callQwenAudioWsTtsStream(payload, onEvent);
+  return callQwenAudioWsTtsStream(payload, onEvent, false, signal);
 }
 

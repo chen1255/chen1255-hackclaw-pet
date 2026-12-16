@@ -1447,6 +1447,8 @@ export interface StreamingRoundHooks {
   onTtsDisabled?: () => void;
   /** 被动伴看 / 结算模式下屏蔽“看不清/先不下结论”类首句抢播 */
   suppressPassiveUnreadable?: boolean;
+  /** 上层主动中止对话/伴看请求的取消信号 */
+  signal?: AbortSignal;
 }
 
 const PASSIVE_UNREADABLE_RE =
@@ -1484,53 +1486,58 @@ export async function runStreamingRound(
     error?: string;
   } = { ok: false, error: '未收到流式结束信号' };
 
-  await runtimeBridge.chatStreamWithHy4Flash(payload, (ev) => {
-    if (ev.type === 'delta') {
-      rawBuffer += ev.content;
-      const partial = extractPartialStructuredReply(rawBuffer);
-      // 首句抢播必须先于 onPartialText 消费标记，避免同一 delta 里被 onPartialText 的 extractNextStreamableSentence 重复送播
-      if (!firstSentenceSent && !ttsDisabled) {
-        if (/"need_tts"\s*:\s*false/i.test(rawBuffer)) {
-          ttsDisabled = true;
-          hooks?.onTtsDisabled?.();
-        } else if (partial.text) {
-          const first = detectFirstSentence(partial.text);
-          if (first && hooks?.suppressPassiveUnreadable && isPassiveUnreadableReply(first.sentence)) {
+  await runtimeBridge.chatStreamWithHy4Flash(
+    payload,
+    (ev) => {
+      if (hooks?.signal?.aborted) return;
+      if (ev.type === 'delta') {
+        rawBuffer += ev.content;
+        const partial = extractPartialStructuredReply(rawBuffer);
+        // 首句抢播必须先于 onPartialText 消费标记，避免同一 delta 里被 onPartialText 的 extractNextStreamableSentence 重复送播
+        if (!firstSentenceSent && !ttsDisabled) {
+          if (/"need_tts"\s*:\s*false/i.test(rawBuffer)) {
             ttsDisabled = true;
             hooks?.onTtsDisabled?.();
-          } else if (first) {
-            firstSentenceSent = true;
-            const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-            const elapsedMs = Math.round(now - startedAt);
-            console.log(
-              `[Hackclaw][perf] 发出请求 → 首句进入 TTS：${elapsedMs}ms（首句「${first.sentence}」）`,
-            );
-            hooks?.onFirstSentence?.(first.sentence, {
-              emotion: partial.emotion,
-              actionId: partial.actionId,
-              noiseTier: partial.noiseTier,
-              nextConsumed: first.nextConsumed,
-              elapsedMs,
-            });
+          } else if (partial.text) {
+            const first = detectFirstSentence(partial.text);
+            if (first && hooks?.suppressPassiveUnreadable && isPassiveUnreadableReply(first.sentence)) {
+              ttsDisabled = true;
+              hooks?.onTtsDisabled?.();
+            } else if (first) {
+              firstSentenceSent = true;
+              const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+              const elapsedMs = Math.round(now - startedAt);
+              console.log(
+                `[Hackclaw][perf] 发出请求 → 首句进入 TTS：${elapsedMs}ms（首句「${first.sentence}」）`,
+              );
+              hooks?.onFirstSentence?.(first.sentence, {
+                emotion: partial.emotion,
+                actionId: partial.actionId,
+                noiseTier: partial.noiseTier,
+                nextConsumed: first.nextConsumed,
+                elapsedMs,
+              });
+            }
           }
         }
+        if ((partial.text || partial.emotion || partial.actionId) && onPartialText) {
+          onPartialText(partial.text, {
+            emotion: partial.emotion,
+            actionId: partial.actionId,
+            noiseTier: partial.noiseTier,
+          });
+        }
+      } else if (ev.type === 'done') {
+        result = { ok: ev.ok, message: ev.message, error: ev.error };
+        // 收尾再确认一次：整段 JSON 里 need_tts:false 就打断已抢播的首句
+        if (!ttsDisabled && /"need_tts"\s*:\s*false/i.test(rawBuffer)) {
+          ttsDisabled = true;
+          hooks?.onTtsDisabled?.();
+        }
       }
-      if ((partial.text || partial.emotion || partial.actionId) && onPartialText) {
-        onPartialText(partial.text, {
-          emotion: partial.emotion,
-          actionId: partial.actionId,
-          noiseTier: partial.noiseTier,
-        });
-      }
-    } else if (ev.type === 'done') {
-      result = { ok: ev.ok, message: ev.message, error: ev.error };
-      // 收尾再确认一次：整段 JSON 里 need_tts:false 就打断已抢播的首句
-      if (!ttsDisabled && /"need_tts"\s*:\s*false/i.test(rawBuffer)) {
-        ttsDisabled = true;
-        hooks?.onTtsDisabled?.();
-      }
-    }
-  });
+    },
+    hooks?.signal,
+  );
 
   return result;
 }
@@ -1553,6 +1560,7 @@ export async function sendHackclawMessage(params: {
   imageDataUrl?: string;
   visionMode?: 'screenshot' | 'live_screen' | 'live_watch' | 'settlement';
   ctx: OrchestratorContext;
+  signal?: AbortSignal;
   onPartialText?: (
     partialText: string,
     meta?: { emotion?: EmotionId; actionId?: ActionId; noiseTier?: CompanionNoiseTier },
@@ -1731,6 +1739,9 @@ async function resolveTurn(params: Parameters<typeof sendHackclawMessage>[0]): P
   ) => {
     // 路由下发的 max_tokens 一律生效（局内报点压到 120，情报查询放宽到 480）
     const payloadWithRoute = { ...roundPayload, maxTokens: route.maxTokens };
+    if (params.signal?.aborted) {
+      return { ok: false, error: 'ABORTED' };
+    }
     try {
       const streamed = await runStreamingRound(payloadWithRoute, onPartialText, {
         onFirstSentence,
@@ -1739,16 +1750,24 @@ async function resolveTurn(params: Parameters<typeof sendHackclawMessage>[0]): P
           visionMode === 'live_watch' || visionMode === 'settlement',
         requestStartedAt:
           typeof performance !== 'undefined' ? performance.now() : Date.now(),
+        signal: params.signal,
       });
       if (streamed.ok && streamed.message) {
         return streamed;
       }
-      if (streamed.error === 'NO_API_KEY') {
+      if (
+        params.signal?.aborted ||
+        streamed.error === 'ABORTED' ||
+        streamed.error === 'NO_API_KEY'
+      ) {
         return streamed;
       }
       const syncFallback = await runtimeBridge.chatWithHy4Flash(payloadWithRoute);
       return syncFallback.ok ? syncFallback : streamed;
     } catch {
+      if (params.signal?.aborted) {
+        return { ok: false, error: 'ABORTED' };
+      }
       return runtimeBridge.chatWithHy4Flash(payloadWithRoute);
     }
   };
@@ -1786,6 +1805,15 @@ async function resolveTurn(params: Parameters<typeof sendHackclawMessage>[0]): P
     fallbackEmotion: EmotionId,
     fallbackAction: ActionId,
   ): Promise<AssistantStructuredReply> => {
+    if (params.signal?.aborted) {
+      return {
+        text: '',
+        emotion: fallbackEmotion,
+        action_id: fallbackAction,
+        silent: true,
+        need_tts: false,
+      };
+    }
     const improperSilent = isImproperSilentOnQuestion(parsed);
     const needsRepair =
       improperSilent ||
@@ -1853,6 +1881,16 @@ async function resolveTurn(params: Parameters<typeof sendHackclawMessage>[0]): P
       enableTools: activeTools.length > 0,
     });
 
+    if (params.signal?.aborted || firstResp.error === 'ABORTED') {
+      return {
+        text: '',
+        emotion: ctx.activeEmotion,
+        action_id: 'headphones',
+        silent: true,
+        need_tts: false,
+      };
+    }
+
     if (!firstResp.ok || !firstResp.message) {
       const fallback = runOfflinePersonaReply(userText, ctx, imageDataUrl);
       if (firstResp.error === 'NO_API_KEY') {
@@ -1894,6 +1932,16 @@ async function resolveTurn(params: Parameters<typeof sendHackclawMessage>[0]): P
         tools: HY4_TOOLS,
         enableTools: false,
       });
+
+      if (params.signal?.aborted || secondResp.error === 'ABORTED') {
+        return {
+          text: '',
+          emotion: ctx.activeEmotion,
+          action_id: 'headphones',
+          silent: true,
+          need_tts: false,
+        };
+      }
 
       if (secondResp.ok && secondResp.message) {
         const secondContent = secondResp.message.content || '';
@@ -1953,6 +2001,15 @@ async function resolveTurn(params: Parameters<typeof sendHackclawMessage>[0]): P
       toolUsed: toolsUsed.length > 0 ? toolsUsed : undefined,
     };
   } catch (err) {
+    if (params.signal?.aborted) {
+      return {
+        text: '',
+        emotion: ctx.activeEmotion,
+        action_id: 'headphones',
+        silent: true,
+        need_tts: false,
+      };
+    }
     const reason = err instanceof Error ? err.message : String(err);
     console.error('[Hackclaw] LLM orchestrator fallback:', err);
     const fallback = runOfflinePersonaReply(userText, ctx, imageDataUrl);

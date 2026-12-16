@@ -407,6 +407,7 @@ class VoiceEngine {
   private qwenCircuitReason: string | null = null;
   private minimaxTagCooldown = new ParalinguisticTagCooldown(MINIMAX_TAG_COOLDOWN_TURNS);
   private offlineAudioBufferCache = new Map<string, AudioBuffer>();
+  private activeTtsStreamControllers = new Set<AbortController>();
 
   // PTT Recording state (AudioWorkletNode with fallback)
   private mediaStream: MediaStream | null = null;
@@ -442,33 +443,23 @@ class VoiceEngine {
     this.minimaxTagCooldown.reset();
   }
 
-  private resolveMinimaxTurnTagSuppression(
+  resolveMinimaxTurnTagSuppression(
     text: string,
     emotion: EmotionId | undefined,
     settings: UserSettings,
     noiseTier?: CompanionNoiseTier,
     cacheable = false,
   ): boolean {
+    void emotion;
     if (cacheable || (settings.ttsProvider ?? 'minimax') !== 'minimax') {
       return false;
     }
-    if (hasMinimaxInterjectionTag(text)) {
-      this.minimaxTagCooldown.recordTurn(true);
-      return false;
+    if (settings.ttsEnableEmotionInstruction === false || noiseTier === 'S1_combat_brief') {
+      this.minimaxTagCooldown.recordTurn(false);
+      return true;
     }
-    const autoTagEligible =
-      settings.ttsEnableEmotionInstruction !== false &&
-      noiseTier !== 'S1_combat_brief' &&
-      Boolean(
-        emotion &&
-          (emotion === 'ecstatic' ||
-            emotion === 'sad' ||
-            emotion === 'empathetic' ||
-            emotion === 'smug' ||
-            emotion === 'happy' ||
-            emotion === 'annoyed'),
-      );
-    if (autoTagEligible) {
+    const hasTag = hasMinimaxInterjectionTag(text) || /\([a-z][a-z-]{1,20}\)/i.test(text);
+    if (hasTag) {
       const allowed = this.minimaxTagCooldown.canInjectTag();
       this.minimaxTagCooldown.recordTurn(allowed);
       return !allowed;
@@ -833,6 +824,10 @@ class VoiceEngine {
   stopSpeaking() {
     this.cancelCue?.();
     this.cancelCue = undefined;
+    for (const controller of this.activeTtsStreamControllers) {
+      controller.abort();
+    }
+    this.activeTtsStreamControllers.clear();
     this.speakGeneration += 1;
     this.activePlaybackDepth = 0;
     if (this.rafId !== null) {
@@ -1302,6 +1297,7 @@ class VoiceEngine {
     let lastPushedNorm = '';
     let spokenMergedNorm = '';
     let spokenRawMergedNorm = '';
+    const speakerStreamControllers = new Set<AbortController>();
 
     const releaseDepth = () => {
       if (!releasedDepth && started) {
@@ -1375,6 +1371,9 @@ class VoiceEngine {
           notifyDone();
           return;
         }
+        const segController = new AbortController();
+        this.activeTtsStreamControllers.add(segController);
+        speakerStreamControllers.add(segController);
         void runtimeBridge
           .synthesizeTtsStream(
             {
@@ -1399,8 +1398,9 @@ class VoiceEngine {
                   bufferedPcm.push({ samples, sampleRate: ev.sampleRate || 24000 });
                 }
               } else if (ev.type === 'done') {
-                doneRes = { ok: ev.ok || gotAnyPcm, error: ev.error };
-                if (!doneRes.ok && ev.error && isNonRetryableTtsError(ev.error)) {
+                const aborted = ev.error === 'ABORTED';
+                doneRes = { ok: ev.ok || (gotAnyPcm && !ev.error), error: ev.error };
+                if (!aborted && !ev.ok && ev.error && isNonRetryableTtsError(ev.error)) {
                   const sig = this.getQwenKeySig(settings);
                   const wasOpen = this.qwenCircuitBrokenSig === sig;
                   this.qwenCircuitBrokenSig = sig;
@@ -1411,10 +1411,15 @@ class VoiceEngine {
                 notifyDone();
               }
             },
+            segController.signal,
           )
           .catch((err) => {
             doneRes = { ok: gotAnyPcm, error: String(err) };
             notifyDone();
+          })
+          .finally(() => {
+            this.activeTtsStreamControllers.delete(segController);
+            speakerStreamControllers.delete(segController);
           });
       };
 
@@ -1524,15 +1529,16 @@ class VoiceEngine {
                   duplexGotAudio = true;
                   activePcmSession.schedulePcm(samples, ev.sampleRate || 24000, 0);
                 } else if (ev.type === 'done') {
+                  const aborted = ev.error === 'ABORTED';
+                  if (!aborted && !ev.ok && ev.error && isNonRetryableTtsError(ev.error)) {
+                    const sig = this.getQwenKeySig(settings);
+                    const wasOpen = this.qwenCircuitBrokenSig === sig;
+                    this.qwenCircuitBrokenSig = sig;
+                    this.qwenCircuitReason = ev.error;
+                    if (!wasOpen) trippedCircuit = true;
+                    circuitError = ev.error;
+                  }
                   if (!ev.ok && !duplexGotAudio) {
-                    if (ev.error && isNonRetryableTtsError(ev.error)) {
-                      const sig = this.getQwenKeySig(settings);
-                      const wasOpen = this.qwenCircuitBrokenSig === sig;
-                      this.qwenCircuitBrokenSig = sig;
-                      this.qwenCircuitReason = ev.error;
-                      if (!wasOpen) trippedCircuit = true;
-                      circuitError = ev.error;
-                    }
                     failedStream = true;
                   }
                 }
@@ -1614,6 +1620,11 @@ class VoiceEngine {
 
     const cancel = () => {
       cancelled = true;
+      for (const controller of speakerStreamControllers) {
+        this.activeTtsStreamControllers.delete(controller);
+        controller.abort();
+      }
+      speakerStreamControllers.clear();
       releaseDepth();
       if (duplexPromise) {
         void duplexPromise.then((session) => session?.cancel());

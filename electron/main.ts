@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, screen, Tray } from 'electron';
 import { aggregateDailyPasswords, fetchCoolxiMarketPrices } from '../shared/dataAggregator';
 import { loadLocalEnvFiles } from '../shared/envLoader';
@@ -15,8 +16,10 @@ import {
   callTtsStream,
   createQwenAudioWsDuplexSession,
 } from '../shared/aiClient';
+import { isAllowedNavigationUrl } from './navigationGuard';
 import { checkDeltaForceProcess, disposeProcessMonitor } from './processMonitor';
 import { captureScreenFrame } from './screenCapture';
+import { QuickMuteShortcutController } from './shortcutManager';
 import { LocalStorageManager } from './storage';
 import type {
   AsrRequestPayload,
@@ -32,15 +35,25 @@ loadLocalEnvFiles([process.cwd(), path.resolve(__dirname, '../..')]);
 
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
+let rebuildTrayMenu: (() => void) | null = null;
 let storage: LocalStorageManager;
 let monitorTimer: NodeJS.Timeout | null = null;
 let manualClickThrough = false;
 let windowCaptureProtected = false;
 let activeDisplayId: number | null = null;
+const activeStreamControllers = new Map<string, AbortController>();
 const activeDuplexTtsSessions = new Map<
   string,
   { pushText: (text: string) => void; finish: () => void; cancel: () => void }
 >();
+const quickMuteController = new QuickMuteShortcutController(
+  {
+    isRegistered: (acc) => globalShortcut.isRegistered(acc),
+    register: (acc, cb) => globalShortcut.register(acc, cb),
+    unregister: (acc) => globalShortcut.unregister(acc),
+  },
+  'Alt+M',
+);
 
 const isDev = Boolean(process.env.VITE_DEV_SERVER_URL) || !app.isPackaged;
 
@@ -110,6 +123,16 @@ function createPetWindow() {
     },
   });
 
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  const devUrl = process.env.VITE_DEV_SERVER_URL || 'http://127.0.0.1:5173';
+  const prodIndexPath = path.join(__dirname, '../../dist/index.html');
+  const allowedTarget = isDev ? devUrl : pathToFileURL(prodIndexPath).toString();
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    if (!isAllowedNavigationUrl(url, allowedTarget, isDev)) {
+      event.preventDefault();
+    }
+  });
+
   mainWindow.setAlwaysOnTop(true, 'screen-saver');
   mainWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   mainWindow.setIgnoreMouseEvents(true, { forward: true });
@@ -125,10 +148,9 @@ function createPetWindow() {
   }
 
   if (isDev) {
-    const devUrl = process.env.VITE_DEV_SERVER_URL || 'http://localhost:5173';
     mainWindow.loadURL(devUrl);
   } else {
-    mainWindow.loadFile(path.join(__dirname, '../../dist/index.html'));
+    mainWindow.loadFile(prodIndexPath);
   }
 
   mainWindow.on('closed', () => {
@@ -137,34 +159,17 @@ function createPetWindow() {
   });
 }
 
-/** 当前生效的一键闭麦快捷键（可在设置中自定义） */
-let quickMuteAccelerator = 'Alt+M';
-
 function registerQuickMuteShortcut(accelerator: string): string {
-  const next = (accelerator || '').trim() || 'Alt+M';
-  try {
-    if (globalShortcut.isRegistered(next)) {
-      globalShortcut.unregister(next);
-    }
-    const ok = globalShortcut.register(next, () => {
-      // 立即打断正在播报的 TTS 由渲染进程处理（voiceEngine.setQuickMuted）
-      mainWindow?.webContents.send('tray:command', { type: 'toggle_quick_mute' });
-    });
-    if (!ok) {
-      console.warn(`[Hackclaw] 一键闭麦快捷键注册失败：${next}`);
-      return quickMuteAccelerator;
-    }
-    quickMuteAccelerator = next;
-  } catch (err) {
-    console.warn('[Hackclaw] 一键闭麦快捷键注册异常：', err);
-  }
-  return quickMuteAccelerator;
+  return quickMuteController.apply(accelerator, () => {
+    // 立即打断正在播报的 TTS 由渲染进程处理（voiceEngine.setQuickMuted）
+    mainWindow?.webContents.send('tray:command', { type: 'toggle_quick_mute' });
+  });
 }
 
 function registerGlobalShortcuts() {
   // Works even while Delta Force is fullscreen (no alt-tab required!)
   try {
-    registerQuickMuteShortcut(quickMuteAccelerator);
+    registerQuickMuteShortcut(quickMuteController.getCurrent());
     globalShortcut.register('Alt+Shift+P', () => {
       mainWindow?.webContents.send('tray:command', { type: 'broadcast_passwords' });
     });
@@ -186,6 +191,7 @@ function registerGlobalShortcuts() {
         type: 'set_click_through',
         value: manualClickThrough,
       });
+      rebuildTrayMenu?.();
     });
     globalShortcut.register('Alt+Shift+S', () => {
       mainWindow?.webContents.send('tray:command', { type: 'capture_screen_react' });
@@ -290,6 +296,7 @@ function createSystemTray() {
     tray?.setContextMenu(menu);
   };
 
+  rebuildTrayMenu = rebuildMenu;
   rebuildMenu();
   screen.on('display-added', rebuildMenu);
   screen.on('display-removed', rebuildMenu);
@@ -326,6 +333,7 @@ function registerIpcHandlers() {
   ipcMain.handle('pet:set-manual-click-through', (_event, enabled: boolean) => {
     manualClickThrough = Boolean(enabled);
     mainWindow?.setIgnoreMouseEvents(true, { forward: true });
+    rebuildTrayMenu?.();
     return manualClickThrough;
   });
 
@@ -386,12 +394,48 @@ function registerIpcHandlers() {
     return callHy4FlashChat(payload);
   });
 
-  ipcMain.handle('ai:chat-stream', async (event, streamId: string, payload: ChatRequestPayload) => {
-    await callHy4FlashChatStream(payload, (chunk) => {
-      if (!event.sender.isDestroyed()) {
-        event.sender.send('ai:chat-stream-event', streamId, chunk);
+  const runTrackedStream = async (
+    streamId: string,
+    fn: (signal: AbortSignal) => Promise<void>,
+  ) => {
+    const existing = activeStreamControllers.get(streamId);
+    if (existing) {
+      existing.abort();
+      activeStreamControllers.delete(streamId);
+    }
+    const controller = new AbortController();
+    activeStreamControllers.set(streamId, controller);
+    try {
+      await fn(controller.signal);
+    } finally {
+      if (activeStreamControllers.get(streamId) === controller) {
+        activeStreamControllers.delete(streamId);
       }
-    });
+    }
+  };
+
+  ipcMain.handle('ai:stream-cancel', (_event, streamId: string) => {
+    const controller = activeStreamControllers.get(streamId);
+    if (controller) {
+      activeStreamControllers.delete(streamId);
+      controller.abort();
+      return true;
+    }
+    return false;
+  });
+
+  ipcMain.handle('ai:chat-stream', async (event, streamId: string, payload: ChatRequestPayload) => {
+    await runTrackedStream(streamId, (signal) =>
+      callHy4FlashChatStream(
+        payload,
+        (chunk) => {
+          if (!event.sender.isDestroyed()) {
+            event.sender.send('ai:chat-stream-event', streamId, chunk);
+          }
+        },
+        signal,
+      ),
+    );
     return true;
   });
 
@@ -400,11 +444,17 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('ai:tts-stream', async (event, streamId: string, payload: TtsRequestPayload) => {
-    await callTtsStream(payload, (chunk) => {
-      if (!event.sender.isDestroyed()) {
-        event.sender.send('ai:tts-stream-event', streamId, chunk);
-      }
-    });
+    await runTrackedStream(streamId, (signal) =>
+      callTtsStream(
+        payload,
+        (chunk) => {
+          if (!event.sender.isDestroyed()) {
+            event.sender.send('ai:tts-stream-event', streamId, chunk);
+          }
+        },
+        signal,
+      ),
+    );
     return true;
   });
 
@@ -413,11 +463,17 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('ai:minimax-tts-stream', async (event, streamId: string, payload: TtsRequestPayload) => {
-    await callMinimaxTtsStream(payload, (chunk) => {
-      if (!event.sender.isDestroyed()) {
-        event.sender.send('ai:tts-stream-event', streamId, chunk);
-      }
-    });
+    await runTrackedStream(streamId, (signal) =>
+      callMinimaxTtsStream(
+        payload,
+        (chunk) => {
+          if (!event.sender.isDestroyed()) {
+            event.sender.send('ai:tts-stream-event', streamId, chunk);
+          }
+        },
+        signal,
+      ),
+    );
     return true;
   });
 
@@ -483,31 +539,38 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('audio-cache:get', (_event, cacheKey: string) => {
-    return storage.getCachedAudio(cacheKey);
+    return storage.getCachedAudioAsync(cacheKey);
   });
 
   ipcMain.handle('audio-cache:set', (_event, cacheKey: string, dataUrl: string) => {
-    return storage.setCachedAudio(cacheKey, dataUrl);
+    return storage.setCachedAudioAsync(cacheKey, dataUrl);
   });
 
   ipcMain.handle('audio-cache:clear', () => {
-    return storage.clearAudioCache();
+    return storage.clearAudioCacheAsync();
   });
 }
 
 function startProcessMonitorLoop() {
   let lastKey = '';
+  let polling = false;
   const poll = async () => {
-    if (!mainWindow || mainWindow.isDestroyed()) return;
-    const status = await checkDeltaForceProcess();
-    const key = `${status.isRunning}|${status.isForeground}|${status.isForegroundFullscreen}|${status.processName}`;
-    if (key !== lastKey) {
-      lastKey = key;
-      mainWindow.webContents.send('game:status-changed', status);
+    if (polling || !mainWindow || mainWindow.isDestroyed()) return;
+    polling = true;
+    try {
+      const status = await checkDeltaForceProcess();
+      if (!mainWindow || mainWindow.isDestroyed()) return;
+      const key = `${status.isRunning}|${status.isForeground}|${status.isForegroundFullscreen}|${status.processName}`;
+      if (key !== lastKey) {
+        lastKey = key;
+        mainWindow.webContents.send('game:status-changed', status);
+      }
+    } finally {
+      polling = false;
     }
   };
   monitorTimer = setInterval(poll, 5000);
-  poll();
+  void poll();
 }
 
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
@@ -542,7 +605,12 @@ if (!gotSingleInstanceLock) {
 
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
+  quickMuteController.resetOnUnregisterAll();
   disposeProcessMonitor();
+  for (const controller of activeStreamControllers.values()) {
+    controller.abort();
+  }
+  activeStreamControllers.clear();
   for (const session of activeDuplexTtsSessions.values()) {
     session.cancel();
   }
@@ -552,6 +620,10 @@ app.on('will-quit', () => {
 app.on('window-all-closed', () => {
   if (monitorTimer) clearInterval(monitorTimer);
   disposeProcessMonitor();
+  for (const controller of activeStreamControllers.values()) {
+    controller.abort();
+  }
+  activeStreamControllers.clear();
   for (const session of activeDuplexTtsSessions.values()) {
     session.cancel();
   }

@@ -32,19 +32,23 @@ interface ElectronBridgeApi {
   fetchCoolxiMarket: (coolxiBaseUrl: string) => Promise<MarketItemPrice[] | null>;
   getEnvKeyStatus: () => Promise<EnvKeyStatus>;
   chatWithHy4Flash: (payload: ChatRequestPayload) => Promise<any>;
+  cancelAiStream?: (streamId: string) => Promise<boolean>;
   chatStreamWithHy4Flash: (
     payload: ChatRequestPayload,
     onEvent: (ev: StreamChatEvent) => void,
+    customStreamId?: string,
   ) => Promise<void>;
   synthesizeQwenTts: (payload: TtsRequestPayload) => Promise<any>;
   synthesizeMinimaxTts?: (payload: TtsRequestPayload) => Promise<any>;
   synthesizeQwenTtsStream?: (
     payload: TtsRequestPayload,
     onEvent: (ev: StreamTtsEvent) => void,
+    customStreamId?: string,
   ) => Promise<void>;
   synthesizeMinimaxTtsStream?: (
     payload: TtsRequestPayload,
     onEvent: (ev: StreamTtsEvent) => void,
+    customStreamId?: string,
   ) => Promise<void>;
   openQwenTtsDuplexSession?: (
     payload: QwenTtsDuplexStartPayload,
@@ -90,57 +94,87 @@ async function postSseTtsStream(
   url: string,
   payload: TtsRequestPayload,
   onEvent: (ev: StreamTtsEvent) => void,
+  signal?: AbortSignal,
 ): Promise<void> {
-  const resp = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-
-  if (!resp.ok || !resp.body) {
-    onEvent({ type: 'done', ok: false, error: `HTTP ${resp.status} 流式语音不可用` });
+  if (signal?.aborted) {
+    onEvent({ type: 'done', ok: false, error: 'ABORTED' });
     return;
   }
 
-  const reader = resp.body.getReader();
-  const decoder = new TextDecoder('utf-8');
-  let buffer = '';
-  let gotDone = false;
+  let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+  const onAbort = () => {
+    void reader?.cancel().catch(() => {});
+  };
+  signal?.addEventListener('abort', onAbort, { once: true });
 
-  const processBlock = (block: string) => {
-    for (const line of block.split(/\r?\n/)) {
-      const trimmed = line.trim();
-      if (!trimmed.startsWith('data:')) continue;
-      const jsonStr = trimmed.slice(5).trim();
-      if (!jsonStr) continue;
-      try {
-        const ev = JSON.parse(jsonStr) as StreamTtsEvent;
-        if (ev.type === 'done') gotDone = true;
-        onEvent(ev);
-      } catch {
-        // ignore partial frame
+  try {
+    const resp = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal,
+    });
+
+    if (!resp.ok || !resp.body) {
+      onEvent({ type: 'done', ok: false, error: `HTTP ${resp.status} 流式语音不可用` });
+      return;
+    }
+
+    reader = resp.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+    let gotDone = false;
+
+    const processBlock = (block: string) => {
+      for (const line of block.split(/\r?\n/)) {
+        const trimmed = line.trim();
+        if (!trimmed.startsWith('data:')) continue;
+        const jsonStr = trimmed.slice(5).trim();
+        if (!jsonStr) continue;
+        try {
+          const ev = JSON.parse(jsonStr) as StreamTtsEvent;
+          if (ev.type === 'done') gotDone = true;
+          onEvent(ev);
+        } catch {
+          // ignore partial frame
+        }
+      }
+    };
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const parts = buffer.split(/\r?\n\r?\n/);
+      buffer = parts.pop() ?? '';
+      for (const block of parts) {
+        processBlock(block);
       }
     }
-  };
 
-  while (true) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const parts = buffer.split(/\r?\n\r?\n/);
-    buffer = parts.pop() ?? '';
-    for (const block of parts) {
-      processBlock(block);
+    if (signal?.aborted) {
+      if (!gotDone) {
+        onEvent({ type: 'done', ok: false, error: 'ABORTED' });
+      }
+      return;
     }
-  }
 
-  buffer += decoder.decode();
-  if (buffer.trim()) {
-    processBlock(buffer);
-  }
+    buffer += decoder.decode();
+    if (buffer.trim()) {
+      processBlock(buffer);
+    }
 
-  if (!gotDone) {
-    onEvent({ type: 'done', ok: false, error: '流式语音连接提前结束' });
+    if (!gotDone) {
+      onEvent({ type: 'done', ok: false, error: '流式语音连接提前结束' });
+    }
+  } catch (err) {
+    if (signal?.aborted) {
+      onEvent({ type: 'done', ok: false, error: 'ABORTED' });
+      return;
+    }
+    throw err;
+  } finally {
+    signal?.removeEventListener('abort', onAbort);
   }
 }
 
@@ -347,75 +381,114 @@ export const runtimeBridge = {
   async chatStreamWithHy4Flash(
     payload: ChatRequestPayload,
     onEvent: (ev: StreamChatEvent) => void,
+    signal?: AbortSignal,
   ): Promise<void> {
-    const eb = getElectronBridge();
-    if (eb && typeof eb.chatStreamWithHy4Flash === 'function') {
-      return eb.chatStreamWithHy4Flash(payload, onEvent);
-    }
-
-    const resp = await fetch('/api/chat-stream', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-
-    if (!resp.ok || !resp.body) {
-      const fallback = await this.chatWithHy4Flash(payload);
-      onEvent({
-        type: 'done',
-        ok: fallback.ok,
-        message: fallback.message,
-        error: fallback.error,
-      });
+    if (signal?.aborted) {
+      onEvent({ type: 'done', ok: false, error: 'ABORTED' });
       return;
     }
 
-    const reader = resp.body.getReader();
-    const decoder = new TextDecoder('utf-8');
-    let buffer = '';
-    let gotDone = false;
+    const eb = getElectronBridge();
+    if (eb && typeof eb.chatStreamWithHy4Flash === 'function') {
+      const streamId = `s-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      const onAbort = () => {
+        void eb.cancelAiStream?.(streamId);
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
+      try {
+        return await eb.chatStreamWithHy4Flash(payload, onEvent, streamId);
+      } finally {
+        signal?.removeEventListener('abort', onAbort);
+      }
+    }
 
-    const processBlock = (block: string) => {
-      for (const line of block.split(/\r?\n/)) {
-        const trimmed = line.trim();
-        if (!trimmed.startsWith('data:')) continue;
-        const jsonStr = trimmed.slice(5).trim();
-        if (!jsonStr) continue;
-        try {
-          const ev = JSON.parse(jsonStr) as StreamChatEvent;
-          if (ev.type === 'done') gotDone = true;
-          onEvent(ev);
-        } catch {
-          // ignore partial frame
+    let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+    const onAbort = () => {
+      void reader?.cancel().catch(() => {});
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+
+    try {
+      const resp = await fetch('/api/chat-stream', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal,
+      });
+
+      if (!resp.ok || !resp.body) {
+        const fallback = await this.chatWithHy4Flash(payload);
+        onEvent({
+          type: 'done',
+          ok: fallback.ok,
+          message: fallback.message,
+          error: fallback.error,
+        });
+        return;
+      }
+
+      reader = resp.body.getReader();
+      const decoder = new TextDecoder('utf-8');
+      let buffer = '';
+      let gotDone = false;
+
+      const processBlock = (block: string) => {
+        for (const line of block.split(/\r?\n/)) {
+          const trimmed = line.trim();
+          if (!trimmed.startsWith('data:')) continue;
+          const jsonStr = trimmed.slice(5).trim();
+          if (!jsonStr) continue;
+          try {
+            const ev = JSON.parse(jsonStr) as StreamChatEvent;
+            if (ev.type === 'done') gotDone = true;
+            onEvent(ev);
+          } catch {
+            // ignore partial frame
+          }
+        }
+      };
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+
+        const parts = buffer.split(/\r?\n\r?\n/);
+        buffer = parts.pop() ?? '';
+        for (const block of parts) {
+          processBlock(block);
         }
       }
-    };
 
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-
-      const parts = buffer.split(/\r?\n\r?\n/);
-      buffer = parts.pop() ?? '';
-      for (const block of parts) {
-        processBlock(block);
+      if (signal?.aborted) {
+        if (!gotDone) {
+          onEvent({ type: 'done', ok: false, error: 'ABORTED' });
+        }
+        return;
       }
-    }
 
-    buffer += decoder.decode();
-    if (buffer.trim()) {
-      processBlock(buffer);
-    }
+      buffer += decoder.decode();
+      if (buffer.trim()) {
+        processBlock(buffer);
+      }
 
-    if (!gotDone) {
-      const fallback = await this.chatWithHy4Flash(payload);
-      onEvent({
-        type: 'done',
-        ok: fallback.ok,
-        message: fallback.message,
-        error: fallback.error || '流式连接提前结束',
-      });
+      if (!gotDone) {
+        const fallback = await this.chatWithHy4Flash(payload);
+        onEvent({
+          type: 'done',
+          ok: fallback.ok,
+          message: fallback.message,
+          error: fallback.error || '流式连接提前结束',
+        });
+      }
+    } catch (err) {
+      if (signal?.aborted) {
+        onEvent({ type: 'done', ok: false, error: 'ABORTED' });
+        return;
+      }
+      throw err;
+    } finally {
+      signal?.removeEventListener('abort', onAbort);
     }
   },
 
@@ -455,17 +528,31 @@ export const runtimeBridge = {
   async synthesizeQwenTtsStream(
     payload: TtsRequestPayload,
     onEvent: (ev: StreamTtsEvent) => void,
+    signal?: AbortSignal,
   ): Promise<void> {
+    if (signal?.aborted) {
+      onEvent({ type: 'done', ok: false, error: 'ABORTED' });
+      return;
+    }
     const eb = getElectronBridge();
     const scopedPayload: TtsRequestPayload = {
       ...payload,
       settings: { ...payload.settings, ttsProvider: payload.settings.ttsProvider ?? 'qwen' },
     };
     if (eb?.synthesizeQwenTtsStream) {
-      await eb.synthesizeQwenTtsStream(scopedPayload, onEvent);
+      const streamId = `tts-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      const onAbort = () => {
+        void eb.cancelAiStream?.(streamId);
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
+      try {
+        await eb.synthesizeQwenTtsStream(scopedPayload, onEvent, streamId);
+      } finally {
+        signal?.removeEventListener('abort', onAbort);
+      }
       return;
     }
-    await postSseTtsStream('/api/tts-stream', scopedPayload, onEvent);
+    await postSseTtsStream('/api/tts-stream', scopedPayload, onEvent, signal);
   },
 
   async synthesizeMinimaxTts(payload: TtsRequestPayload): Promise<{
@@ -501,17 +588,31 @@ export const runtimeBridge = {
   async synthesizeMinimaxTtsStream(
     payload: TtsRequestPayload,
     onEvent: (ev: StreamTtsEvent) => void,
+    signal?: AbortSignal,
   ): Promise<void> {
+    if (signal?.aborted) {
+      onEvent({ type: 'done', ok: false, error: 'ABORTED' });
+      return;
+    }
     const eb = getElectronBridge();
     const scopedPayload: TtsRequestPayload = {
       ...payload,
       settings: { ...payload.settings, ttsProvider: 'minimax' },
     };
     if (eb?.synthesizeMinimaxTtsStream) {
-      await eb.synthesizeMinimaxTtsStream(scopedPayload, onEvent);
+      const streamId = `mm-tts-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      const onAbort = () => {
+        void eb.cancelAiStream?.(streamId);
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
+      try {
+        await eb.synthesizeMinimaxTtsStream(scopedPayload, onEvent, streamId);
+      } finally {
+        signal?.removeEventListener('abort', onAbort);
+      }
       return;
     }
-    await postSseTtsStream('/api/minimax-tts-stream', scopedPayload, onEvent);
+    await postSseTtsStream('/api/minimax-tts-stream', scopedPayload, onEvent, signal);
   },
 
   async synthesizeTts(payload: TtsRequestPayload): Promise<{
@@ -531,13 +632,14 @@ export const runtimeBridge = {
   async synthesizeTtsStream(
     payload: TtsRequestPayload,
     onEvent: (ev: StreamTtsEvent) => void,
+    signal?: AbortSignal,
   ): Promise<void> {
     const provider = payload.settings.ttsProvider ?? 'minimax';
     if (provider === 'minimax') {
-      await this.synthesizeMinimaxTtsStream(payload, onEvent);
+      await this.synthesizeMinimaxTtsStream(payload, onEvent, signal);
       return;
     }
-    await this.synthesizeQwenTtsStream(payload, onEvent);
+    await this.synthesizeQwenTtsStream(payload, onEvent, signal);
   },
 
   async openQwenTtsDuplexSession(

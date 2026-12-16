@@ -1,4 +1,4 @@
-import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { GameProcessStatus } from '../shared/types';
 
@@ -17,6 +17,30 @@ const DELTA_FORCE_PROCESSES = [
   'deltaforcegame.exe',
 ];
 
+export interface ForegroundProbeResult {
+  processName: string;
+  isFullscreen: boolean;
+}
+
+/**
+ * Pure parser for sequenced foreground probe output: `<seq>|<ProcessName>|<isFullscreen(0|1)>`
+ */
+export function parseSequencedForegroundLine(
+  line: string,
+): { seq: number; processName: string; isFullscreen: boolean } | null {
+  const parts = line.trim().split('|');
+  if (parts.length < 3) {
+    return null;
+  }
+  const seq = Number(parts[0]);
+  if (!Number.isFinite(seq)) {
+    return null;
+  }
+  const processName = parts[1].trim();
+  const isFullscreen = parts[2].trim() === '1';
+  return { seq, processName, isFullscreen };
+}
+
 /**
  * Pure parser for sequenced foreground probe output: `<seq>|<ProcessName>|<isFullscreen(0|1)>`
  */
@@ -24,17 +48,11 @@ export function parseForegroundProbeOutput(
   line: string,
   expectedSeq: number,
 ): { matchedSeq: boolean; processName: string; isFullscreen: boolean } {
-  const parts = line.trim().split('|');
-  if (parts.length < 3) {
+  const parsed = parseSequencedForegroundLine(line);
+  if (!parsed || parsed.seq !== expectedSeq) {
     return { matchedSeq: false, processName: '', isFullscreen: false };
   }
-  const seq = Number(parts[0]);
-  if (!Number.isFinite(seq) || seq !== expectedSeq) {
-    return { matchedSeq: false, processName: '', isFullscreen: false };
-  }
-  const processName = parts[1].trim();
-  const isFullscreen = parts[2].trim() === '1';
-  return { matchedSeq: true, processName, isFullscreen };
+  return { matchedSeq: true, processName: parsed.processName, isFullscreen: parsed.isFullscreen };
 }
 
 export function isDeltaForceProcessName(procName: string): boolean {
@@ -49,15 +67,33 @@ export function isDeltaForceProcessName(procName: string): boolean {
  * is actually running) to eliminate cold-start CPU spikes every 5 seconds.
  * Uses read-only Win32 MonitorFromWindow + GetMonitorInfo to distinguish true
  * fullscreen / borderless fullscreen from regular windowed mode, and tags every
- * request/response with a sequence ID so late cold-start lines never desync state.
+ * request/response with a sequence ID so concurrent or late cold-start lines never desync state.
  */
-class PersistentForegroundProbe {
-  private proc: ChildProcessWithoutNullStreams | null = null;
-  private pending: { seq: number; resolve: (res: { processName: string; isFullscreen: boolean }) => void } | null =
-    null;
+export class PersistentForegroundProbe {
+  private proc: ChildProcess | null = null;
+  private pending = new Map<
+    number,
+    {
+      resolve: (res: ForegroundProbeResult) => void;
+      timer: ReturnType<typeof setTimeout>;
+    }
+  >();
   private buffer = '';
   private seqCounter = 0;
   private warmedUp = false;
+
+  constructor(
+    private readonly spawnImpl: typeof spawn = spawn,
+    private readonly timeoutConfig?: { coldMs?: number; warmMs?: number },
+  ) {}
+
+  private flushPending() {
+    for (const [seq, entry] of this.pending.entries()) {
+      this.pending.delete(seq);
+      clearTimeout(entry.timer);
+      entry.resolve({ processName: '', isFullscreen: false });
+    }
+  }
 
   private ensureStarted() {
     if (this.proc && !this.proc.killed) return;
@@ -118,93 +154,99 @@ while (($line = [Console]::In.ReadLine()) -ne $null) {
 }
 `.trim();
 
-    this.proc = spawn(
+    const spawnedProc = this.spawnImpl(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', initScript],
-      { windowsHide: true },
-    );
+      { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] },
+    ) as ChildProcess;
+    this.proc = spawnedProc;
 
-    this.proc.stdout.on('data', (chunk: Buffer) => {
-      this.buffer += chunk.toString('utf-8');
+    spawnedProc.stderr?.resume();
+    spawnedProc.stdin?.on('error', () => {
+      // Handled via exit/error/timeout paths
+    });
+
+    spawnedProc.stdout?.on('data', (chunk: Buffer | string) => {
+      if (this.proc !== spawnedProc) return;
+      this.buffer += Buffer.isBuffer(chunk) ? chunk.toString('utf-8') : String(chunk);
       let nl = this.buffer.indexOf('\n');
       while (nl !== -1) {
         const line = this.buffer.slice(0, nl).trim();
         this.buffer = this.buffer.slice(nl + 1);
         this.warmedUp = true;
-        if (this.pending) {
-          const parsed = parseForegroundProbeOutput(line, this.pending.seq);
-          if (parsed.matchedSeq) {
-            const { resolve } = this.pending;
-            this.pending = null;
-            resolve({ processName: parsed.processName, isFullscreen: parsed.isFullscreen });
+        const parsed = parseSequencedForegroundLine(line);
+        if (parsed) {
+          const entry = this.pending.get(parsed.seq);
+          if (entry) {
+            this.pending.delete(parsed.seq);
+            clearTimeout(entry.timer);
+            entry.resolve({
+              processName: parsed.processName,
+              isFullscreen: parsed.isFullscreen,
+            });
           }
         }
         nl = this.buffer.indexOf('\n');
       }
     });
 
-    this.proc.on('exit', () => {
+    const onTerminate = () => {
+      if (this.proc !== spawnedProc) return;
       this.proc = null;
       this.warmedUp = false;
       this.buffer = '';
-      if (this.pending) {
-        const { resolve } = this.pending;
-        this.pending = null;
-        resolve({ processName: '', isFullscreen: false });
-      }
-    });
+      this.flushPending();
+    };
+    spawnedProc.on('exit', onTerminate);
+    spawnedProc.on('error', onTerminate);
   }
 
-  async queryForeground(): Promise<{ processName: string; isFullscreen: boolean }> {
+  async queryForeground(): Promise<ForegroundProbeResult> {
     this.ensureStarted();
-    if (!this.proc || this.proc.killed) {
+    const proc = this.proc;
+    if (!proc || proc.killed || !proc.stdin) {
       return { processName: '', isFullscreen: false };
     }
     this.seqCounter += 1;
     const seq = this.seqCounter;
     // Allow extra time on first cold-start while PowerShell compiles Add-Type
-    const timeoutMs = this.warmedUp ? 1800 : 6000;
+    const timeoutMs = this.warmedUp
+      ? (this.timeoutConfig?.warmMs ?? 1800)
+      : (this.timeoutConfig?.coldMs ?? 6000);
 
     return new Promise((resolve) => {
-      const timeout = setTimeout(() => {
-        if (this.pending?.seq === seq) {
-          this.pending = null;
+      const timer = setTimeout(() => {
+        if (this.pending.delete(seq)) {
+          resolve({ processName: '', isFullscreen: false });
         }
-        resolve({ processName: '', isFullscreen: false });
       }, timeoutMs);
 
-      this.pending = {
-        seq,
-        resolve: (res) => {
-          clearTimeout(timeout);
-          resolve(res);
-        },
-      };
+      this.pending.set(seq, { resolve, timer });
 
       try {
-        this.proc?.stdin.write(`${seq}\n`);
+        proc.stdin!.write(`${seq}\n`);
       } catch {
-        clearTimeout(timeout);
-        if (this.pending?.seq === seq) {
-          this.pending = null;
+        if (this.pending.delete(seq)) {
+          clearTimeout(timer);
+          resolve({ processName: '', isFullscreen: false });
         }
-        resolve({ processName: '', isFullscreen: false });
       }
     });
   }
 
   dispose() {
-    if (this.proc && !this.proc.killed) {
+    const proc = this.proc;
+    this.proc = null;
+    this.warmedUp = false;
+    this.buffer = '';
+    this.flushPending();
+    if (proc && !proc.killed) {
       try {
-        this.proc.kill();
+        proc.kill();
       } catch {
         // ignore
       }
     }
-    this.proc = null;
-    this.pending = null;
-    this.warmedUp = false;
-    this.buffer = '';
   }
 }
 

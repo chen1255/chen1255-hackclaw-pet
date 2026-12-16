@@ -41,11 +41,14 @@ const hackclawBridge = {
     ipcRenderer.invoke('data:get-market', coolxiBaseUrl),
   getEnvKeyStatus: (): Promise<EnvKeyStatus> => ipcRenderer.invoke('ai:env-status'),
   chatWithHy4Flash: (payload: ChatRequestPayload) => ipcRenderer.invoke('ai:chat', payload),
+  cancelAiStream: (streamId: string): Promise<boolean> =>
+    ipcRenderer.invoke('ai:stream-cancel', streamId),
   chatStreamWithHy4Flash: (
     payload: ChatRequestPayload,
     onEvent: (ev: StreamChatEvent) => void,
+    customStreamId?: string,
   ): Promise<void> => {
-    const streamId = `s-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const streamId = customStreamId || `s-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     return new Promise((resolve) => {
       const listener = (_e: Electron.IpcRendererEvent, id: string, chunk: StreamChatEvent) => {
         if (id !== streamId) return;
@@ -68,8 +71,9 @@ const hackclawBridge = {
   synthesizeQwenTtsStream: (
     payload: TtsRequestPayload,
     onEvent: (ev: StreamTtsEvent) => void,
+    customStreamId?: string,
   ): Promise<void> => {
-    const streamId = `tts-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const streamId = customStreamId || `tts-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     return new Promise((resolve) => {
       const listener = (_e: Electron.IpcRendererEvent, id: string, chunk: StreamTtsEvent) => {
         if (id !== streamId) return;
@@ -90,8 +94,10 @@ const hackclawBridge = {
   synthesizeMinimaxTtsStream: (
     payload: TtsRequestPayload,
     onEvent: (ev: StreamTtsEvent) => void,
+    customStreamId?: string,
   ): Promise<void> => {
-    const streamId = `mm-tts-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const streamId =
+      customStreamId || `mm-tts-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     return new Promise((resolve) => {
       const listener = (_e: Electron.IpcRendererEvent, id: string, chunk: StreamTtsEvent) => {
         if (id !== streamId) return;

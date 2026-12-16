@@ -12,7 +12,7 @@
     "build:web": "tsc --noEmit && vite build",
     "build:electron": "tsc -p tsconfig.electron.json",
     "build": "npm run build:web && npm run build:electron",
-    "dev:electron": "concurrently -k \"npm run dev\" \"wait-on http://localhost:5173 && npm run build:electron && electron .\"",
+    "dev:electron": "concurrently -k \"npm run dev\" \"wait-on http://127.0.0.1:5173 && npm run build:electron && electron .\"",
     "package:win": "npm run build && electron-builder --win",
     "test": "vitest run",
     "voice:pack": "vite-node scripts/buildOfflineVoicePack.ts",
@@ -40,6 +40,7 @@
     "electron-builder": "^25.1.8",
     "typescript": "^5.7.2",
     "vite": "^6.0.6",
+    "vite-node": "^2.1.8",
     "vitest": "^2.1.8",
     "wait-on": "^8.0.1"
   }

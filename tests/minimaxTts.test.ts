@@ -509,4 +509,199 @@ describe('MiniMax speech-2.8-hd Default Integration & Protocol Compliance', () =
     expect(next).not.toBeNull();
     expect(next!.sentence).toContain('(chuckle)等会儿，我先帮你架着点位！');
   });
+
+  it('enforces 3-turn cooldown inside VoiceEngine.resolveMinimaxTurnTagSuppression even with consecutive inline tags', async () => {
+    const { voiceEngine } = await import('../src/services/voiceEngine');
+    voiceEngine.resetMinimaxTagCooldown();
+
+    const settings = { ...DEFAULT_SETTINGS, ttsProvider: 'minimax' as const };
+    // Turn 1 with tag: allowed (suppress = false)
+    expect(voiceEngine.resolveMinimaxTurnTagSuppression('这把稳了(chuckle)，先摸保险。', 'happy', settings, 'S4_lobby_chat')).toBe(false);
+    // Turn 2 with tag: suppressed (suppress = true)
+    expect(voiceEngine.resolveMinimaxTurnTagSuppression('前面箱子(gasps)出大红了！', 'ecstatic', settings, 'S2_loot_highlight')).toBe(true);
+    // Turn 3 with tag: still in cooldown (suppress = true)
+    expect(voiceEngine.resolveMinimaxTurnTagSuppression('包里装满了(sighs)，走吧。', 'sad', settings, 'S4_lobby_chat')).toBe(true);
+    // Turn 4 with tag: 3 turns elapsed, allowed again (suppress = false)
+    expect(voiceEngine.resolveMinimaxTurnTagSuppression('撤出来了(chuckle)美滋滋！', 'happy', settings, 'S3_settlement')).toBe(false);
+
+    // Plain prose never consumes cooldown turns once cooled down
+    voiceEngine.resetMinimaxTagCooldown();
+    expect(voiceEngine.resolveMinimaxTurnTagSuppression('大坝今天密码0713。', 'ecstatic', settings, 'S4_lobby_chat')).toBe(true);
+    expect(voiceEngine.resolveMinimaxTurnTagSuppression('哇(gasps)非洲之心！', 'ecstatic', settings, 'S2_loot_highlight')).toBe(false);
+
+    // Combat brief / disabled emotion always suppresses
+    voiceEngine.resetMinimaxTagCooldown();
+    expect(voiceEngine.resolveMinimaxTurnTagSuppression('小心(gasps)楼梯！', 'ecstatic', settings, 'S1_combat_brief')).toBe(true);
+    voiceEngine.resetMinimaxTagCooldown();
+    expect(
+      voiceEngine.resolveMinimaxTurnTagSuppression(
+        '小心(gasps)楼梯！',
+        'ecstatic',
+        { ...settings, ttsEnableEmotionInstruction: false },
+        'S4_lobby_chat',
+      ),
+    ).toBe(true);
+  });
+
+  it('propagates mid-stream MiniMax SSE business errors even after partial audio chunks arrive', async () => {
+    const prevKey = process.env.MINIMAX_API_KEY;
+    delete process.env.MINIMAX_API_KEY;
+    try {
+      const encoder = new TextEncoder();
+      const partialHex = Buffer.from([0x10, 0x20, 0x30, 0x40]).toString('hex');
+      const ssePayload = [
+        `data: ${JSON.stringify({ data: { audio: partialHex, status: 1 }, base_resp: { status_code: 0 } })}\n\n`,
+        `data: ${JSON.stringify({ data: null, base_resp: { status_code: 1008, status_msg: 'insufficient balance' } })}\n\n`,
+      ].join('');
+
+      const fetchMock = vi.fn().mockResolvedValue(
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue(encoder.encode(ssePayload));
+              controller.close();
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+        ),
+      );
+      vi.stubGlobal('fetch', fetchMock);
+
+      const events: Array<{ type: string; ok?: boolean; error?: string }> = [];
+      await callMinimaxTtsStream(
+        {
+          text: '这局先撤了。',
+          settings: { ...DEFAULT_SETTINGS, minimaxApiKey: 'mm-key' },
+        },
+        (ev) => events.push(ev),
+      );
+
+      expect(events.some((e) => e.type === 'chunk')).toBe(true);
+      const done = events[events.length - 1];
+      expect(done.type).toBe('done');
+      expect(done.ok).toBe(false);
+      expect(done.error).toContain('[1008]');
+      expect(isQuotaExhaustedTtsError(done.error)).toBe(true);
+      expect(isNonRetryableTtsError(done.error)).toBe(true);
+    } finally {
+      if (prevKey !== undefined) {
+        process.env.MINIMAX_API_KEY = prevKey;
+      } else {
+        delete process.env.MINIMAX_API_KEY;
+      }
+    }
+  });
+
+  it('aborts upstream HTTP fetch and reader immediately when AbortSignal triggers on MiniMax TTS and Hy4 chat streams', async () => {
+    const { callHy4FlashChatStream } = await import('../shared/aiClient');
+    const prevMinimax = process.env.MINIMAX_API_KEY;
+    delete process.env.MINIMAX_API_KEY;
+
+    try {
+      // 1. Pre-aborted signal never fires fetch
+      const neverFetch = vi.fn();
+      vi.stubGlobal('fetch', neverFetch);
+      const preAborted = new AbortController();
+      preAborted.abort();
+
+      const mmPreEvents: Array<{ type: string; ok?: boolean; error?: string }> = [];
+      await callMinimaxTtsStream(
+        { text: '测试取消', settings: { ...DEFAULT_SETTINGS, minimaxApiKey: 'mm-key' } },
+        (ev) => mmPreEvents.push(ev),
+        preAborted.signal,
+      );
+      expect(neverFetch).not.toHaveBeenCalled();
+      expect(mmPreEvents[mmPreEvents.length - 1]).toEqual({ type: 'done', ok: false, error: 'ABORTED' });
+
+      const chatPreEvents: Array<{ type: string; ok?: boolean; error?: string }> = [];
+      await callHy4FlashChatStream(
+        {
+          messages: [{ role: 'user', content: '你好' }],
+          settings: {
+            llmBaseUrl: 'https://tokenhub.tencentmaas.com/v1',
+            llmApiKey: 'th-test-key',
+            llmModel: 'hy4-flash',
+            disableThinking: true,
+            dashscopeApiKey: '',
+            dashscopeRegion: 'beijing',
+            dashscopeCustomUrl: '',
+          },
+        },
+        (ev) => chatPreEvents.push(ev),
+        preAborted.signal,
+      );
+      expect(neverFetch).not.toHaveBeenCalled();
+      expect(chatPreEvents[chatPreEvents.length - 1]).toEqual({
+        type: 'done',
+        ok: false,
+        error: 'ABORTED',
+      });
+
+      // 2. Mid-stream abort cancels both fetch signal / reader and stops retry
+      let fetchSignalRef: AbortSignal | undefined;
+      const slowFetchMock = vi.fn().mockImplementation((_url: string, init?: RequestInit) => {
+        fetchSignalRef = init?.signal ?? undefined;
+        const stream = new ReadableStream({
+          start(controller) {
+            controller.enqueue(
+              new TextEncoder().encode(
+                `data: ${JSON.stringify({ data: { audio: '10203040', status: 1 }, base_resp: { status_code: 0 } })}\n\n`,
+              ),
+            );
+            init?.signal?.addEventListener('abort', () => {
+              try {
+                controller.error(new DOMException('Aborted', 'AbortError'));
+              } catch {
+                // ignore if already closed
+              }
+            });
+          },
+        });
+        return Promise.resolve(
+          new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } }),
+        );
+      });
+      vi.stubGlobal('fetch', slowFetchMock);
+
+      const midAbort = new AbortController();
+      const midEvents: Array<{ type: string; ok?: boolean; error?: string }> = [];
+      await callMinimaxTtsStream(
+        { text: '正在播报时闭麦', settings: { ...DEFAULT_SETTINGS, minimaxApiKey: 'mm-key' } },
+        (ev) => {
+          midEvents.push(ev);
+          if (ev.type === 'chunk') {
+            midAbort.abort();
+          }
+        },
+        midAbort.signal,
+      );
+
+      expect(slowFetchMock).toHaveBeenCalledTimes(1);
+      expect(fetchSignalRef?.aborted).toBe(true);
+      expect(midEvents[midEvents.length - 1]).toEqual({ type: 'done', ok: false, error: 'ABORTED' });
+
+      // 3. Internal timeout/abort (when external signal is NOT aborted) must report real error, not ABORTED
+      const activeExternal = new AbortController();
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockRejectedValue(new DOMException('The operation was aborted due to timeout', 'AbortError')),
+      );
+      const timeoutEvents: Array<{ type: string; ok?: boolean; error?: string }> = [];
+      await callMinimaxTtsStream(
+        { text: '超时测试', settings: { ...DEFAULT_SETTINGS, minimaxApiKey: 'mm-key' } },
+        (ev) => timeoutEvents.push(ev),
+        activeExternal.signal,
+      );
+      const timeoutDone = timeoutEvents[timeoutEvents.length - 1];
+      expect(timeoutDone.ok).toBe(false);
+      expect(timeoutDone.error).toContain('MiniMax TTS 请求异常');
+      expect(timeoutDone.error).not.toBe('ABORTED');
+    } finally {
+      if (prevMinimax !== undefined) {
+        process.env.MINIMAX_API_KEY = prevMinimax;
+      } else {
+        delete process.env.MINIMAX_API_KEY;
+      }
+    }
+  });
 });

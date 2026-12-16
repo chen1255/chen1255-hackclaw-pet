@@ -168,6 +168,9 @@ export const App: React.FC = () => {
   const isPointerDownInteractiveRef = useRef(false);
   const lastIgnoreMouseRef = useRef<boolean | null>(null);
   const isSendingRef = useRef(false);
+  const activeChatAbortRef = useRef<{ controller: AbortController; isAutoWatch: boolean } | null>(
+    null,
+  );
 
   const slangDictionary = useMemo(
     () => [...customSlang, ...DEFAULT_SLANG_DICTIONARY],
@@ -885,12 +888,21 @@ export const App: React.FC = () => {
       } else if (cmd.type === 'set_click_through') {
         setSettings((prev) => ({ ...prev, clickThrough: Boolean(cmd.value) }));
       } else if (cmd.type === 'toggle_mute') {
-        setSettings((prev) => ({ ...prev, ttsMuted: !prev.ttsMuted }));
+        setSettings((prev) => {
+          const nextMuted = !prev.ttsMuted;
+          if (nextMuted) {
+            voiceEngine.stopSpeaking();
+          }
+          return { ...prev, ttsMuted: nextMuted };
+        });
       } else if (cmd.type === 'toggle_quick_mute') {
         const next = !quickMutedRef.current;
         quickMutedRef.current = next;
         setQuickMuted(next);
         voiceEngine.setQuickMuted(next);
+        if (next && activeChatAbortRef.current?.isAutoWatch) {
+          activeChatAbortRef.current.controller.abort();
+        }
         showToast(next ? '已闭麦：正在播报已打断，伴看不再主动插嘴（再按一次恢复）' : '已恢复开麦');
       } else if (cmd.type === 'capture_screen_react') {
         void captureScreenReactRef.current('manual');
@@ -905,6 +917,13 @@ export const App: React.FC = () => {
       unsubTray();
     };
   }, [handleGameStatusTransition, broadcastTodayPasswords]);
+
+  useEffect(() => {
+    return () => {
+      activeChatAbortRef.current?.controller.abort();
+      voiceEngine.stopSpeaking();
+    };
+  }, []);
 
   // Watch craft timers, idle 10m sleep, late-night 00:00+, and 2h play reminder (F-25, F-42)
   useEffect(() => {
@@ -1114,11 +1133,16 @@ export const App: React.FC = () => {
         (!streamedAction || ["gun_shake", "harmonica", "heal_medkit"].includes(streamedAction) ||
          !!pickCompanionClip(userText) || isGunShakeBanter(userText)));
 
+      const turnAbortController = new AbortController();
+      activeChatAbortRef.current?.controller.abort();
+      activeChatAbortRef.current = { controller: turnAbortController, isAutoWatch };
+
       try {
         const reply = await sendHackclawMessage({
           userText,
           imageDataUrl,
           visionMode: options?.visionMode,
+          signal: turnAbortController.signal,
           ctx: {
             settings: nextSettingsForTurn,
             hasEnvLlmKey: envKeyStatus.hasEnvLlmKey,
@@ -1154,6 +1178,7 @@ export const App: React.FC = () => {
           onFirstSentence: (sentence, meta) => {
             // 首句抢播：不等整段 JSON 吐完，先把第一句送进 TTS 队列
             if (
+              turnAbortController.signal.aborted ||
               holdForCue() ||
               firstSentencePushed ||
               streamConsumedLen >= meta.nextConsumed ||
@@ -1170,6 +1195,7 @@ export const App: React.FC = () => {
             streamSpeaker.pushChunk(sentence, chunkEmotion, undefined, meta.noiseTier);
           },
           onPartialText: (partial, meta) => {
+            if (turnAbortController.signal.aborted) return;
             if (meta?.emotion && meta.emotion !== streamedEmotion) {
               streamedEmotion = meta.emotion;
               setActiveEmotion(meta.emotion);
@@ -1206,6 +1232,11 @@ export const App: React.FC = () => {
             }
           },
         });
+
+        if (turnAbortController.signal.aborted) {
+          streamSpeaker.cancel();
+          return { spoke: false, silent: true };
+        }
 
         if (inventoryCheck && (reply.isDemo || reply.battle_outcome !== "red_loot")) {
           streamSpeaker.cancel();
@@ -1399,34 +1430,40 @@ export const App: React.FC = () => {
             });
         }
 
-        if (reply.need_tts) {
+        if (reply.need_tts && !turnAbortController.signal.aborted) {
           const cue = special || (shake ? "gun_shake" : null);
           if (cue && !streamConsumedLen) {
             const completed = await voiceEngine.playActionCue(cue, nextSettingsForTurn,
               !options?.forceVoice && gameStatus.isForegroundFullscreen).catch(() => undefined);
-            if (completed === false || quickMutedRef.current) streamSpeaker.cancel();
+            if (completed === false || quickMutedRef.current || turnAbortController.signal.aborted) {
+              streamSpeaker.cancel();
+            }
           }
-          void streamSpeaker
-            .finish(
-              reply.text,
-              streamConsumedLen,
-              nextEmotion,
-              SCENE_MATRIX[nextScene]?.voiceStyle,
-              reply.noise_tier ?? streamedNoiseTier,
-            )
-            .then((res) => {
-              if (res.trippedCircuit) {
-                const ttsLabel =
-                  (nextSettingsForTurn.ttsProvider ?? 'minimax') === 'minimax'
-                    ? 'MiniMax 语音'
-                    : '千问语音';
-                showToast(
-                  res.mode === 'browser_tts'
-                    ? `${ttsLabel}额度已用完或受限，已自动熔断停止调用，并切至免费本地语音`
-                    : `${ttsLabel}已自动熔断（停止继续请求）：${res.error || '请检查额度/Key'}`,
-                );
-              }
-            });
+          if (!turnAbortController.signal.aborted) {
+            void streamSpeaker
+              .finish(
+                reply.text,
+                streamConsumedLen,
+                nextEmotion,
+                SCENE_MATRIX[nextScene]?.voiceStyle,
+                reply.noise_tier ?? streamedNoiseTier,
+              )
+              .then((res) => {
+                if (res.trippedCircuit) {
+                  const ttsLabel =
+                    (nextSettingsForTurn.ttsProvider ?? 'minimax') === 'minimax'
+                      ? 'MiniMax 语音'
+                      : '千问语音';
+                  showToast(
+                    res.mode === 'browser_tts'
+                      ? `${ttsLabel}额度已用完或受限，已自动熔断停止调用，并切至免费本地语音`
+                      : `${ttsLabel}已自动熔断（停止继续请求）：${res.error || '请检查额度/Key'}`,
+                  );
+                }
+              });
+          } else {
+            streamSpeaker.cancel();
+          }
         } else {
           streamSpeaker.cancel();
         }
@@ -1435,6 +1472,9 @@ export const App: React.FC = () => {
         streamSpeaker.cancel();
         throw err;
       } finally {
+        if (activeChatAbortRef.current?.controller === turnAbortController) {
+          activeChatAbortRef.current = null;
+        }
         setStreamingText(null);
         isSendingRef.current = false;
         setIsSending(false);
@@ -1495,6 +1535,7 @@ export const App: React.FC = () => {
   );
 
   const handleBargeIn = useCallback(() => {
+    activeChatAbortRef.current?.controller.abort();
     voiceEngine.stopSpeaking();
     setActiveEmotion('energetic');
     setActiveAction('wave');

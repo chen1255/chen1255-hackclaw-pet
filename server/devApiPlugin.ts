@@ -89,14 +89,29 @@ export function hackclawDevApiPlugin(): Plugin {
             res.setHeader('X-Accel-Buffering', 'no');
             res.flushHeaders();
 
-            await callHy4FlashChatStream(body, (ev) => {
-              if (ev.type === 'done' && !ev.ok) {
-                console.error('[hackclaw-api] /api/chat-stream failed:', ev.error);
-              }
+            const abortController = new AbortController();
+            const onClose = () => {
               if (!res.writableEnded) {
-                res.write(`data: ${JSON.stringify(ev)}\n\n`);
+                abortController.abort();
               }
-            });
+            };
+            res.on('close', onClose);
+            try {
+              await callHy4FlashChatStream(
+                body,
+                (ev) => {
+                  if (ev.type === 'done' && !ev.ok && ev.error !== 'ABORTED') {
+                    console.error('[hackclaw-api] /api/chat-stream failed:', ev.error);
+                  }
+                  if (!res.writableEnded) {
+                    res.write(`data: ${JSON.stringify(ev)}\n\n`);
+                  }
+                },
+                abortController.signal,
+              );
+            } finally {
+              res.off('close', onClose);
+            }
 
             if (!res.writableEnded) {
               res.end();
@@ -122,14 +137,29 @@ export function hackclawDevApiPlugin(): Plugin {
             res.setHeader('X-Accel-Buffering', 'no');
             res.flushHeaders();
 
-            await callTtsStream(body, (ev) => {
-              if (ev.type === 'done' && !ev.ok) {
-                console.error('[hackclaw-api] /api/tts-stream failed:', ev.error);
-              }
+            const abortController = new AbortController();
+            const onClose = () => {
               if (!res.writableEnded) {
-                res.write(`data: ${JSON.stringify(ev)}\n\n`);
+                abortController.abort();
               }
-            });
+            };
+            res.on('close', onClose);
+            try {
+              await callTtsStream(
+                body,
+                (ev) => {
+                  if (ev.type === 'done' && !ev.ok && ev.error !== 'ABORTED') {
+                    console.error('[hackclaw-api] /api/tts-stream failed:', ev.error);
+                  }
+                  if (!res.writableEnded) {
+                    res.write(`data: ${JSON.stringify(ev)}\n\n`);
+                  }
+                },
+                abortController.signal,
+              );
+            } finally {
+              res.off('close', onClose);
+            }
 
             if (!res.writableEnded) {
               res.end();
@@ -155,14 +185,29 @@ export function hackclawDevApiPlugin(): Plugin {
             res.setHeader('X-Accel-Buffering', 'no');
             res.flushHeaders();
 
-            await callMinimaxTtsStream(body, (ev) => {
-              if (ev.type === 'done' && !ev.ok) {
-                console.error('[hackclaw-api] /api/minimax-tts-stream failed:', ev.error);
-              }
+            const abortController = new AbortController();
+            const onClose = () => {
               if (!res.writableEnded) {
-                res.write(`data: ${JSON.stringify(ev)}\n\n`);
+                abortController.abort();
               }
-            });
+            };
+            res.on('close', onClose);
+            try {
+              await callMinimaxTtsStream(
+                body,
+                (ev) => {
+                  if (ev.type === 'done' && !ev.ok && ev.error !== 'ABORTED') {
+                    console.error('[hackclaw-api] /api/minimax-tts-stream failed:', ev.error);
+                  }
+                  if (!res.writableEnded) {
+                    res.write(`data: ${JSON.stringify(ev)}\n\n`);
+                  }
+                },
+                abortController.signal,
+              );
+            } finally {
+              res.off('close', onClose);
+            }
 
             if (!res.writableEnded) {
               res.end();
